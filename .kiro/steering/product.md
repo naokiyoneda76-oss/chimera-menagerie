@@ -1,7 +1,7 @@
 # Product: Chimera Menagerie (Kiroween 2026, Frankenstein category)
 
 ## What it is
-A creature-care web app where a single monster is stitched together from live public data about the planet right now. The creature's body, mood, and health literally ARE real-world feeds: weather, earthquakes, and species data.
+A creature-care web app where a single monster is stitched together from three public data sources: the selected city's current weather, the planet's recent earthquakes (a global aggregate), and one fixed species per city resolved against a taxonomy database. The creature's body, mood, and health literally ARE real-world feeds: weather, earthquakes, and species data.
 
 One line: "This creature is alive because the planet is."
 
@@ -22,7 +22,7 @@ One line: "This creature is alive because the planet is."
 
 **Audience**: Hackathon judges first; beyond them, anyone who enjoys ambient data art — people who would keep a 'living planet' creature open on a screen.
 
-**Problem**: Live planetary data (weather models, earthquake feeds, taxonomy records) is real and constantly changing, but abstract and invisible — for most people it stays as numbers on a dashboard, never something they can watch age and revive. This app gives three of those feeds one body, so the planet's current state becomes something you can see age and revive.
+**Problem**: Planetary data is real, but abstract and invisible — weather models and earthquake feeds change constantly, and taxonomy records sit static in a database; for most people all of it stays as numbers on a dashboard, never something they can watch age and revive. This app gives those three sources one body, so their signals become something you can see age and revive. (The claim is scoped to what the data actually is: one city's weather, a global earthquake aggregate, and a fixed taxonomy resolution — not a live reading of the whole planet.)
 
 ## Out of scope
 These are explicitly cut for the 3-day plan:
