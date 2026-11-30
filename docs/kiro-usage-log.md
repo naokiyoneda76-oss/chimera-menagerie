@@ -493,6 +493,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Deviations from the brief**: the lid radius multiplier was already 1.25 (above the eye radius), so it is unchanged. There is no separate ambient light, so the hemisphere +0.15 is the only light-intensity increase. The embed uses the lid's smaller extent so thin lids do not vanish. `tsc` and the real render were not run here.
 
+## L68: Stage 1 first-impression fix (design v2.29)
+
+**Date**: 2026-12-01. Branch `feat/l68-stage1-v2-29`, from `main` (6a77060). All species, stage, lighting, page CSS.
+
+**Why**: GPT design review adopted as a staged plan; Stage 1 keeps the current renderer and fixes the wilted state reading as dead, and the dark green stage.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/svg.ts`, new `render/stage.ts`, `style.css`, tests incl. new `render/stage.test.ts`, design.md v2.29, tasks.md 9.44, README test count and design version, steering `creature-design.md` rule d): wilted saturation x0.78, lightness -4 points, body [1.02, 0.95, 1.02], breath 4.2 s / 1.3% on x and z; droop per species 7/8/5/8/10/6/10 (default 9); eyelid closure per species (25 to 35%, default 32%) through `lidSolve`; gaze correction 3 to 6 degrees; highlight at 80% of fresh; light gradient stage in three.js, SVG and CSS; ground #98BDB0 and contact shadow #426A60 at 0.23; key #FFF1DC 2.0, hemisphere #F4FBFF / #A5C0AC 1.1, rim 0.5, exposure 1.0. Older tests were updated for the new numbers (expected values only). Tests 256 to 267.
+
+**Deviations and open points**: see design.md v2.29. `WILT_EYE_SCALE_Y` (0.7) was not in the brief and is unchanged. Dark parts keep the existing lightness floor (not darkened). The SVG fallback's own wilt look is unchanged; only its background and stale-cue colour changed. Page text and focus ring colours were changed for contrast (recorded in design.md v2.29).
+
+**Verification status**: `node --test` in the sandbox: 267 pass, 0 fail. `node_modules` is not installed and the sandbox cannot reach the npm registry, so the project `tsc`, `npm run build` and the real render were not run (a global TypeScript 5.9 check without `three` types showed no errors outside the `three` import). The look is unverified.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.

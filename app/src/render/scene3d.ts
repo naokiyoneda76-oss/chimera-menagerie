@@ -45,7 +45,8 @@ export interface SceneDescription {
   // null when fresh.
   wilt: WiltDescription | null;
   parts: ScenePart[];
-  breathe: { periodSeconds: number; amplitude: number };
+  // axes: 'xyz' scales the body uniformly (fresh); 'xz' scales only the horizontal axes (wilted, L68: a lateral breath, the height stays).
+  breathe: { periodSeconds: number; amplitude: number; axes: 'xyz' | 'xz' };
   tremorAmplitude: number;
   // Lighting parameters (consumed by three-renderer.ts). Key is the only shadow caster (PCFSoft).
   lighting: LightingDescription;
@@ -54,6 +55,7 @@ export interface SceneDescription {
 }
 
 export interface LightingDescription {
+  exposure: number; // renderer tone mapping exposure (L68)
   ambient: { sky: string; ground: string; intensity: number };
   key: { color: string; intensity: number; position: Vec3; shadow: 'PCF'; shadowRadius: number; shadowIntensity: number; shadowMapSize: number };
   fill: { color: string; intensity: number; position: Vec3 };
@@ -69,30 +71,92 @@ export interface LightingDescription {
 // L65 (v2.27): three 0.180 ignores shadow.radius for PCFSoftShadowMap on directional lights, so the radius 14 of L63 never took effect.
 // The key light now uses PCFShadowMap (which honours radius), map 1024 to 2048 so the wider kernel does not band, radius 10, ambient 1.1 to 1.15.
 // L67 (v2.28): hemisphere light (the scene's only ambient term) 1.15 to 1.3 (+0.15), shadow intensity 0.45 to 0.40, against a too-dark lower body.
+// L68 (v2.29, Stage 1): the stage is now light, so the lights are re-set for it. Key #FFF1DC 2.0 (range 2.0 to 2.5; the lowest value, because the
+// lighter hemisphere ground colour and the light ground already add much more light than before), hemisphere sky #F4FBFF / ground #A5C0AC 1.1
+// (range 1.0 to 1.4; was 1.3 with ground #46513f), rim 0.5 (range 0.4 to 0.6; was 0.9), exposure 1.0 (range 1.0 to 1.1). Fill, positions and
+// the shadow settings are unchanged. The values do not depend on health: a wilted creature is NOT lit darker.
 // Positions are in units of (height / 3) relative to the creature centre.
 export const LIGHTING: LightingDescription = {
-  ambient: { sky: '#e6e9e2', ground: '#46513f', intensity: 1.3 },
-  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCF', shadowRadius: 10, shadowIntensity: 0.40, shadowMapSize: 2048 },
+  exposure: 1.0,
+  ambient: { sky: '#f4fbff', ground: '#a5c0ac', intensity: 1.1 },
+  key: { color: '#fff1dc', intensity: 2.0, position: [-2.5, 6.5, 3.5], shadow: 'PCF', shadowRadius: 10, shadowIntensity: 0.40, shadowMapSize: 2048 },
   fill: { color: '#e9e4d8', intensity: 1.25, position: [3, 1.5, 5] },
-  rim: { color: '#d9e4d2', intensity: 0.9, position: [1, 3, -4] },
+  rim: { color: '#d9e4d2', intensity: 0.5, position: [1, 3, -4] },
 };
 
-export const WILT_SATURATION_MULT = 0.45; // L47: 0.30 to 0.45 so the base hue survives the lighting
-export const WILT_LIGHTNESS_DELTA = 0.1;
+// L68 (v2.29): new wilted numbers. The old ones (saturation 0.45, lightness -0.10, droop 28 deg, body [1.06, 0.84, 1.04], breathing 4.5 s / 0.5%)
+// read as dead; the new ones read as tired. Saturation x0.78 and lightness -4 points are uniform over the body; dark parts (pupil, nose, beak)
+// still pass through the same floor as before (lightness never lowered below the floor), so they are not darkened.
+export const WILT_SATURATION_MULT = 0.78;
+export const WILT_LIGHTNESS_DELTA = 0.04;
 export const WILT_LIGHTNESS_FLOOR = 0.45;
-export const WILT_HEAD_TILT_RAD = 0.49; // 28 degrees
-export const WILT_BODY_SCALE: Vec3 = [1.06, 0.84, 1.04];
+export type WiltSpecies = 'seahorse' | 'octopus' | 'owl' | 'raven' | 'koala' | 'butterfly' | 'bear';
+export const WILT_DROOP_DEFAULT_DEG = 9;
+// Forward head droop in degrees, per species (L68). Species without an entry use WILT_DROOP_DEFAULT_DEG.
+export const WILT_DROOP_DEG: Readonly<Record<WiltSpecies, number>> = { seahorse: 7, octopus: 8, owl: 5, raven: 8, koala: 10, butterfly: 6, bear: 10 };
+export const WILT_HEAD_TILT_RAD = (WILT_DROOP_DEFAULT_DEG * Math.PI) / 180; // the default droop, 9 degrees
+export const WILT_LID_CLOSE_DEFAULT = 0.32;
+// Share of the eye height covered by the lid when wilted, per species (L68): butterfly 25%, seahorse and raven 30%, the rest 35%, others 32%.
+export const WILT_LID_CLOSE: Readonly<Record<WiltSpecies, number>> = { butterfly: 0.25, seahorse: 0.3, raven: 0.3, octopus: 0.35, owl: 0.35, koala: 0.35, bear: 0.35 };
+// Gaze correction (L68): wilted pupils, irises and highlights move up on the eyeball by this angle, so the eyes do not look down with the head.
+// Half of the droop, clamped to 3 to 6 degrees.
+export const WILT_GAZE_MIN_DEG = 3;
+export const WILT_GAZE_MAX_DEG = 6;
+export const wiltGazeDeg = (droopDeg: number): number => Math.min(WILT_GAZE_MAX_DEG, Math.max(WILT_GAZE_MIN_DEG, droopDeg / 2));
+// The wilted highlight keeps this share of the fresh highlight's contrast against the layer under it (L68; range 0.75 to 0.85).
+export const WILT_HIGHLIGHT_STRENGTH = 0.8;
+export const WILT_BODY_SCALE: Vec3 = [1.02, 0.95, 1.02];
 export const WILT_EYE_SCALE_Y = 0.7; // L47: back from 0.5; the sleepy look comes from the lid part, not from squashing the eye
 export const WILT_LID_RADIUS_MULT = 1.25; // lid sphere radius / eye radius (L63: 1.15 to 1.25 so the lid wraps the eye instead of reading as a separate ellipsoid)
 export const WILT_LID_SCALE_Y = 0.4; // lid is squashed vertically
-export const WILT_LID_LIFT = 0.25; // lid centre above the eye centre, in eye radii
 export const WILT_LID_EMBED = 0.3; // L67 (v2.28): share of the lid's thickness (its smaller extent, vertical or depth) sunk into the eyeball
 // Sink distance toward the eye centre, in the same unit as the semi axes. The vertical position (and so the wilted coverage) is unchanged.
 export const lidSink = (semiY: number, semiZ: number): number => WILT_LID_EMBED * 2 * Math.min(semiY, semiZ);
 export const WILT_LID_OUT = 0.1; // lid centre outward of the eye centre, in eye radii
 export const WILT_WARM_HUE_SHIFT_DEG = 15;
-export const BREATHE_FRESH = { periodSeconds: 2.5, amplitude: 0.02 } as const;
-export const BREATHE_WILTED = { periodSeconds: 4.5, amplitude: 0.005 } as const;
+export const BREATHE_FRESH = { periodSeconds: 2.5, amplitude: 0.02, axes: 'xyz' } as const;
+export const BREATHE_WILTED = { periodSeconds: 4.2, amplitude: 0.013, axes: 'xz' } as const; // L68: +-1.3% lateral, 4.2 s
+
+// L68: which species a model is drawn as (same dispatch order as the head builders). null = the generic head.
+export function wiltSpecies(model: CreatureModel): WiltSpecies | null {
+  if (model.headFamily === 'Syngnathidae') return 'seahorse';
+  if (isBear(model)) return 'bear';
+  if (isKoala(model)) return 'koala';
+  if (isOwl(model)) return 'owl';
+  if (isRaven(model)) return 'raven';
+  if (isButterfly(model)) return 'butterfly';
+  if (model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda') return 'octopus';
+  return null;
+}
+export const wiltDroopDeg = (model: CreatureModel): number => {
+  const k = wiltSpecies(model);
+  return k === null ? WILT_DROOP_DEFAULT_DEG : WILT_DROOP_DEG[k];
+};
+export const wiltLidClose = (model: CreatureModel): number => {
+  const k = wiltSpecies(model);
+  return k === null ? WILT_LID_CLOSE_DEFAULT : WILT_LID_CLOSE[k];
+};
+
+// Wilted lid placement (L68). The lid is an ellipsoid in front of (and partly sunk into) the eyeball. Along the eye's centre line the lid is
+// in front where its front surface is ahead of the eyeball's; the lower edge of that region is the visible lid edge. `close` is the share of the
+// eye height (top to bottom of the squashed eyeball) above that edge. Solves the lid centre height above the eye centre ("lift") for the edge,
+// given: eye vertical and depth semi axes, lid vertical and depth semi axes, and the lid centre's depth offset from the eye centre (dz, usually
+// negative: sunk). If the lid is too thin to reach the eyeball front at the edge, its depth semi axis is raised so the edge meets the lid at
+// LID_EDGE_Q (a lid that merely grazes the eye would give a hair-thin, jagged edge). All values in one length unit.
+const LID_EDGE_Q = 0.6; // sin of the lid surface angle at the edge: the lid's own half-height fraction there is sqrt(1 - v^2), with v = 0.8
+export function lidSolve(close: number, eyeHy: number, eyeTz: number, lidHy: number, lidTz: number, dz: number): { lift: number; depth: number } {
+  const yStar = eyeHy * (1 - 2 * close);
+  const zb = eyeTz * Math.sqrt(Math.max(0, 1 - (yStar / eyeHy) ** 2));
+  let depth = lidTz;
+  let v = (zb - dz) / depth;
+  const vMax = Math.sqrt(1 - LID_EDGE_Q * LID_EDGE_Q);
+  if (v > vMax) {
+    depth = (zb - dz) / vMax;
+    v = vMax;
+  }
+  v = Math.max(-1, Math.min(1, v));
+  return { lift: yStar + lidHy * Math.sqrt(1 - v * v), depth };
+}
 
 // ---- Seahorse head and neck, rebuilt from scratch (L51, design v2.12) ----
 // Spec frame: H = full height of the creature (sole to crown top), X = facing direction, Y = up, Z = left/right.
@@ -241,8 +305,8 @@ export const OCTOPUS_EYE = {
   ball: [0.0425, 0.0375, 0.022], iris: [0.0275, 0.0275, 0.01], pupil: [0.018, 0.018, 0.008], highlight: 0.005,
 } as const;
 // Lid: a flat ellipsoid in the head colour over the eye. Lift = lid centre above the eye centre, in H. Fresh covers the top 10 to 15% of the
-// eye; wilted (eye scaled by WILT_EYE_SCALE_Y) covers less than 60%, so at least 40% stays visible.
-export const OCTOPUS_LID = { semi: [0.051, 0.0435, 0.026], liftFresh: 0.0625, liftWilted: 0.022 } as const;
+// eye; wilted: from the species closure target (L68, lidSolve).
+export const OCTOPUS_LID = { semi: [0.051, 0.0435, 0.026], liftFresh: 0.0625 } as const; // L68: the wilted lift now comes from lidSolve
 export type OctopusPair = 'A' | 'B' | 'C' | 'D';
 // arm-0..7 in this order; even index = left (x < 0), odd = right. Four mirror pairs.
 export const OCTOPUS_ARM_PAIRS: readonly OctopusPair[] = ['A', 'A', 'B', 'B', 'C', 'C', 'D', 'D'];
@@ -312,8 +376,8 @@ function hslToRgb(h: number, s: number, l: number): string {
   return toHex([(r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255]);
 }
 
-// Wilt colour: HSL correction after the base colour. Saturation x0.45, lightness
-// -10 points but never raised toward the 45% floor, hue kept. Warm hues (345..60 deg)
+// Wilt colour: HSL correction after the base colour. Saturation x0.78, lightness
+// -4 points (L68; was x0.45 and -10) but never raised toward the 45% floor, hue kept. Warm hues (345..60 deg)
 // shift toward yellow-green (75 deg) by at most 15 deg so they never turn brown.
 export function wiltColor(hex: string): string {
   const [h, s, l] = rgbToHsl(hex);
@@ -447,7 +511,7 @@ function buildSeahorseTail(add: AddPart, col: (hex: string) => string, head: Cre
 
 // Seahorse head and neck (L51). All lengths in the spec are fractions of H, the full height. Spec (X, Y, Z) maps to
 // scene (z, y, x); the head group origin is the neck root P0, so part positions are relative to it.
-function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H0: number, wilted: boolean, bt: number): void {
+function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H0: number, wilted: boolean, bt: number, close: number): void {
   const head3 = { group: 'head' as const };
   // L52: the assembly is enlarged about P0, which is the head group origin, so every offset and size is multiplied by the scale.
   const H = H0 * SEAHORSE_ASSEMBLY_SCALE;
@@ -596,9 +660,13 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     layer(`eye-iris-${nm}`, E.iris, at(0.018, E.irisForward, 0), col(headShade(head.secondary)));
     layer(`eye-pupil-${nm}`, E.pupil, at(0.024, E.irisForward, 0), col(EYE_COLOR));
     if (wilted) {
+      // L68: lid height and depth from the closure target (lidSolve); positions in H, depth axis = the eye normal (scale x).
+      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
+      const lidOut = WILT_LID_OUT * eyeR - lidSink(lidHy, WILT_LID_RADIUS_MULT * E.ball[0]);
+      const sol = lidSolve(close, E.ball[1] * WILT_EYE_SCALE_Y, E.ball[2], lidHy, 0.55 * WILT_LID_RADIUS_MULT * eyeR, lidOut);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(WILT_LID_OUT * eyeR - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, WILT_LID_RADIUS_MULT * E.ball[0]), 0, SEAHORSE_LID_LIFT * eyeR),
-        scale: v3(0.55, WILT_LID_SCALE_Y, E.ball[0] / eyeR), rotation: rot, color: prim,
+        kind: 'sphere', name: `lid-${nm}`, position: at(lidOut, 0, sol.lift),
+        scale: v3(sol.depth / (WILT_LID_RADIUS_MULT * eyeR), WILT_LID_SCALE_Y, E.ball[0] / eyeR), rotation: rot, color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR * H) }, ...head3,
       });
     }
@@ -716,6 +784,7 @@ export interface OctopusContext {
   pivotNominalY: number; // neck base height (absolute) that the spec Y values are measured against
   bt: number; // mantle pitch
   wilted: boolean;
+  close: number; // L68: wilted lid closure (share of the eye height)
   // Wilt-aware clearance helpers (head frame <-> world), supplied by buildSceneInner.
   toWorld: (q: Vec3) => Vec3;
   fromWorld: (w: Vec3) => Vec3;
@@ -724,7 +793,7 @@ export interface OctopusContext {
 
 // Octopus head (mantle, eyes, siphon) and eight arms with suckers and belly strips (L55). Lengths in the spec are fractions of H.
 function buildOctopusHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], c: OctopusContext): void {
-  const { H, bt, wilted } = c;
+  const { H, bt, wilted, close } = c;
   const head3 = { group: 'head' as const };
   const prim = col(head.primary);
   const loc = (X: number, Y: number, Z: number): Vec3 => v3(X * H, Y * H - c.pivotNominalY, Z * H);
@@ -782,9 +851,12 @@ function buildOctopusHead(add: AddPart, col: (hex: string) => string, head: Crea
     layer(`eye-iris-${nm}`, E.iris, at(0.016, 0), col(headShade(head.secondary)));
     layer(`eye-pupil-${nm}`, E.pupil, at(0.022, 0), col(EYE_COLOR));
     const L = OCTOPUS_LID;
+    // L68: wilted lid height and depth from the closure target; fresh keeps liftFresh and the fixed depth.
+    const oLidOut = wilted ? -lidSink(L.semi[1], L.semi[2]) : 0;
+    const oSol = wilted ? lidSolve(close, E.ball[1] * wy, E.ball[2], L.semi[1], L.semi[2], oLidOut) : { lift: L.liftFresh, depth: L.semi[2] };
     add({
-      kind: 'sphere', name: `lid-${nm}`, position: at(wilted ? -lidSink(L.semi[1], L.semi[2]) : 0, wilted ? L.liftWilted : L.liftFresh),
-      scale: v3(1, L.semi[1] / L.semi[0], L.semi[2] / L.semi[0]), rotation: rot, color: prim, params: { radius: r4(L.semi[0] * H) }, ...head3,
+      kind: 'sphere', name: `lid-${nm}`, position: at(oLidOut, oSol.lift),
+      scale: v3(1, L.semi[1] / L.semi[0], oSol.depth / L.semi[0]), rotation: rot, color: prim, params: { radius: r4(L.semi[0] * H) }, ...head3,
     });
     add({
       kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.0285, (wilted ? -0.008 : 0.01) * wy),
@@ -915,7 +987,7 @@ export function isBear(model: CreatureModel): boolean {
   return model.headFamily === 'Mammalia' && model.genus === 'Ursus';
 }
 
-function buildBearHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean): void {
+function buildBearHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean, close: number): void {
   const Hb = bodyHeight / BEAR_BODY_TOP_PER_H;
   const head3 = { group: 'head' as const };
   const S = BEAR_SKULL.semi;
@@ -965,9 +1037,14 @@ function buildBearHead(add: AddPart, col: (hex: string) => string, head: Creatur
     layer(`eye-pupil-${nm}`, Ey.pupil, 0.012, col(EYE_COLOR));
     if (wilted) {
       const eyeR = (Ey.ball[0] / 2) * Hb;
+      // L68: lid height and depth from the closure target (lidSolve), world units.
+      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
+      const lidTz = (Ey.ball[2] / 2) * 1.3 * Hb;
+      const lidDz = -lidSink(lidHy, lidTz);
+      const sol = lidSolve(close, (Ey.ball[1] / 2) * Hb * WILT_EYE_SCALE_Y, (Ey.ball[2] / 2) * Hb, lidHy, lidTz, lidDz);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hb + side * WILT_LID_OUT * eyeR, cy + Ey.y * Hb + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hb - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, (Ey.ball[2] / 2) * 1.3 * Hb)),
-        scale: v3(1, WILT_LID_SCALE_Y, Ey.ball[2] / 2 * 1.3 / (WILT_LID_RADIUS_MULT * Ey.ball[0] / 2)), rotation: v3(0, 0, 0), color: prim,
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hb + side * WILT_LID_OUT * eyeR, cy + Ey.y * Hb + sol.lift, (zs - 0.004) * Hb + lidDz),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, 0, 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
@@ -994,7 +1071,7 @@ export function isKoala(model: CreatureModel): boolean {
   return model.headFamily === 'Mammalia' && model.genus === 'Phascolarctos';
 }
 
-function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean): void {
+function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean, close: number): void {
   const Hk = bodyHeight / KOALA_BODY_TOP_PER_H;
   const head3 = { group: 'head' as const };
   const S = KOALA_SKULL.semi;
@@ -1052,9 +1129,14 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
     layer(`eye-pupil-${nm}`, Ey.pupil, 0.012, col(EYE_COLOR));
     if (wilted) {
       const eyeR = (Ey.ball[0] / 2) * Hk;
+      // L68: lid height and depth from the closure target (lidSolve), world units.
+      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
+      const lidTz = (Ey.ball[2] / 2) * 1.3 * Hk;
+      const lidDz = -lidSink(lidHy, lidTz);
+      const sol = lidSolve(close, (Ey.ball[1] / 2) * Hk * WILT_EYE_SCALE_Y, (Ey.ball[2] / 2) * Hk, lidHy, lidTz, lidDz);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hk - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, (Ey.ball[2] / 2) * 1.3 * Hk)),
-        scale: v3(1, WILT_LID_SCALE_Y, Ey.ball[2] / 2 * 1.3 / (WILT_LID_RADIUS_MULT * Ey.ball[0] / 2)), rotation: v3(0, 0, 0), color: prim,
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + sol.lift, (zs - 0.004) * Hk + lidDz),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, 0, 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
@@ -1106,7 +1188,7 @@ export function isOwl(model: CreatureModel): boolean {
   return model.headFamily === 'Aves' && model.genus === 'Bubo';
 }
 
-function buildOwlHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Ho: number, wilted: boolean): void {
+function buildOwlHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Ho: number, wilted: boolean, close: number): void {
   const head3 = { group: 'head' as const };
   const S = OWL_SKULL.semi;
   // Skull centre relative to the neck pivot (fresh: the pivot is NECK_ROOT_SINK below the body top). No neck part.
@@ -1146,10 +1228,14 @@ function buildOwlHead(add: AddPart, col: (hex: string) => string, head: Creature
     if (wilted) {
       // Lid in the disc tint, in front of the eye layers, over its upper part.
       const eyeR = (E.rim / 2) * Ho;
+      // L68: lid height and depth from the closure target (lidSolve), world units; the eye centre is at discFront + OWL_EYE_LAYER.rim.dz.
+      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
+      const lidDz = (0.005 - OWL_EYE_LAYER.rim.dz) * Ho - lidSink(lidHy, 0.035 * Ho);
+      const sol = lidSolve(close, eyeR * WILT_EYE_SCALE_Y, (OWL_EYE_LAYER.rim.t / 2) * Ho, lidHy, 0.035 * Ho, lidDz);
       add({
         kind: 'sphere', name: `lid-${nm}`,
-        position: v3(side * E.x * Ho + side * WILT_LID_OUT * eyeR, cy + E.y * Ho + WILT_LID_LIFT * eyeR, (discFront + 0.005) * Ho - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, 0.035 * Ho)),
-        scale: v3(1, WILT_LID_SCALE_Y, 0.035 / (WILT_LID_RADIUS_MULT * (E.rim / 2))), rotation: v3(0, 0, 0), color: tint,
+        position: v3(side * E.x * Ho + side * WILT_LID_OUT * eyeR, cy + E.y * Ho + sol.lift, (discFront + OWL_EYE_LAYER.rim.dz) * Ho + lidDz),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, 0, 0), color: tint,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
@@ -1226,7 +1312,7 @@ function ravenStream(head: CreatureModel['palettes']['head'], group: string): ()
   return mulberry32(fnv1a(`corvus-hackle:${head.primary}${head.secondary}${head.accent}:${group}`));
 }
 
-function buildRavenHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Hc: number, sx: number, sy: number, wilted: boolean): void {
+function buildRavenHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Hc: number, sx: number, sy: number, wilted: boolean, close: number): void {
   const head3 = { group: 'head' as const };
   const S = CORVUS_SKULL.semi;
   const cy = NECK_ROOT_SINK * bodyHeight - (CORVUS_HEAD_OVERLAP - S[1]) * Hc; // skull centre relative to the neck pivot
@@ -1287,9 +1373,13 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
     layer(`eye-iris-${nm}`, E.iris, E.irisT, E.irisDz, col(irisHex));
     layer(`eye-pupil-${nm}`, E.pupil, E.pupilT, E.pupilDz, col(EYE_COLOR));
     if (wilted) {
+      // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
+      const lidHy = WILT_LID_RADIUS_MULT * (E.ball / 2) * WILT_LID_SCALE_Y;
+      const lidDz = 0.022 - lidSink(lidHy, 0.02);
+      const sol = lidSolve(close, (E.ball / 2) * WILT_EYE_SCALE_Y, E.ballT / 2, lidHy, 0.02, lidDz);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(0.022 - lidSink(WILT_LID_RADIUS_MULT * (E.ball / 2) * WILT_LID_SCALE_Y, 0.02), WILT_LID_LIFT * (E.ball / 2)),
-        scale: v3(1, WILT_LID_SCALE_Y, 0.04 / (WILT_LID_RADIUS_MULT * E.ball)), rotation: rot, color: prim,
+        kind: 'sphere', name: `lid-${nm}`, position: at(lidDz, sol.lift),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball / 2))), rotation: rot, color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
@@ -1403,7 +1493,7 @@ export function isButterfly(model: CreatureModel): boolean {
   return model.headFamily === 'Insecta';
 }
 
-function buildButterflyHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Hb: number, wilted: boolean): void {
+function buildButterflyHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Hb: number, wilted: boolean, close: number): void {
   const head3 = { group: 'head' as const };
   const S = BUTTERFLY_SKULL.semi;
   const cy = NECK_ROOT_SINK * bodyHeight - (BUTTERFLY_HEAD_OVERLAP - S[1]) * Hb; // skull centre relative to the neck pivot
@@ -1458,9 +1548,13 @@ function buildButterflyHead(add: AddPart, col: (hex: string) => string, head: Cr
     layer(`eye-pupil-${nm}`, E.pupil, E.pupilDz, col(EYE_COLOR));
     if (wilted) {
       const eyeR = (E.ball[0] / 2) * Hb;
+      // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
+      const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;
+      const lidDz = 0.02 - lidSink(lidHy, 0.02);
+      const sol = lidSolve(close, (E.ball[1] / 2) * WILT_EYE_SCALE_Y, E.ball[2] / 2, lidHy, 0.02, lidDz);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(0.02 - lidSink(WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y, 0.02), WILT_LID_LIFT * (E.ball[0] / 2)),
-        scale: v3(1, WILT_LID_SCALE_Y, 0.04 / (WILT_LID_RADIUS_MULT * E.ball[0])), rotation: rot, color: prim,
+        kind: 'sphere', name: `lid-${nm}`, position: at(lidDz, sol.lift),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball[0] / 2))), rotation: rot, color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
@@ -1510,6 +1604,31 @@ function buildButterflyWings(add: AddPart, col: (hex: string) => string, Hb: num
         });
       });
     }
+  }
+}
+
+// L68: wilted eye corrections applied after the head is built, the same for every species (parts are matched by name).
+// (1) Gaze: the iris and pupil move up on the eyeball by R sin(theta), R = the unsquashed eyeball half height and theta = wiltGazeDeg(droop),
+//     measured along the eye's own up axis, so the head's forward droop does not turn the eyes down. (The generic head has no iris or pupil layer:
+//     its eyeball is the pupil, so it is left alone.)
+// (2) Highlight: colour = the layer under it (pupil, else eyeball) blended WILT_HIGHLIGHT_STRENGTH of the way to the fresh highlight colour,
+//     so the wilted highlight keeps 80% of the fresh contrast.
+function applyWiltEyes(parts: ScenePart[], droopDeg: number): void {
+  const theta = (wiltGazeDeg(droopDeg) * Math.PI) / 180;
+  const find = (name: string): ScenePart | undefined => parts.find((p) => p.name === name);
+  for (const nm of ['left', 'right']) {
+    const ball = find(`eye-${nm}`);
+    if (ball === undefined) continue;
+    const pupil = find(`eye-pupil-${nm}`);
+    const R = (ball.params.radius ?? 0) * (ball.scale[1] / WILT_EYE_SCALE_Y);
+    const a = ball.rotation[0];
+    const d = R * Math.sin(theta);
+    for (const layer of [find(`eye-iris-${nm}`), pupil]) {
+      if (layer === undefined) continue;
+      layer.position = v3(layer.position[0], layer.position[1] + d * Math.cos(a), layer.position[2] + d * Math.sin(a));
+    }
+    const hl = find(`eye-highlight-${nm}`);
+    if (hl !== undefined) hl.color = mixHex((pupil ?? ball).color, EYE_HIGHLIGHT_COLOR, WILT_HIGHLIGHT_STRENGTH);
   }
 }
 
@@ -1577,7 +1696,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const bs: Vec3 = wilted ? WILT_BODY_SCALE : [1, 1, 1];
   const bodyScale = v3(sx * bs[0], sy * bs[1], sx * bs[2]); // wilt factors apply after posture
   const bodyY = bodyScale[1]; // unit sphere sits on the ground
-  const tilt = wilted ? WILT_HEAD_TILT_RAD : 0;
+  const droopDeg = wiltDroopDeg(model);
+  const tilt = wilted ? (droopDeg * Math.PI) / 180 : 0; // L68: per-species droop
+  const close = wiltLidClose(model);
   // The posture tilt swings the body top about its centre; the neck base follows it.
   const pivot = v3(-Math.sin(tiltZ) * bodyY, pivotY + (Math.cos(tiltZ) - 1) * bodyY, 0);
 
@@ -1599,28 +1720,28 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) || isButterfly(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
-    buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
+    buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt, close);
     buildSeahorseTail(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H * SEAHORSE_ASSEMBLY_SCALE, bodyY, bodyScale);
     pivot[2] = SEAHORSE_NECK[0]![0] * SEAHORSE_HEIGHT_PER_BODY * H; // L52: the group origin is the neck root P0, which is now ahead of the body centre
   } else if (bear) {
     // L57 (v2.18): Ursus head rebuilt in units of H (full height); no neck part, the head sinks into the body.
-    buildBearHead(add, col, head, H, wilted);
+    buildBearHead(add, col, head, H, wilted, close);
     buildBearTail(add, col, body, H, bodyY, bodyScale);
   } else if (koala) {
     // L60 (v2.23): Phascolarctos head rebuilt in units of H (full height); no neck part, no muzzle, the head sinks into the body.
-    buildKoalaHead(add, col, head, H, wilted);
+    buildKoalaHead(add, col, head, H, wilted, close);
   } else if (isOwl(model)) {
     // L58 (v2.20): Bubo head rebuilt in units of H (derived from the body width); no neck part, the head sinks into the body.
-    buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted);
+    buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted, close);
   } else if (isRaven(model)) {
     // L59 (v2.21): Corvus head rebuilt in units of H (derived from the body width); no neck tube, a thick connector bridges head and body.
     const Hc = (2 * sx) / CORVUS_BODY_WIDTH_PER_H;
-    buildRavenHead(add, col, head, H, Hc, sx, sy, wilted);
+    buildRavenHead(add, col, head, H, Hc, sx, sy, wilted, close);
     buildRavenWings(add, col, body, Hc, bodyScale, bodyY);
   } else if (isButterfly(model)) {
     // L61 (v2.24): Insecta rebuilt in units of H (derived from the body width): four wings, a wide head fused with its cheeks, no neck part.
     const Hb = (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H;
-    buildButterflyHead(add, col, head, H, Hb, wilted);
+    buildButterflyHead(add, col, head, H, Hb, wilted, close);
     buildButterflyWings(add, col, Hb, bodyY + bodyScale[1] - 0.5 * BUTTERFLY_HEAD_OVERLAP * Hb);
   } else if (octopus) {
     // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
@@ -1633,7 +1754,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const cT = Math.cos(tilt);
     const sT = Math.sin(tilt);
     buildOctopusHead(add, col, head, {
-      H: H / OCTOPUS_BODY_TOP_PER_H, pivotNominalY: (1 - NECK_ROOT_SINK) * H, bt, wilted, bodyRAt,
+      H: H / OCTOPUS_BODY_TOP_PER_H, pivotNominalY: (1 - NECK_ROOT_SINK) * H, bt, wilted, close, bodyRAt,
       toWorld: (q) => [q[0], pivot[1] + q[1] * cT - q[2] * sT, pivot[2] + q[1] * sT + q[2] * cT],
       fromWorld: (w) => [w[0], (w[1] - pivot[1]) * cT + (w[2] - pivot[2]) * sT, -(w[1] - pivot[1]) * sT + (w[2] - pivot[2]) * cT],
     });
@@ -1680,10 +1801,14 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
       });
       if (wilted) {
         // Eyelid: a flat sphere in the head colour over the upper half of the eye, so the eye reads as half-closed skin.
+        // L68: lid height and depth from the closure target (lidSolve).
+        const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
+        const lidDz = -lidSink(lidHy, WILT_LID_RADIUS_MULT * eyeR);
+        const sol = lidSolve(close, eyeR * WILT_EYE_SCALE_Y, eyeR, lidHy, WILT_LID_RADIUS_MULT * eyeR, lidDz);
         add({
           kind: 'sphere', name: side < 0 ? 'lid-left' : 'lid-right',
-          position: at(eyeCx + side * WILT_LID_OUT * eyeR, eyeY * hr + WILT_LID_LIFT * eyeR, eyeZ * hr - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, WILT_LID_RADIUS_MULT * eyeR)),
-          scale: v3(1, WILT_LID_SCALE_Y, 1), rotation: skullRot, color: col(head.primary),
+          position: at(eyeCx + side * WILT_LID_OUT * eyeR, eyeY * hr + sol.lift, eyeZ * hr + lidDz),
+          scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: skullRot, color: col(head.primary),
           params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
         });
       }
@@ -1782,13 +1907,15 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     }
   }
 
+  if (wilted) applyWiltEyes(parts, droopDeg);
+
   return {
     wilted,
     headGroup: { pivot, tilt, baseTilt: r4(bt) },
     wilt: wilted
       ? {
           saturationMult: WILT_SATURATION_MULT, lightnessDelta: WILT_LIGHTNESS_DELTA, lightnessFloor: WILT_LIGHTNESS_FLOOR,
-          headTilt: WILT_HEAD_TILT_RAD, bodyScale: v3(...WILT_BODY_SCALE),
+          headTilt: tilt, bodyScale: v3(...WILT_BODY_SCALE),
         }
       : null,
     parts,

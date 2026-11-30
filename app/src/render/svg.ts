@@ -1,5 +1,6 @@
 import type { CreatureModel, HealthState } from '../types.ts';
 import { escapeHtml } from './escape.ts';
+import { STAGE_BACKGROUND } from './stage.ts';
 
 // One rendering language: every shape uses the same ink stroke, round joins and
 // the same dashed stitch seam. Fresh and wilted differ only by saturation,
@@ -8,6 +9,7 @@ import { escapeHtml } from './escape.ts';
 type Palette = CreatureModel['palettes']['body'];
 
 const INK = '#1b2a22';
+const STALE_CUE_COLOR = '#2b4338'; // L68: dark text on the light stage gradient (contrast checked in design.md v2.29)
 const WILT_DESATURATION = 0.6;
 const WILT_BODY_SCALE = 0.9;
 const STROKE = `stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
@@ -269,11 +271,14 @@ export function renderSvg(model: CreatureModel, health: HealthState): string {
   const amplitude = tremorAmplitude(model, health);
   const tremorClass = amplitude > 0 ? ' class="tremor"' : '';
   const cue = wilted
-    ? `<text x="200" y="388" text-anchor="middle" font-family="serif" font-size="14" fill="#c9c3a8">data is stale</text>`
+    ? `<text x="200" y="388" text-anchor="middle" font-family="serif" font-size="14" fill="${STALE_CUE_COLOR}">data is stale</text>`
     : '';
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" data-health="${health}" aria-label="${escapeHtml(model.displayName)}">` +
     `<title>${escapeHtml(model.displayName)}</title>` +
+    // L68: the same vertical stage gradient as the three.js scene, drawn as the first element so PNG capture includes it.
+    `<defs><linearGradient id="stage-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${STAGE_BACKGROUND.top}"/><stop offset="1" stop-color="${STAGE_BACKGROUND.bottom}"/></linearGradient></defs>` +
+    `<rect data-fragment="stage" x="0" y="0" width="400" height="400" fill="url(#stage-bg)"/>` +
     `<style>${styles(amplitude)}</style>` +
     `<g${tremorClass}>${f.aura}${f.body}${f.head}</g>${cue}</svg>`
   );

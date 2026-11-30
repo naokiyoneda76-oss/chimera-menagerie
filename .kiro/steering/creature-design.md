@@ -43,7 +43,7 @@ Rules:
 - (a) Visible stitch seams where parts from different feeds join (dashed seam lines / patch edges) — the Frankenstein stitching is shown, not hidden.
 - (b) One line style and one rendering language across all parts, body plans and both health states; palettes are per-part (Contract 3: weather seed for body/limbs/pattern, species seed for head, seismic seed for aura); fresh vs wilted differ ONLY by saturation, posture and aura, never by drawing style.
 - (c) A specimen-label motif frames the creature: its stitched name, the three data sources, and data age are always presented in the same label style (like a museum specimen tag). The label states the per-part provenance in words: body / mood / limbs / pattern from the city's weather (Open-Meteo); aura / tremor from earthquakes (USGS); head / name from the resolved species (GBIF, showing its scientific name); plus each feed's source state (live / snapshot / emergency) and reference time.
-- (d) The page keeps one haunted-botanical-lab tone (deep green/ink background, parchment label) in every state.
+- (d) The page keeps one botanical-lab tone (L68, design v2.29: pale mint vertical gradient `#E1F0E8` to `#A6CBBF` shared by the creature stage and the page, dark ink text with at least 4.5:1 contrast, parchment label) in every state.
 - (e) Tremor (seismic-driven, amplitude from event count, exactly 0 when the seismic feed is empty) and idle breathing (mood-driven, runs only in the fresh state) are distinct motions. Both respect the user's `prefers-reduced-motion` setting (animation off when reduced motion is requested).
 
 ## Health states
