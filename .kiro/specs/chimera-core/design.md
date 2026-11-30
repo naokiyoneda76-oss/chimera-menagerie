@@ -432,7 +432,7 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
 5. Validate ONLY the normalized schema per Contract 2 (never run the live-API normalizers on bundle data):
    - **WeatherValues**: required fields `temperatureC`, `humidityPct`, `weatherCode`, `windSpeedKmh`, `windDirectionDeg`, `precipitationMm`, `observedAtUtc` (all present and correctly typed).
    - **SeismicValues**: required fields `eventCount`, `maxMagnitude`, `anyTsunami`, `generatedAtUtc`.
-   - **SpeciesValues**: required fields `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus` (nullable ranks are valid).
+   - **SpeciesValues**: required fields `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus`, `resolvedAtUtc` (nullable ranks are valid; `resolvedAtUtc` must be present — a record missing it fails validation and that feed is substituted per step 7).
 
 6. Build `FeedSlices`:
    - **Weather slice**: `{ values: weatherValues, source: 'snapshot', referenceTimeUtc: weatherValues.observedAtUtc }`
