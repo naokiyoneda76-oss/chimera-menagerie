@@ -449,6 +449,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `npm test` passes in the sandbox (242 of 242, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --noUnusedLocals`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
 
+## L63: finishing texture polish (design v2.25)
+
+**Date**: 2026-12-01. Branch `feat/l63-polish-v2-25`, from `main`. All species.
+
+**Why**: external review (73/100) flagged texture and integration: hard shadows, a dark underside, floating eyelids, an obvious koala ear fringe seam, small feet. Blind reads already pass for every species, so shapes were not touched.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.25, tasks.md 9.40, README test count): shadow radius 10 to 14, shadow intensity 0.55 to 0.45, hemisphere ground `#2a3324` to `#46513f`, ambient 1.0 to 1.1; `WILT_LID_RADIUS_MULT` 1.15 to 1.25 and octopus lid semi-axes x and y x1.085; koala fringe `sink` 0.25 radius; `LEG_FOOT_SCALE` 1.15. Tests 242 to 244.
+
+**Deviations from the brief**: the owl tufts were already `headShade`, so no colour change was made; a test pins it. Lid adhesion is done by enlarging the lid only (depth unchanged), not by moving it onto the eye surface.
+
+**Verification status**: `node --test` in the sandbox: 244 pass, 0 fail. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.
