@@ -50,10 +50,34 @@ function geometryFor(part: ScenePart): BufferGeometry {
 }
 
 export function mountThreeCreature(container: HTMLElement, model: CreatureModel, health: HealthState): ThreeCreature {
+  const geometries: BufferGeometry[] = [];
+  const materials: Material[] = [];
+  const renderer = new WebGLRenderer({ antialias: true });
+  // If anything below throws, release the GL context and GPU resources before
+  // the caller falls back to SVG.
+  try {
+    return buildCreature(renderer, geometries, materials, container, model, health);
+  } catch (error) {
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
+    renderer.dispose();
+    renderer.forceContextLoss();
+    renderer.domElement.remove();
+    throw error;
+  }
+}
+
+function buildCreature(
+  renderer: WebGLRenderer,
+  geometries: BufferGeometry[],
+  materials: Material[],
+  container: HTMLElement,
+  model: CreatureModel,
+  health: HealthState,
+): ThreeCreature {
   const description = buildScene(model, health);
   const size = Math.max(container.clientWidth, container.clientHeight, 400);
 
-  const renderer = new WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio ?? 1, 2));
   renderer.setSize(size, size, false);
   renderer.shadowMap.enabled = true;
@@ -68,9 +92,6 @@ export function mountThreeCreature(container: HTMLElement, model: CreatureModel,
 
   const scene = new Scene();
   scene.background = new Color(BACKGROUND);
-
-  const geometries: BufferGeometry[] = [];
-  const materials: Material[] = [];
 
   const group = new Group();
   group.scale.set(...description.group.scale);

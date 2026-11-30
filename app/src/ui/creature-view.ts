@@ -47,8 +47,6 @@ export async function mountCreature(
   deps: MountDeps = defaultDeps(),
 ): Promise<'three' | 'svg'> {
   const mine = ++sequence;
-  current?.dispose();
-  current = null;
 
   if (chooseRenderer(deps.webgl) === 'three') {
     try {
@@ -59,13 +57,18 @@ export async function mountCreature(
         mount.dispose();
         return 'three';
       }
+      // The new canvas has replaced the stage content; release the old mount.
+      const previous = current;
       current = mount;
+      previous?.dispose();
       return 'three';
     } catch {
       if (mine !== sequence) return 'svg';
       // fall through to SVG
     }
   }
+  current?.dispose();
+  current = null;
   stage.innerHTML = renderSvg(model, health);
   return 'svg';
 }
