@@ -83,24 +83,11 @@ interface SpeciesValues {
   resolvedAtUtc: string; // instant of the species/match resolution (non-null)
 }
 
-// Intermediate type produced by normalizeSpecies (never reads a clock); same fields as SpeciesValues, resolvedAtUtc not yet stamped
-interface SpeciesDraft {
-  scientificName: string;
-  canonicalName: string;
-  usageKey: number;
-  matchType: string;
-  klass: string | null;
-  family: string | null;
-  phylum: string | null;
-  genus: string | null;
-  resolvedAtUtc: string | null;
-}
+// Intermediate type produced by normalizeSpecies (never reads a clock); same fields as SpeciesValues, resolvedAtUtc is ALWAYS null before stamping
+type SpeciesDraft = Omit<SpeciesValues, 'resolvedAtUtc'> & { resolvedAtUtc: null };
 
 // The built-in emergency species constant (never resolved)
-interface EmergencySpeciesValues {
-  resolvedAtUtc: null;
-  // all other fields are the emergency constants
-}
+type EmergencySpeciesValues = Omit<SpeciesValues, 'resolvedAtUtc'> & { resolvedAtUtc: null };
 
 // Feed slice wrapper with source and reference time
 interface FeedSlice<T> {
@@ -321,7 +308,7 @@ Displays:
   - **Seismic**: "feed generated" (generatedAtUtc)
   - **Species**: for `live` and `snapshot` slices, show the record's `resolvedAtUtc` as the resolution time (phrased as "time since resolution"). For an `emergency` species slice, show NO resolution time and label it "built-in placeholder data"; the slice's `referenceTimeUtc` is never presented as a resolution time.
 - Source state per slice: `live`, `snapshot`, `emergency`. For an emergency slice, the label shows the source state 'emergency' and does NOT present the slice's `referenceTimeUtc` under a reference-time-kind label ("model valid time", "feed generated"): it is a substitution instant, not a model valid time or feed generation time.
-- Guard note: when the displayed health is worse than the slices' ages alone would imply (the monotonic guard is holding the state), the label or indicator adds a short note that the creature stays wilted until the next Feed.
+- Guard note: when the displayed health is worse than the slices' ages alone would imply (the monotonic guard is holding the state), the label or indicator adds a short note that the creature stays wilted until the next Feed. This is the fourth explanation branch of REQ-14.2: when the health is stale ONLY because the guard is holding a demotion (e.g. the clock was corrected back and has since returned to normal, so no slice is old, failed, or currently in the future), the copy states that the creature stays wilted until the next successful Feed, and it does NOT blame old data, a failure, or the clock.
 - For snapshot: show recording date (`result.manifestFetchedAtUtc`). When `manifestFetchedAtUtc` is null, the label states that the recording date is unavailable and shows no date.
 - For emergency: label as "built-in placeholder data"
 
