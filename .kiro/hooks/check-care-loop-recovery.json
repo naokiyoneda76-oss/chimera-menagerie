@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "check-care-loop-recovery",
+      "trigger": "PostFileSave",
+      "description": "Verifies cold start wilt, per-feed fallback, and Feed recovery using only the fixture bundle",
+      "matcher": "app/src/care/(state|feed|snapshot|controller)\\.ts$",
+      "action": {
+        "type": "command",
+        "command": "cd app && node --test src/care/recovery.test.ts || { echo \"check-care-loop-recovery FAILED: see offending scenario and expected vs actual above\" >&2; exit 1; }"
+      }
+    }
+  ]
+}
