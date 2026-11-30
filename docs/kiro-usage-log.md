@@ -378,3 +378,22 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (g) The old `ear-tuft-left/right` names changed to `ear-tuft-{side}-{0..2}`; the L42 tuft test was updated.
 
 **Verification status**: `npm test` passes in the sandbox (219 of 219, 0 failed). `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess` (no `three` import involved). `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run; the test file shows the same 6 type errors as on `main` (missing `node` types). The look is unverified and merge-side.
+
+## L59: raven head, hackles and folded wings rebuilt (design v2.21)
+
+**Date**: 2026-12-01. Branch `feat/l59-raven-rebuild-v2-21`, from `main`. Corvus only; Bubo and other birds unchanged.
+
+**Why**: the Reykjavik raven read as a small bird head (about 25/100 legibility as a raven). A raven is recognised by its large beak and throat hackles.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.21, tasks.md 9.36, README counts): new `buildRavenHead` and `buildRavenWings`, selected by `isRaven` (Aves and genus Corvus). Two-ellipsoid beak (darkest head shade, upper tip about 0.32H ahead of the skull, root 0.26H wide, tip down); thick `neck-base` connector 0.43H under a 0.44H skull (no neck tube); 28 hackles (throat 8 + 8, cheeks 3 + 3, nape 6) in head shade/tint with variation from a stream seeded by the species-seed palette; layered eyes D 0.11H at +-0.16H; two folded-wing ellipsoids on the body sides (body shade). Tests 219 to 226 (two updated, seven added).
+
+**Interpretations and deviations from the brief**:
+(a) The body width is fixed by the weather, so H is derived from it (body width = 0.56H).
+(b) "Total protrusion 0.30 to 0.35H" is read as the frontmost beak point (the upper beak) relative to the skull front, about 0.32H. The lower beak is shorter.
+(c) "Root width 0.25 to 0.28H" is the upper beak ellipsoid's full width (0.26H), placed so its widest section is at the skull front.
+(d) The model has no numeric part seed, so the hackle stream is seeded from the head palette hex values (themselves derived from the species seed).
+(e) Hackle sizes, rows, rotations, eye layer sizes, iris colour (head secondary x0.55 lightness), wing size and angles are not in the brief and were chosen here. The lower throat row is placed on the front of the connector or body, whichever is further forward, so it is not buried by the body.
+(f) The old Corvus 1.3x beak test and the L58 "Corvus keeps the old head" test were replaced.
+(g) The look was not rendered, so the proportions are verified only numerically.
+
+**Verification status**: `npm test` passes in the sandbox (226 of 226, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --target es2022`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run.
