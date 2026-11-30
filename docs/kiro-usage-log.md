@@ -483,6 +483,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `node --test` in the sandbox: 253 pass, 0 fail. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
 
+## L67: eyelid integration and lighting lift (design v2.28)
+
+**Date**: 2026-12-01. Branch `feat/l67-lid-light-v2-28`, from `main`. All species with a wilted lid, lighting, owl.
+
+**Why**: external review leftovers: wilted lids read as floating parts, lower body too dark, owl ear tufts read as leaves.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.28, tasks.md 9.43, README test count): wilted lid centres sunk toward the eye by 0.3 x 2 x min(vertical, depth semi axis) (`WILT_LID_EMBED` 0.3, `lidSink`); hemisphere light 1.15 to 1.3, shadow intensity 0.45 to 0.40; owl tuft width x1.25 (`OWL_TUFT_WIDTH_MULT`). Tests 253 to 256.
+
+**Deviations from the brief**: the lid radius multiplier was already 1.25 (above the eye radius), so it is unchanged. There is no separate ambient light, so the hemisphere +0.15 is the only light-intensity increase. The embed uses the lid's smaller extent so thin lids do not vanish. `tsc` and the real render were not run here.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.
