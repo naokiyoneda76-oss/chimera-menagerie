@@ -1,60 +1,71 @@
 # Chimera Menagerie
 
-A creature-care web app where a monster is stitched together from live public
-data about the planet right now — its body is the weather, its aura is the
-earthquake feed, its head and name come from real species data.
-**This creature is alive because the planet is.**
+A living creature stitched from real planetary data — weather for its body, earthquakes for the ripples and tremors beneath it, and species occurrence records for its head and name.
 
-Built with Kiro for **Kiroween 2026** (Frankenstein category).
+Built for Kiroween's Frankenstein category, Chimera Menagerie is a playful front-end for real planetary data.
 
-> Status: in preparation. The application code is written in Kiro sessions;
-> this repository currently holds the project scaffold, the recorded data
-> snapshot bundle, and draft steering documents (marked DRAFT in
-> `.kiro/steering/`).
+## What it does
 
-## How it works
+Chimera Menagerie deterministically generates creatures for seven cities: Tokyo, Osaka, Sapporo, Fukuoka, Naha, Reykjavik and Sydney.
 
-1. Pick a city. The app fetches three keyless public feeds from the browser:
-   - **Weather** — Open-Meteo (body plan, mood, limbs from wind, pattern
-     from precipitation)
-   - **Earthquakes** — USGS M4.5+ past-day GeoJSON (aura and tremor)
-   - **Species** — GBIF `species/match` against a fixed scientific-name
-     seed list (head silhouette, name seed)
-2. A deterministic seed turns those values into a generative SVG creature:
-   same data, same creature.
-3. **Feed** the creature = re-fetch the data. Let the data go stale and the
-   creature visibly wilts. A recorded snapshot bundle
-   (`app/public/snapshots/`) ships with the app, so it always renders —
-   on snapshot data it renders in its wilted state.
+Each creature is stitched together from three data feeds:
 
-## Run locally
+| Data feed | What it shapes |
+| --- | --- |
+| Open-Meteo | The creature's body, based on weather data |
+| USGS | Ripples and tremors beneath the creature, based on earthquake data |
+| GBIF | The creature's head and name, based on species occurrence records |
 
-```bash
-cd app
-npm install
-npm run dev
+As the data grows stale, the creature wilts. Feed brings it back to life. Data failure becomes part of the care experience rather than an error screen.
+
+The app is built with TypeScript and three.js, rendering from a pure, deterministic scene description, with an SVG fallback.
+
+## Build and test
+
+Build:
+
+```sh
+npm run build
 ```
 
-## Repository layout
+Run the 180 automated tests:
 
-- `app/` — Vite + TypeScript SPA (static, no backend, no API keys)
-- `mcp/` — MCP servers used during development (`weather-mcp`, `seismic-mcp`)
-- `.kiro/` — steering, specs, hooks and MCP settings produced by the Kiro
-  workflow (kept visible on purpose; see the hackathon rules)
+```sh
+npm test
+```
+
+### Fixture mode
+
+Set `VITE_FIXTURE=1` to build in fixture mode:
+
+```sh
+VITE_FIXTURE=1 npm run build
+```
+
+## How we used Kiro
+
+| Kiro feature | How we used it | Why it worked | Evidence in repo |
+| --- | --- | --- | --- |
+| Specs (.kiro/specs) | Requirements, design and tasks for the whole creature system, versioned through design revisions v2.0–v2.6 | Every session coded against the same contract | `.kiro/specs/chimera-core/` |
+| Steering (.kiro/steering) | Four standing rule files: product.md, tech.md, structure.md, creature-design.md (the value-to-part stitching map) | Sessions inherited the same design law across 50+ sessions | `.kiro/steering/` |
+| Kiro Web agent sessions | One scoped task per session, each producing a PR verified (build + tests + screenshots) before merge | Small, reviewable steps | Merged PRs list on GitHub |
+| Custom MCP servers | weather-mcp / seismic-mcp / species-mcp in `mcp/` — built with Kiro, used by Kiro sessions to refresh the offline snapshot bundle; the app calls the APIs directly at runtime | The snapshot bundle every creature is born from was produced by these tools | `mcp/`, `.kiro/settings/mcp.json` |
+| Hooks | Four hook definitions with check scripts | Scripts run and pass; hooks did not fire on agent save in Kiro Web — recorded plainly | `.kiro/hooks/` |
+| Usage log | Every session, decision and correction logged | Claims can be audited | `docs/kiro-usage-log.md` |
 
 ## Data sources and attribution
 
-- Weather data by Open-Meteo.com, licensed CC-BY 4.0.
-- Earthquake data: U.S. Geological Survey (USGS) GeoJSON feeds, public domain.
-- Species taxonomy: GBIF (gbif.org), GBIF Backbone Taxonomy.
+- **Open-Meteo** — weather data, licensed under CC BY 4.0.
+- **USGS (U.S. Geological Survey)** — earthquake data.
+- **GBIF (Global Biodiversity Information Facility)** — species occurrence records.
 
-## Disclosure
+## Verification scope
 
-The SPA scaffold was generated from the standard Vite starter template
-(vanilla-ts), which the hackathon rules explicitly allow. All application
-code beyond the starter template is written during the submission period
-in Kiro sessions.
+- Live API fetch = verified (2026-11-30 refresh)
+- Creature generation from live data = verified
+- Per-feed failure fallback in browser = verified live
+- Live Feed revival in a real browser = verified 2026-11-30 on the public deployment (https://naokiyoneda76-oss.github.io/chimera-menagerie/): Wilted (288 min old, all snapshot) → Feed → Fresh (3 min old, all live)
 
 ## License
 
-MIT — see `LICENSE`.
+MIT

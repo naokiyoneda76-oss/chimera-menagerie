@@ -190,3 +190,19 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Tests (3 new, 1 adjusted): ring shade and thickness, mantle ratio, sucker facing (cosine > 0.8); the L43 ring colour assertion now uses `neckRingShade`.
 
 **Verification status**: `npm test` passes in the sandbox (180 tests: 177 existing plus 3 new). `npm ci` is blocked in the sandbox (403), so `tsc`, `npm run build` and the real-render check are merge-side.
+
+## L45: fixes after the GPT visual re-review (73 points)
+
+**Why**: The GPT visual re-review scored 73 (up from 66; pass line 85). The seahorse was at 84 and needed only fine tuning. The octopus scored 64 and held the total down: it still did not read as an octopus at a glance (separate mantle dome on a head, 4 short arms). GPT's prescription was to redesign the octopus silhouette.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, design.md v2.7, tasks.md 9.21, README.md):
+- Octopus: one tall ellipsoid dome head (mantle part and `mantleShade` removed, no shape or colour border), eyes on the lower front, siphon kept; 6 arms fanned around the dome base with per-arm reach, drop, curl and swirl (outward, then down), tapered; 3 large flat `headTint` discs on each of the 2 front arms (radius 0.1 to 0.17 head radii, z scale 0.45 to 0.3, oriented to the surface normal).
+- Lighting: key 1.9 to 1.7, ambient 1.25 to 1.35, shadow radius 4 to 10, now `LIGHTING.key.shadowRadius`.
+- Wilted eyes: lid scaleY 0.35 to 0.5 for every head family.
+- Seahorse neck ring radius ratio 1.04 to 1.02.
+- Legs: squashed-sphere feet (`foot-<i>`) under shortened cylinders.
+- Ripples: lightness x1.15.
+- README.md replaced with the supplied text (it still says 180 tests and v2.0 to v2.6; see the verification note).
+- Tests: 7 new (single dome and eye placement, 6 arms and placement/variation, sucker size, lighting, eye floor, feet, ripple lightness), 3 old octopus tests rewritten, 1 mantle-lightness test removed, ring ratio assertions changed from 1.04 to 1.02.
+
+**Verification status**: `npm test` passes in the sandbox (184 tests: 180 before, 7 added, 1 removed, 3 rewritten in place). There is no `node_modules` in the sandbox, so `tsc`, `npm run build` and the real-render check (octopus silhouette, sucker visibility, soft shadows) are merge-side. The 3D result was checked only through the scene description numbers, not by looking at a render.

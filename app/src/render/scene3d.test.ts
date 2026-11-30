@@ -5,7 +5,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { NECK_RADIUS_RATIO } from './scene3d.ts';
-import { buildScene, headShade, neckRingShade, NECK_RING_HEIGHT_RATIO, MANTLE_LIGHTNESS, SUCKER_FACING, mantleShade, headTint, LIGHTING, NECK_RING_RADIUS_MULT, ARM_TIP_RADIUS_RATIO, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
+import { buildScene, headShade, neckRingShade, NECK_RING_HEIGHT_RATIO, SUCKER_FACING, headTint, LIGHTING, NECK_RING_RADIUS_MULT, ARM_TIP_RADIUS_RATIO, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -104,7 +104,7 @@ test('wilted: droop 0.49 rad about the neck base, no sink param, body squash, ey
     assert.ok(!JSON.stringify(w).toLowerCase().includes('sink'));
     // The head keeps its own rotation; the droop lives on the group.
     assert.deepEqual(part(w.parts, 'head').rotation, [w.headGroup.baseTilt, 0, 0]);
-    for (const e of ['eye-left', 'eye-right']) assert.equal(part(w.parts, e).scale[1], 0.35);
+    for (const e of ['eye-left', 'eye-right']) assert.equal(part(w.parts, e).scale[1], WILT_EYE_SCALE_Y);
     const wb = part(w.parts, 'body').scale;
     assert.ok(Math.abs(wb[0] / fb[0] - 1.06) < 1e-3 && Math.abs(wb[1] / fb[1] - 0.84) < 1e-3 && Math.abs(wb[2] / fb[2] - 1.04) < 1e-3);
     assert.equal(ripples(w.parts).length, 0);
@@ -374,8 +374,8 @@ test('eyes: diameter 0.08H, glossy highlight up and forward, lid scale applies t
   }
   const w = buildScene({ ...base(), headFamily: 'Syngnathidae' }, 'stale');
   for (const side of ['left', 'right']) {
-    assert.equal(part(w.parts, `eye-${side}`).scale[1], 0.35);
-    assert.equal(part(w.parts, `eye-highlight-${side}`).scale[1], 0.35);
+    assert.equal(part(w.parts, `eye-${side}`).scale[1], WILT_EYE_SCALE_Y);
+    assert.equal(part(w.parts, `eye-highlight-${side}`).scale[1], WILT_EYE_SCALE_Y);
   }
 });
 
@@ -398,32 +398,30 @@ test('Cephalopoda is an alias of Octopodidae: octopus mantle part, same as the f
   const c = withFamily('Cephalopoda');
   const o = withFamily('Octopodidae');
   assert.deepEqual(c.parts.map((p) => p.name), o.parts.map((p) => p.name));
-  assert.ok(c.parts.some((p) => p.name === 'mantle'));
-  assert.ok(!withFamily('Zzz').parts.some((p) => p.name === 'mantle'));
+  assert.ok(c.parts.some((p) => p.name === 'arm-5'));
+  assert.ok(!withFamily('Zzz').parts.some((p) => p.name === 'arm-0'));
   assert.deepEqual(c, o);
 });
 
-test('octopus head: 4 arm tubes arc down and forward from the head base in head primary, plus a side siphon cone', () => {
+test('octopus head: 6 arm tubes hang from the dome base in head primary, plus a side siphon cone', () => {
   for (const f of ['Octopodidae', 'Cephalopoda']) {
     const m = { ...base(), headFamily: f };
     const s = buildScene(m, 'fresh');
     const hr = part(s.parts, 'head').params.radius;
     const arms = s.parts.filter((p) => /^arm-\d$/.test(p.name));
-    assert.equal(arms.length, 4);
+    assert.equal(arms.length, 6);
     for (const a of arms) {
       const pts = a.points as Vec3[];
       assert.equal(a.kind, 'tube');
       assert.equal(a.group, 'head');
       assert.equal(a.color, m.palettes.head.primary);
       assert.ok(pts.length >= 3);
-      assert.ok(pts.every((q, i) => i === 0 || (q[1] < (pts[i - 1] as Vec3)[1] && q[2] > (pts[i - 1] as Vec3)[2])), 'arm goes down and forward');
+      assert.ok(pts[pts.length - 1]![1] < pts[0]![1], 'arm ends lower than it starts');
       assert.ok(a.params.radius < 0.3 * hr);
     }
-    assert.equal(new Set(arms.map((a) => (a.points as Vec3[])[3]![0])).size, 4, 'arms are spread sideways');
     const siphon = part(s.parts, 'siphon');
     assert.equal(siphon.kind, 'cone');
     assert.ok(Math.abs(siphon.position[0]) > 0.7 * hr, 'siphon on the side');
-    assert.ok(s.parts.some((p) => p.name === 'mantle'));
   }
   assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name === 'siphon'));
 });
@@ -432,7 +430,7 @@ test('Osaka-style species record (klass Cephalopoda, family Octopodidae) generat
   const sp = { ...slices.species, values: { ...slices.species.values, canonicalName: 'Octopus vulgaris', klass: 'Cephalopoda', family: 'Octopodidae', genus: 'Octopus' } };
   const m = generateCreature({ ...slices, species: sp }, tokyo);
   assert.equal(m.headFamily, 'Octopodidae'); // headFamilyOf prefers a known family key
-  assert.ok(buildScene(m, 'fresh').parts.some((p) => p.name === 'mantle'));
+  assert.ok(buildScene(m, 'fresh').parts.some((p) => p.name === 'arm-5'));
 });
 
 // ---- L42: genus propagation and genus micro-features ----
@@ -515,56 +513,150 @@ test('L43 lighting: fill and ambient are strong, key stays the PCFSoft shadow ca
   assert.deepEqual(buildScene(base(), 'stale').lighting, s.lighting);
 });
 
-test('L43 octopus: mantle is a same-hue shade of head primary, not the secondary', () => {
-  const m = { ...base(), headFamily: 'Octopodidae' };
-  const mantle = part(buildScene(m, 'fresh').parts, 'mantle');
-  assert.equal(mantle.color, mantleShade(m.palettes.head.primary));
-  const hue = (hex: string): number => {
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
-    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
-    if (d === 0) return 0;
-    const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return (h * 60 + 360) % 360;
-  };
-  const dh = Math.abs(hue(mantle.color) - hue(m.palettes.head.primary));
-  assert.ok(Math.min(dh, 360 - dh) < 6, 'hue within a few degrees');
+test('L45 octopus head is one smooth dome: no mantle part, one tall ellipsoid, face on its lower front', () => {
+  for (const f of ['Octopodidae', 'Cephalopoda']) {
+    const m = { ...base(), headFamily: f };
+    const s = buildScene(m, 'fresh');
+    assert.ok(!s.parts.some((p) => p.name === 'mantle'), 'no separate mantle');
+    const heads = s.parts.filter((p) => p.kind === 'sphere' && p.group === 'head' && !/^(eye|sucker|foot)/.test(p.name));
+    assert.deepEqual(heads.map((p) => p.name), ['head'], 'the dome is the only head-sized sphere');
+    const head = part(s.parts, 'head');
+    assert.equal(head.color, m.palettes.head.primary, 'a single colour for the whole head');
+    assert.equal(head.scale[1], OCTOPUS_DOME_STRETCH_Y);
+    assert.ok(head.scale[1] > 1.2 && head.scale[0] === 1 && head.scale[2] === 1, 'tall dome (vertically elongated ellipsoid)');
+    for (const side of ['left', 'right']) {
+      const eye = part(s.parts, `eye-${side}`);
+      const rel: Vec3 = [eye.position[0] - head.position[0], eye.position[1] - head.position[1], eye.position[2] - head.position[2]];
+      const hr = head.params.radius;
+      assert.ok(rel[1] < 0, 'eyes in the lower half of the dome');
+      assert.ok(rel[2] > 0.25 * hr, 'eyes on the front');
+      const e = (rel[0] / hr) ** 2 + (rel[1] / (hr * head.scale[1])) ** 2 + (rel[2] / hr) ** 2;
+      assert.ok(e > 0.85 && e < 1.05, `eye sits on the dome surface (${e.toFixed(2)})`);
+    }
+    assert.equal(part(s.parts, 'siphon').kind, 'cone', 'siphon kept');
+  }
 });
 
-test('L43 octopus arms: 1.4x longer, strongly curved, tapered; front arms 2 and 3 carry 3 light suckers each', () => {
+test('L45 octopus arms: 6 around the base, outward then down, varied length and curvature, tapered', () => {
   const m = { ...base(), headFamily: 'Octopodidae' };
   const s = buildScene(m, 'fresh');
-  const hr = part(s.parts, 'head').params.radius;
+  const head = part(s.parts, 'head');
+  const hr = head.params.radius;
+  assert.equal(OCTOPUS_ARM_COUNT, 6);
+  assert.equal(OCTOPUS_ARMS.length, 6);
   const len = (pts: Vec3[]): number => pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - pts[i]![0], q[1] - pts[i]![1], q[2] - pts[i]![2]), 0);
-  for (let i = 0; i < 4; i++) {
+  const lens: number[] = [];
+  const bends: number[] = [];
+  const az: number[] = [];
+  for (let i = 0; i < 6; i++) {
     const a = part(s.parts, `arm-${i}`);
     const pts = a.points as Vec3[];
     assert.ok(a.params.radiusEnd! < a.params.radiusStart! * 0.3 && a.params.radiusEnd! > 0, 'tapers toward the tip');
     assert.ok(Math.abs(a.params.radiusEnd! - a.params.radiusStart! * ARM_TIP_RADIUS_RATIO) < 1e-3);
-    assert.ok(len(pts) > 2.2 * hr && len(pts) < 2.9 * hr, 'about 1.4x the old 1.77 head radii');
-    // strong arc: the tip drops further than it advances (curls down) and the chord is clearly shorter than the path
-    const chord = Math.hypot(pts[3]![1] - pts[0]![1], pts[3]![2] - pts[0]![2]);
-    assert.ok(chord < 0.95 * len(pts));
+    const horiz = (q: Vec3): number => Math.hypot(q[0] - head.position[0], q[2] - head.position[2]);
+    const tip = pts[pts.length - 1]!;
+    // outward first: the horizontal distance grows over the first half; then down: the tip is the lowest point
+    assert.ok(horiz(pts[2]!) > horiz(pts[0]!), 'arm goes outward from the dome base');
+    assert.ok(pts.every((q) => q[1] >= tip[1] - 1e-9) || pts[2]![1] > tip[1], 'arm ends by going down');
+    assert.ok(pts[1]![1] > tip[1] && pts[0]![1] > tip[1], 'arm hangs down toward the tip');
+    lens.push(len(pts) / hr);
+    const chord = Math.hypot(tip[0] - pts[0]![0], tip[1] - pts[0]![1], tip[2] - pts[0]![2]);
+    bends.push(chord / len(pts));
+    az.push((Math.atan2(tip[0] - head.position[0], tip[2] - head.position[2]) * 180) / Math.PI);
   }
+  assert.ok(Math.max(...lens) - Math.min(...lens) > 0.25, `lengths vary (${lens.map((x) => x.toFixed(2))})`);
+  assert.ok(Math.max(...bends) - Math.min(...bends) > 0.02, `curvature varies (${bends.map((x) => x.toFixed(3))})`);
+  assert.ok(lens.every((x) => x > 2), 'arms are long enough to read as arms');
+  // placement: front-left, front-right, left-outer, right-outer, back-left, back-right
+  const [fl, fr, lo, ro, bl, br] = az as [number, number, number, number, number, number];
+  assert.ok(fl < 0 && fl > -80 && fr > 0 && fr < 80, 'front pair in front, left and right');
+  assert.ok(lo < -80 && ro > 80, 'outer pair to the sides');
+  assert.ok(bl < -110 && br > 110, 'back pair behind, left and right');
+  assert.equal(new Set(az.map((x) => Math.round(x))).size, 6, 'six distinct directions');
+});
+
+test('L45 octopus suckers: 3 large flat tinted discs on each of the two front arms', () => {
+  const m = { ...base(), headFamily: 'Octopodidae' };
+  const s = buildScene(m, 'fresh');
+  const hr = part(s.parts, 'head').params.radius;
+  assert.deepEqual([...SUCKER_ARMS], [0, 1]);
   const suckers = s.parts.filter((p) => p.name.startsWith('sucker-'));
   assert.equal(suckers.length, 6);
-  for (const arm of [2, 3]) assert.equal(suckers.filter((p) => p.name.startsWith(`sucker-${arm}-`)).length, 3);
+  for (const arm of SUCKER_ARMS) assert.equal(suckers.filter((p) => p.name.startsWith(`sucker-${arm}-`)).length, 3);
+  const armR = part(s.parts, 'arm-0').params.radius;
   for (const k of suckers) {
     assert.equal(k.kind, 'sphere');
     assert.equal(k.group, 'head');
     assert.equal(k.color, headTint(m.palettes.head.primary));
-    assert.ok(k.scale[2] < 0.6 * k.scale[0], 'flattened');
-    assert.ok(k.params.radius < 0.2 * hr);
+    assert.ok(k.scale[2] <= SUCKER_FLATNESS + 1e-9 && k.scale[2] < 0.5 * k.scale[0], 'flat disc');
+    assert.ok(k.params.radius >= 0.12 * hr, `large enough to read (${(k.params.radius / hr).toFixed(3)} head radii)`);
+    assert.ok(k.params.radius >= 0.6 * armR, 'about the width of the arm or wider');
+    assert.ok(k.params.radius <= SUCKER_RADIUS_RATIO * hr + 1e-3);
   }
+  assert.ok(hsl(headTint(m.palettes.head.primary))[2] > hsl(m.palettes.head.primary)[2], 'lighter than the arm');
   assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name.startsWith('sucker-')));
 });
 
-test('L43 seahorse neck rings: radius about 1.04x the neck tube, node kept', () => {
+test('L45 lighting: shadow radius 10, key 1.7, ambient 1.35', () => {
+  const s = buildScene(base(), 'fresh');
+  assert.equal(s.lighting.key.shadowRadius, 10);
+  assert.equal(s.lighting.key.intensity, 1.7);
+  assert.equal(s.lighting.ambient.intensity, 1.35);
+  assert.equal(s.lighting.key.shadow, 'PCFSoft');
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('key.shadow.radius = L.key.shadowRadius'), 'renderer applies the description value');
+});
+
+test('L45 wilted eyes are half-closed round eyes: lid scaleY floor 0.5 for every head family', () => {
+  assert.equal(WILT_EYE_SCALE_Y, 0.5);
+  for (const f of ['Syngnathidae', 'Octopodidae', 'Mammalia', 'Aves', 'Insecta', 'Zzz']) {
+    for (const h of ['stale', 'emergency'] as HealthState[]) {
+      const w = buildScene({ ...base(), headFamily: f }, h);
+      for (const side of ['left', 'right']) {
+        assert.ok(part(w.parts, `eye-${side}`).scale[1] >= 0.5, `${f} ${side}`);
+        assert.ok(part(w.parts, `eye-highlight-${side}`).scale[1] >= 0.5);
+      }
+    }
+  }
+});
+
+test('L45 legs end in a squashed sphere foot resting on the ground', () => {
+  const m = { ...base(), limbs: { type: 'long' as const, count: 4, sailCount: 0 } };
+  const s = buildScene(m, 'fresh');
+  for (let i = 0; i < 4; i++) {
+    const leg = part(s.parts, `leg-${i}`);
+    const foot = part(s.parts, `foot-${i}`);
+    assert.equal(foot.kind, 'sphere');
+    assert.equal(foot.scale[1], LEG_FOOT_SQUASH);
+    assert.ok(foot.scale[1] < 1);
+    assert.ok(Math.abs(foot.params.radius - leg.params.radiusBottom) < 1e-3, 'foot as wide as the leg bottom');
+    assert.equal(foot.position[0], leg.position[0]);
+    assert.equal(foot.position[2], leg.position[2]);
+    // the foot touches the ground (lowest point y = 0) and the cylinder starts at the foot centre
+    assert.ok(Math.abs(foot.position[1] - foot.params.radius * foot.scale[1]) < 1e-3);
+    assert.ok(Math.abs(leg.position[1] - leg.params.height / 2 - foot.position[1]) < 1e-3);
+    assert.equal(foot.color, leg.color);
+  }
+});
+
+test('L45 ripples are about 15% lighter than the L44 brass colours', () => {
+  assert.equal(RIPPLE_LIGHTNESS_MULT, 1.15);
+  const m = base();
+  for (const [heat, old] of [[0, '#8a7a3a'], [1, '#d4aa4a']] as const) {
+    const r = part(buildScene({ ...m, aura: { size: 0.9, colorHeat: heat, hasHalo: false, tremorAmplitude: 1 } }, 'fresh').parts, 'ripple-0');
+    const ratio = hsl(r.color)[2] / hsl(old)[2];
+    assert.ok(Math.abs(ratio - 1.15) < 0.04, `lightness ratio ${ratio.toFixed(3)} at heat ${heat}`);
+    assert.ok(Math.abs(hsl(r.color)[0] - hsl(old)[0]) < 4, 'hue kept');
+  }
+});
+
+test('L43/L45 seahorse neck rings: radius about 1.02x the neck tube, node kept', () => {
   const s = buildScene({ ...base(), headFamily: 'Syngnathidae' }, 'fresh');
   const nr = part(s.parts, 'neck').params.radius;
   const rings = s.parts.filter((p) => p.name.startsWith('neck-ring-'));
   assert.ok(rings.length >= 3);
-  assert.equal(NECK_RING_RADIUS_MULT, 1.04);
-  for (const r of rings) assert.ok(Math.abs(r.params.radiusTop / nr - 1.04) < 0.01 && r.params.radiusTop > nr);
+  assert.equal(NECK_RING_RADIUS_MULT, 1.02);
+  for (const r of rings) assert.ok(Math.abs(r.params.radiusTop / nr - 1.02) < 0.006 && r.params.radiusTop > nr);
 });
 
 test('L43 badge colour: --ok is #2b7043 and gives at least 4.5:1 against white', () => {
@@ -589,19 +681,11 @@ test('L44 neck rings: lightness x0.92 of the head primary, half the old thicknes
   const nr = part(s.parts, 'neck').params.radius;
   for (const r of rings) {
     assert.equal(r.color, neckRingShade(m.palettes.head.primary));
-    assert.ok(Math.abs(r.params.radiusTop / nr - 1.04) < 0.01);
+    assert.ok(Math.abs(r.params.radiusTop / nr - 1.02) < 0.006);
     // height = ratio x body height, neck radius = 0.1 x body height
     assert.ok(Math.abs(r.params.height / nr - NECK_RING_HEIGHT_RATIO / NECK_RADIUS_RATIO) < 0.01);
   }
   assert.ok(NECK_RING_HEIGHT_RATIO <= 0.022 / 2 + 1e-9);
-});
-
-test('L44 octopus mantle lightness x0.92', () => {
-  assert.equal(MANTLE_LIGHTNESS, 0.92);
-  const p = base().palettes.head.primary;
-  const [, , l0] = hsl(p);
-  const [, , l1] = hsl(mantleShade(p));
-  assert.ok(Math.abs(l1 / l0 - 0.92) < 0.03);
 });
 
 test('L44 octopus suckers sit on the camera-facing side of the arms', () => {
