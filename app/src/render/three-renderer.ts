@@ -208,6 +208,7 @@ function buildCreature(
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
   key.shadow.radius = L.key.shadowRadius; // L45: 4 to 10, softer penumbra
+  key.shadow.intensity = L.key.shadowIntensity; // L47: weaker shadow (three 0.180 LightShadow.intensity)
   const reach = unit * 2;
   key.shadow.camera.left = -reach;
   key.shadow.camera.right = reach;
