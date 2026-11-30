@@ -114,6 +114,8 @@ export function headShade(primary: string): string {
   return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
 }
 const HEAD_SHADE_LIGHTNESS = 0.7;
+const MUZZLE_KOALA_SCALE = 1.4; // Phascolarctos: muzzle radius multiplier
+const BEAK_CORVUS_SCALE = 1.3; // Corvus: beak radius and length multiplier
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
 
 function channels(hex: string): [number, number, number] {
@@ -408,10 +410,34 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
       });
       break;
     }
-    case 'Mammalia':
+    case 'Insecta': {
+      // Two thin antennae: arcs from the top of the head up and forward, each ending in a small club sphere (head shade).
+      const antR = 0.06 * hr;
+      for (const side of [-1, 1]) {
+        const tipPt = at(side * 0.85 * hr, 1.75 * hr, 2.1 * hr);
+        add({
+          kind: 'tube', name: side < 0 ? 'antenna-left' : 'antenna-right', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0),
+          color: col(headShade(head.primary)), params: { radius: r4(antR) }, group: 'head',
+          points: [
+            at(side * 0.25 * hr, 0.85 * hr, 0.25 * hr),
+            at(side * 0.45 * hr, 1.5 * hr, 0.55 * hr),
+            at(side * 0.7 * hr, 1.95 * hr, 1.3 * hr),
+            tipPt,
+          ],
+        });
+        add({
+          kind: 'sphere', name: side < 0 ? 'antenna-club-left' : 'antenna-club-right', position: tipPt, scale: v3(1, 1, 1), rotation: skullRot,
+          color: col(headShade(head.primary)), params: { radius: r4(0.14 * hr) }, ...head3,
+        });
+      }
+      break;
+    }
+    case 'Mammalia': {
+      // Koala (Phascolarctos): a big dark nose is the signature, so the muzzle is 1.4x and a dark head shade.
+      const koala = model.genus === 'Phascolarctos';
       add({
         kind: 'sphere', name: 'muzzle', position: at(0, -0.2 * hr, (stretch - 0.2) * hr), scale: v3(1, 0.8, 1.2), rotation: skullRot,
-        color: col(head.secondary), params: { radius: r4(0.4 * hr) }, ...head3,
+        color: col(koala ? headShade(head.primary) : head.secondary), params: { radius: r4((koala ? MUZZLE_KOALA_SCALE : 1) * 0.4 * hr) }, ...head3,
       });
       for (const side of [-1, 1]) {
         add({
@@ -420,13 +446,24 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
         });
       }
       break;
+    }
     case 'Aves': {
-      // Beak along the tilted skull axis.
+      // Beak along the tilted skull axis. Corvus: 1.3x thicker and longer, base kept at the root.
+      const k = model.genus === 'Corvus' ? BEAK_CORVUS_SCALE : 1;
       const root = at(0, -0.05 * hr, (stretch - 0.1) * hr);
       add({
-        kind: 'cone', name: 'beak', position: along(root, 0.3 * hr), scale: v3(1, 1, 1),
-        rotation: axisRot, color: col(head.accent), params: { radius: r4(hr * 0.25), height: r4(hr * 0.6) }, ...head3,
+        kind: 'cone', name: 'beak', position: along(root, 0.3 * k * hr), scale: v3(1, 1, 1),
+        rotation: axisRot, color: col(head.accent), params: { radius: r4(hr * 0.25 * k), height: r4(hr * 0.6 * k) }, ...head3,
       });
+      // Bubo (eagle-owl): a pair of flat ear tufts on the upper skull, in the head shade.
+      if (model.genus === 'Bubo') {
+        for (const side of [-1, 1]) {
+          add({
+            kind: 'cone', name: side < 0 ? 'ear-tuft-left' : 'ear-tuft-right', position: at(side * 0.55 * hr, 0.92 * hr, 0.0 * hr), scale: v3(1, 1, 0.45),
+            rotation: v3(bt, 0, -side * 0.25), color: col(headShade(head.primary)), params: { radius: r4(hr * 0.22), height: r4(hr * 0.55) }, ...head3,
+          });
+        }
+      }
       break;
     }
     default:

@@ -140,7 +140,7 @@ const present = (s: string | null): s is string => s !== null && s.trim() !== ''
 
 // Head keys that scene3d.ts (buildScene) has a dedicated part table for. Keep in sync with its `HEAD_SHAPES` and
 // the `switch (model.headFamily)` cases there: Syngnathidae, Octopodidae/Cephalopoda, Mammalia, Aves; Insecta is
-// listed so the Naha record keeps a stable key (it uses the generic head parts).
+// listed because it has its own antenna parts (v2.4).
 const KNOWN_HEAD_KEYS: ReadonlySet<string> = new Set(['Syngnathidae', 'Octopodidae', 'Cephalopoda', 'Mammalia', 'Aves', 'Insecta']);
 
 // (family, klass, phylum): the first value that is a known head key. GBIF maps a seahorse to
@@ -158,6 +158,7 @@ function headFamilyOf(sp: SpeciesValues | EmergencySpeciesValues): string {
 
 function speciesPart(sp: SpeciesValues | EmergencySpeciesValues, cityLabel: string): {
   headFamily: string;
+  genus: string | null;
   displayName: string;
   palette: Palette;
 } {
@@ -165,6 +166,7 @@ function speciesPart(sp: SpeciesValues | EmergencySpeciesValues, cityLabel: stri
   const baseHue = Math.floor(rng() * 360);
   return {
     headFamily: headFamilyOf(sp),
+    genus: present(sp.genus) ? sp.genus.trim() : null,
     displayName: `${present(sp.genus) ? sp.genus : sp.canonicalName} ${cityLabel}`,
     palette: makePalette(baseHue, 45, 58, rng),
   };
@@ -184,6 +186,7 @@ export function generateCreature(slices: FeedSlices, city: CityPreset): Creature
     pattern: weather.pattern,
     aura: seismic.aura,
     headFamily: species.headFamily,
+    genus: species.genus,
     displayName: species.displayName,
     palettes: { body: weather.palette, head: species.palette, aura: seismic.palette },
     specimenId: deriveIntegratedSeed(slices),

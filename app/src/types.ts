@@ -92,6 +92,7 @@ export interface CreatureModel {
   } | null; // null when seismic feed is empty
   headFamily: string; // taxonomic class or family/phylum fallback
   displayName: string; // genus + city label
+  genus: string | null; // normalized (trimmed) genus, null when absent or blank; selects genus micro-features in the 3D head
   palettes: {
     body: { primary: string; secondary: string; accent: string }; // weather seed: body, limbs, pattern
     head: { primary: string; secondary: string; accent: string }; // species seed: head tones
