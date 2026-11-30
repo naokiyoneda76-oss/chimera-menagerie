@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { NECK_RADIUS_RATIO, SEAHORSE_NECK_RADIUS_RATIO, NECK_BAND_COUNT, headShadeBy, bodyTint } from './scene3d.ts';
+import { NECK_RADIUS_RATIO, SEAHORSE_NECK_RADIUS_RATIO, NECK_BAND_COUNT, SEAHORSE_BASE_TILT_RAD, SEAHORSE_NECK_VISIBLE_RATIO, headShadeBy } from './scene3d.ts';
 import { sampleCurve, buildScene, headShade, SUCKER_FACING, headTint, LIGHTING, ARM_TIP_RADIUS_RATIO, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, SUCKER_TIP_ARMS, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -203,7 +203,7 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   // Skull: non-uniform scale (long axis z) and the base tilt, 12 degrees (L41), allowed 0.15 to 0.30 rad.
   assert.ok(Math.abs(head.scale[2] / head.scale[0] - 1.5) < 1e-3 && head.scale[1] === 0.85, `skull scale ${head.scale}`);
   assert.ok(bt >= 0.15 && bt <= 0.30, `base tilt ${bt}`);
-  assert.ok(Math.abs(bt - (12 * Math.PI) / 180) < 1e-3);
+  assert.ok(Math.abs(bt - (9 * Math.PI) / 180) < 1e-3);
   assert.equal(s.wilted, false);
   assert.equal(s.headGroup.tilt, 0);
   assert.deepEqual(head.rotation, [bt, 0, 0]);
@@ -811,6 +811,22 @@ test('L47 octopus pose: front arms split left/right, side arms flare wide and cu
   }
 });
 
+test('L50 seahorse: long neck (visible about 0.30 H), base tilt 9 degrees, no belly patch on any family', () => {
+  assert.equal(SEAHORSE_BASE_TILT_RAD, (9 * Math.PI) / 180);
+  const s = withFamily('Syngnathidae');
+  const body = part(s.parts, 'body');
+  const H = 2 * body.scale[1];
+  const head = part(s.parts, 'head');
+  const skullBottom = s.headGroup.pivot[1] + head.position[1] - head.params.radius * head.scale[1];
+  const visible = (skullBottom - (body.position[1] + body.scale[1])) / H;
+  assert.ok(Math.abs(visible - SEAHORSE_NECK_VISIBLE_RATIO) < 0.03, `visible neck ${visible} H`);
+  const pts = part(s.parts, 'neck').points as Vec3[];
+  assert.ok((pts[3] as Vec3)[2] > 0 && (pts[3] as Vec3)[1] > 0.3 * H, 'neck rises and holds the head forward');
+  for (const f of ['Syngnathidae', 'Mammalia', 'Aves', 'Octopodidae', 'Zzz']) {
+    assert.ok(!withFamily(f).parts.some((p) => p.name === 'belly-patch'), f);
+  }
+});
+
 test('L49 seahorse: thin neck, three flush colour bands, mouth rim, four-knob coronet', () => {
   const s = withFamily('Syngnathidae');
   const H = 2 * part(s.parts, 'body').scale[1];
@@ -833,15 +849,4 @@ test('L49 seahorse: thin neck, three flush colour bands, mouth rim, four-knob co
   assert.ok(part(s.parts, 'snout-tip').params.radiusTop < rim.params.radiusTop, 'dark opening sits inside the rim');
   assert.equal(s.parts.filter((p) => /^crest-\d$/.test(p.name)).length, 4);
   assert.ok(withFamily('Mammalia').parts.every((p) => !p.name.startsWith('neck-band') && p.name !== 'snout-rim'));
-});
-
-test('L49 belly patch on every family: flat, lighter body tint, overlapping the lower front of the body', () => {
-  for (const f of ['Syngnathidae', 'Mammalia', 'Aves', 'Octopodidae', 'Zzz']) {
-    const s = withFamily(f);
-    const body = part(s.parts, 'body');
-    const belly = part(s.parts, 'belly-patch');
-    assert.equal(belly.color, bodyTint(base().palettes.body.primary));
-    assert.ok(belly.scale[2] < belly.scale[0] && belly.position[2] > 0 && belly.position[1] < body.position[1]);
-    assert.ok(belly.position[2] - belly.scale[2] < body.scale[2], 'overlaps the body surface');
-  }
 });

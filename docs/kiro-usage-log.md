@@ -260,3 +260,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Interpretation notes**: "dark disc radius x0.8" was read as 0.8 times the previous disc radius (0.7 to 0.56 of the tip radius). "headShade lightness x0.9 / x0.94" was read as a further multiple on the headShade colour. The "head width about 0.44 kept" requirement conflicts with "skull radius x0.92", so the skull alone is 0.399 and the cheeks restore 0.4335.
 
 **Verification status**: `node --test` passes in the sandbox (189 of 189). `npm ci` is blocked (403), so `tsc`, `npm run build` and the real-render check (waist ratio 0.25, band look, mouth, coronet fan, belly patch) are merge-side.
+
+---
+## L50: longer seahorse neck, belly patch removed
+
+**Why**: The real render on main showed the L49 head rebuild is good, but the head sat directly on the body like a periscope, and the belly patch looked like a pale oval stuck on the body.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.11, tasks.md 9.26; session date 2026-11-30; additional commit on PR #58):
+- `belly-patch`, `bodyTint` and `BELLY_LIGHTNESS` removed (all families); design v2.10 belly note marked withdrawn.
+- Seahorse neck: neck end +0.155 H, `endZ` 1.7 to 2.2 head radii, visible neck about 0.30 H (was about 0.145 H); control points arc forward late; bands at t 0.25/0.5/0.75; radius 0.055 H kept.
+- `SEAHORSE_BASE_TILT_RAD` 12 to 9 degrees.
+- Tests: 189 (belly test removed, one L50 test added, base tilt assertion updated).
+
+**Interpretation notes**: "visible neck length" was measured from the body top to the lowest point of the skull. The 0.155 H rise was derived analytically from the previous layout, not from a render.
+
+**Verification status**: `node --test` passes in the sandbox (189 of 189). `npm ci` is blocked, so `tsc`, the build and the silhouette check (0.35 H width <= 0.35, head band 0.50 to 0.65) are not run here and need a real render on main.

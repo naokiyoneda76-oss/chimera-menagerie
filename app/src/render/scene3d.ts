@@ -98,7 +98,9 @@ export const SNOUT_TIP_RADIUS_RATIO = 0.045;
 export const EYE_RADIUS_RATIO = 0.04; // eye diameter 0.08 of body height (L40, target image)
 export const EYE_HIGHLIGHT_RADIUS_RATIO = 0.3; // of the eye radius
 export const SKULL_STRETCH = 1.5; // Syngnathidae skull length along its axis, relative to its width (L49: 1.35 to 1.5)
-export const SEAHORSE_BASE_TILT_RAD = (12 * Math.PI) / 180; // long axis points this far below horizontal
+export const SEAHORSE_BASE_TILT_RAD = (9 * Math.PI) / 180; // long axis points this far below horizontal (L50: 12 to 9 degrees)
+export const SEAHORSE_NECK_RISE_RATIO = 0.155; // L50: extra neck rise of the Syngnathidae head, of body height (visible neck about 0.30 H)
+export const SEAHORSE_NECK_VISIBLE_RATIO = 0.3; // L50: target visible neck length, skull bottom above the body top, of body height
 export const SKULL_RADIUS_MULT = 0.92; // L49: Syngnathidae skull radius, of the head radius
 export const SKULL_Y_SCALE = 0.85; // L49: Syngnathidae skull is lower
 export const CHEEK_RADIUS_MULT = 0.7 * 1.15; // L49: cheek ellipsoid radius, of the head radius (was 0.7)
@@ -108,7 +110,6 @@ const SNOUT_RIM_RADIUS_MULT = 1.0; // of the snout tip radius
 const SNOUT_RIM_HEIGHT_RATIO = 0.012; // of body height
 const CREST_SHADE_LIGHTNESS = 0.9; // multiplies the lightness of headShade(head primary)
 const CREST_LEAN_BACK = 0.3; // stems lean toward the back by this much of their length
-export const BELLY_LIGHTNESS = 1.12; // belly patch: body primary lightness multiplier
 
 interface HeadShape {
   stretch: number; // skull length / width
@@ -119,7 +120,7 @@ interface HeadShape {
 }
 const DEFAULT_HEAD_SHAPE: HeadShape = { stretch: 1, tilt: 0, conn: [-0.7, 0], endY: 0.3, endZ: 0.03 };
 const HEAD_SHAPES: Record<string, HeadShape> = {
-  Syngnathidae: { stretch: SKULL_STRETCH, tilt: SEAHORSE_BASE_TILT_RAD, conn: [-0.5, -1.08], endY: 1.0, endZ: 1.7 },
+  Syngnathidae: { stretch: SKULL_STRETCH, tilt: SEAHORSE_BASE_TILT_RAD, conn: [-0.5, -1.08], endY: 1.0, endZ: 2.2 },
   Mammalia: { stretch: 1.15, tilt: 0.12, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
   Aves: { stretch: 1.12, tilt: 0.14, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
 };
@@ -158,11 +159,6 @@ const HEAD_SHADE_LIGHTNESS = 0.7;
 export function headShadeBy(primary: string, mult: number): string {
   const [h, s, l] = rgbToHsl(headShade(primary));
   return hslToRgb(h, s, Math.min(1, l * mult));
-}
-// Lighter same-hue tint of the body primary for the belly patch.
-export function bodyTint(primary: string): string {
-  const [h, s, l] = rgbToHsl(primary);
-  return hslToRgb(h, s, Math.min(1, l * BELLY_LIGHTNESS));
 }
 const HEAD_TINT_LIGHTNESS = 1.5; // octopus suckers: same hue, lighter (L47: 1.35 to 1.5)
 export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
@@ -379,19 +375,6 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
   });
 
-  // L49 belly patch (all families): a flat ellipsoid overlapping the lower front of the body, a lighter tint of the
-  // body colour, so the body is not a plain ball. A surface change only: no spots. It follows the posture tilt.
-  {
-    const oy = -0.3 * bodyScale[1];
-    const oz = 0.8 * bodyScale[2];
-    add({
-      kind: 'sphere', name: 'belly-patch',
-      position: v3(-Math.sin(tiltZ) * oy, bodyY + Math.cos(tiltZ) * oy, oz),
-      scale: v3(0.5 * bodyScale[0], 0.38 * bodyScale[1], 0.22 * bodyScale[2]), rotation: v3(0, 0, tiltZ),
-      color: col(bodyTint(body.primary)), params: { radius: 1 },
-    });
-  }
-
   // Head parts are relative to the neck base (headGroup.pivot). The head set (skull, snout, eyes, crest)
   // is built in a skull frame whose long axis is z, then tilted down by the family's base tilt about the
   // skull centre. The positions and rotations below already include that base tilt; the wilt droop is
@@ -401,7 +384,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const cb = Math.cos(bt);
   const sb = Math.sin(bt);
   const stretch = shape.stretch;
-  const endY = neckLen + shape.endY * hr;
+  const endY = neckLen + shape.endY * hr + (model.headFamily === 'Syngnathidae' ? SEAHORSE_NECK_RISE_RATIO * H : 0);
   const endZ = shape.endZ * hr;
   // Skull centre: placed so the neck end (endY, endZ) coincides with the skull connection point.
   // Octopus: the whole head is one tall ellipsoid dome; its centre rises so the dome bottom stays where a round head's would be.
@@ -422,7 +405,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   // Seahorse: the arc leans forward so it is visible from the 37 degree camera (z grows faster than y near the end).
   // L49 seahorse: thinner and leaning further forward, so the silhouette waist is narrow.
   const neckPts: Vec3[] = seahorse
-    ? [v3(0, 0, 0), v3(0, endY * 0.5, 0.3 * endZ), v3(0, endY * 0.85, 0.75 * endZ), v3(0, endY, endZ)]
+    ? [v3(0, 0, 0), v3(0, endY * 0.5, 0.05 * endZ), v3(0, endY * 0.85, 0.55 * endZ), v3(0, endY, endZ)]
     : [v3(0, 0, 0), v3(0, endY * 0.4, -0.1 * endZ), v3(0, endY * 0.75, 0.3 * endZ), v3(0, endY, endZ)];
   add({
     kind: 'tube', name: 'neck', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
@@ -434,7 +417,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     // Not rings: no relief. Placed on the rendered curve (centripetal Catmull-Rom, as CatmullRomCurve3).
     const neckR = r4(SEAHORSE_NECK_RADIUS_RATIO * H);
     for (let i = 0; i < NECK_BAND_COUNT; i++) {
-      const t = 0.3 + 0.2 * i; // along the curve, clear of the body root and the skull
+      const t = 0.25 + 0.25 * i; // along the curve (L50: spread over the longer neck), clear of the body root and the skull
       const [py, pz, ty, tz] = neckCurveAt(neckPts, t);
       add({
         kind: 'cylinder', name: `neck-band-${i}`, position: v3(0, py, pz), scale: v3(1, 1, 1), rotation: v3(Math.atan2(tz, ty), 0, 0),
