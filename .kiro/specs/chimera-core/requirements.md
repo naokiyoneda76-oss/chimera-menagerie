@@ -104,11 +104,11 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 4.5. WHEN the GBIF response includes a `genus` field THEN the system SHALL stitch the creature's display name from the genus plus the selected city name (e.g., "Hippocampus Tokyo").
 
-4.6. IF the genus is unavailable THEN the system SHALL fall back to the matched scientific name as the name seed.
+4.6. IF the genus is unavailable THEN the system SHALL fall back to the matched record's canonicalName as the name seed.
 
 4.7. WHEN generating a creature THEN the system SHALL pass the city's identity (its id and its label) as an explicit input to the generation function, and the display name SHALL be stitched from the genus plus the city label.
 
-4.8. The species freshness used by Contract 1 is the resolution time of the scientific name via `species/match` (the resolution/fetch time). The taxonomy data itself does not change over time; species freshness measures only how long ago WE resolved the name. The care rhythm applies the same 30-minute clock to the species resolution time, but UI wording MUST phrase species age as time since resolution, never as an observation time. No document or label may describe the species slice as observed or live wildlife of the city.
+4.8. The species freshness used by Contract 1 is the resolution time of the scientific name via `species/match` (the resolution/fetch time). The GBIF taxonomy backbone is a reference database, not a live observation feed; the resolution time records when WE looked the name up, never an observation of the species, and species freshness measures only how long ago that lookup happened. The care rhythm applies the same 30-minute clock to the species resolution time, but UI wording MUST phrase species age as time since resolution, never as an observation time. No document or label may describe the species slice as observed or live wildlife of the city.
 
 ### REQ-5: Determinism and Per-Part Independence
 
@@ -128,7 +128,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 5.6. Determinism is defined over the pair (feed values, city identity): identical pairs SHALL produce byte-identical SVG.
 
-5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3. WHEN only the weather values change THEN the aura and head SHALL remain byte-identical. WHEN only the seismic values change THEN the body and head SHALL remain byte-identical. WHEN only the species values change THEN the body and aura SHALL remain byte-identical.
+5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3, with the guarantee scoped in four layers: (1) CreatureModel fields — each part's model fields are computed only from its own feed's seed; (2) SVG part fragments — under the same health state and the same render conditions, WHEN only the weather values change THEN the aura and head fragments SHALL remain byte-identical, WHEN only the seismic values change THEN the body and head fragments SHALL remain byte-identical, and WHEN only the species values change THEN the body and aura fragments SHALL remain byte-identical; (3) final rendered output — the health state, decided from ALL slices per Contract 1, MAY change the global rendering of every part at once (saturation, droop, aura visibility, animation); that is a health effect, not a leak between feeds, and is outside this guarantee; (4) the specimen ID changes when any feed changes, by design (REQ-5.8), and is not part of this guarantee.
 
 5.8. The integrated seed (a hash of all quantized values) SHALL be used ONLY as the specimen's individual ID string; it SHALL NOT influence shape, color, or any visual property.
 
