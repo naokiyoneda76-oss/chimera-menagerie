@@ -17,7 +17,7 @@ There is **NO last-good cache** in this design. The per-feed fallback priority i
 ```
 app/src/
 ├── types.ts               # Canonical types: WeatherValues, SeismicValues, SpeciesValues,
-│                          # FeedSlice<T>, FeedSlices, HealthState, FeedResult, CreatureModel
+│                          # FeedSlice<T>, FeedSlices, SnapshotBundle, HealthState, FeedResult, CreatureModel
 ├── data/
 │   ├── cities.ts          # CityPreset: id, label, coordinates, timezone, speciesName
 │   └── snapshots/         # weather.json, seismic.json, species.json, manifest.json
@@ -94,6 +94,14 @@ interface FeedSlices {
   weather: FeedSlice<WeatherValues>;
   seismic: FeedSlice<SeismicValues>;
   species: FeedSlice<SpeciesValues>;
+}
+
+// Snapshot bundle (Contract 2): the four parsed snapshot JSON documents
+interface SnapshotBundle {
+  weather: { cities: Record<string, WeatherValues> };
+  seismic: SeismicValues;
+  species: SpeciesValues[];
+  manifest: { fetchedAtUtc: string };
 }
 
 // Health state (Contract 1)
@@ -329,12 +337,12 @@ function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
 
 **care/feed.ts**:
 ```typescript
-function displayFromSnapshot(city: CityPreset): FeedResult;
-async function executeFeed(city: CityPreset): Promise<FeedResult>;
+function displayFromSnapshot(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHOT_BUNDLE): FeedResult;
+async function executeFeed(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHOT_BUNDLE): Promise<FeedResult>;
 ```
 
 **displayFromSnapshot** (initial load and city change):
-1. Call `loadSnapshot(city)` to get `{ slices, manifestFetchedAtUtc }`.
+1. Call `loadSnapshot(city, bundle)` to get `{ slices, manifestFetchedAtUtc }`. The `bundle` parameter is how tests inject the Phase 4 fixture bundle; production callers use the default.
 2. Call `evaluateHealth(slices, now)` → health state (always `'stale'` or `'emergency'` per Contract 1, since slices are from snapshot).
 3. Call `generateCreature(slices, city)` → model.
 4. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`, where `manifestFetchedAtUtc` comes from the `loadSnapshot` return value. The renderer will apply wilt.
@@ -345,8 +353,8 @@ Final rescue: `loadSnapshot` substitutes per-feed for missing or invalid slices 
 1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName)])`.
 2. For each feed independently, resolve per Contract 1's partial-failure rule:
    - Fulfilled → build slice with `source: 'live'`, `referenceTimeUtc` from the fetch (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `values.resolvedAtUtc`, the instant that feed's own fetch completed, recorded by the feed layer when that fetch settled — not the completion time of the whole parallel batch).
-   - Rejected (network error, timeout, malformed payload) → load snapshot slice for that city/feed via `loadSnapshot(city)` and extract that feed's slice; if snapshot slice is missing/invalid, substitute the emergency constant with `source: 'emergency'`.
-2b. Call `loadSnapshot(city)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live).
+   - Rejected (network error, timeout, malformed payload) → load snapshot slice for that city/feed via `loadSnapshot(city, bundle)` and extract that feed's slice; if snapshot slice is missing/invalid, substitute the emergency constant with `source: 'emergency'`.
+2b. Call `loadSnapshot(city, bundle)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live).
 3. Merge the three resolved slices into `FeedSlices`.
 4. Call `evaluateHealth(slices, now)` → health state.
 5. Call `generateCreature(slices, city)` → model.
