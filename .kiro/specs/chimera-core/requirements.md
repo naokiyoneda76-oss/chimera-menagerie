@@ -26,7 +26,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 1.3. The system SHALL NOT fetch live data on load or on city change; live fetching happens only via the Feed action (REQ-8).
 
-1.4. The UI SHALL make clear the creature was born from a recorded snapshot, showing the recording date (from `manifest.json` `fetchedAtUtc`) and that feeding it live data revives it. Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
+1.4. The UI SHALL make clear the creature was born from a recorded snapshot, showing the recording date (from `manifest.json` `fetchedAtUtc`) and that feeding it live data revives it when all three feeds return fresh live data (otherwise it stays wilted with the fallback shown). Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
 
 1.5. The snapshot bundle SHALL be imported from `app/src/data/snapshots/` into the build, so after the page has loaded the initial creature needs no network request.
 
