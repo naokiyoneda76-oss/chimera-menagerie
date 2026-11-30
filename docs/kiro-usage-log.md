@@ -244,3 +244,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Tests: lighting pin tests updated to the new values; the outer-arm placement test now expects azimuth within 60 to 100 degrees. Count stays 187.
 
 **Verification status**: `npm test` passes in the sandbox (187 of 187). `tsc`, `npm run build` and the real-render check (whether the grey top is gone, arm silhouette) were not run here and are merge-side.
+
+## L51: seahorse head and neck rebuilt from scratch (design v2.12)
+
+**Why**: The L49/L50 direction (PR #58, design v2.10/v2.11) is replaced by a rebuild specified after a GPT difference consultation. PR #58 stays open and unmerged as insurance; this work branches from `main` (`feat/l51-seahorse-rebuild-v2-12`) and does not touch it.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, design.md v2.12, tasks.md 9.27, README.md numbers):
+- Syngnathidae only: neck (one 5-point variable-radius tube plus 6 front-only belly plates), skull and cheek (two ellipsoids, one colour slot), mouth (variable-radius tube with a rounded lip and a dark warm opening 0.025H deep), crown (4 tapered supports with tip spheres, one at the occiput), layered eyes (eyeball, iris, pupil, highlight) with the existing wilt lid. All sizes are fractions of H, the full height, so the framing and camera are unchanged.
+- Schema: `radiusProfile` on `tube` parts was added (the one permitted extension), interpolated linearly by the renderer; `snout-inner` is drawn double-sided by name.
+- Decisions recorded: the wilt lid lift for this flat eye is 0.4 eye radii (the generic 0.25 left about 35% of the eye visible, the spec asks for 40% or more); `torus` is allowed only as the mouth lip, so the "no rings around the body" test excludes `snout-lip`; the `head: 0.4335x body width` test now runs on Mammalia because the default test model is a seahorse.
+- Spec check: with the specified neck top and skull the neck centre line is inside the skull for 0.022H, and the neck-end sphere sinks 0.099H below the skull surface. The 0.045H minimum overlap holds only under the second measure; the specified control points were kept.
+
+**Verification status**: `npm test` passes in the sandbox (194 of 194; was 187 on `main`). `npm ci` is blocked in the sandbox (403 from the registry), so `tsc`, `npm run build` and the real render were not run: the look was only checked through numbers and a rough ASCII side projection of the description, not a three.js render. These are merge-side.
+
