@@ -176,10 +176,6 @@ export const SEAHORSE_NECK: readonly (readonly [number, number, number])[] = [
 export const SEAHORSE_NECK_FORWARD: readonly number[] = [0.07, 0.06, 0.04, 0.02, 0];
 // L52: the whole head and neck assembly is enlarged by this factor about the neck root P0 (which is also the head group pivot).
 export const SEAHORSE_ASSEMBLY_SCALE = 1.1;
-export const SEAHORSE_PLATE_COUNT = 6;
-export const SEAHORSE_PLATE_SPACING = 0.04; // along the neck centre line
-export const SEAHORSE_PLATE_PROTRUSION = 0.0008; // L56 (v2.17): plate surface above the neck surface, in H (was 0.004 to 0.008; limit 0.001)
-export const SEAHORSE_PLATE_TOP_ARC = 0.285; // arc length from P0 to the highest plate
 // L56 (v2.17): coiled tail, a body-side part (not in the head group). All lengths in H (the assembly H, as the head parts).
 export const SEAHORSE_TAIL_AZIMUTH_RAD = (35 * Math.PI) / 180; // root direction, from straight back toward the +x side (the default camera side)
 export const SEAHORSE_TAIL_ROOT_Y = 0.24; // absolute height of the root centre
@@ -336,12 +332,6 @@ export function headTint(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(0.88, l * HEAD_TINT_LIGHTNESS + 0.08));
 }
-// L54: seahorse belly plates are the neck colour (head primary) with lightness +5 points, same hue and saturation.
-export const SEAHORSE_PLATE_LIGHTNESS_DELTA = 0.05;
-export function neckPlateTone(primary: string): string {
-  const [h, s, l] = rgbToHsl(primary);
-  return hslToRgb(h, s, Math.min(1, l + SEAHORSE_PLATE_LIGHTNESS_DELTA));
-}
 // L69 (v2.30): light parts (owl facial disc and chest, bear and koala inner ear, bear muzzle) are the head primary with lightness
 // +16 points and saturation -15 points (rule ranges: +12 to +20 and -10 to -20). The octopus suckers keep headTint (species exception).
 export function lightPartTone(primary: string): string {
@@ -453,17 +443,6 @@ function arcTable(pts: Vec3[], n = 240): { u: number[]; len: number[]; total: nu
   return { u, len, total: acc };
 }
 
-function uAtArc(t: { u: number[]; len: number[] }, s: number): number {
-  for (let i = 1; i < t.len.length; i++) {
-    if (t.len[i]! >= s) {
-      const a = t.len[i - 1]!;
-      const b = t.len[i]!;
-      return t.u[i - 1]! + (b === a ? 0 : ((s - a) / (b - a)) * (t.u[i]! - t.u[i - 1]!));
-    }
-  }
-  return 1;
-}
-
 function profileAt(profile: { t: number; radius: number }[], t: number): number {
   for (let i = 1; i < profile.length; i++) {
     const a = profile[i - 1]!;
@@ -536,26 +515,6 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     params: { radius: r4(Math.max(...SEAHORSE_NECK.map((q) => q[2])) * H) }, radiusProfile: neckProfile,
     points: SEAHORSE_NECK.map(([X, Y]) => loc(X, Y, 0)), ...head3,
   });
-
-  // --- Ventral plates: flat ellipsoids on the front (belly) side of the neck only, in a subtle lighter tone of the neck colour (L54).
-  const aN = 0.014; // half thickness along the neck normal
-  const aH = 0.02; // half height along the neck (full height 0.04)
-  const prot = SEAHORSE_PLATE_PROTRUSION; // L56: flush with the neck surface (was 0.006)
-  for (let k = 0; k < SEAHORSE_PLATE_COUNT; k++) {
-    const arc = (SEAHORSE_PLATE_TOP_ARC - SEAHORSE_PLATE_SPACING * (SEAHORSE_PLATE_COUNT - 1 - k));
-    const [p, tan] = sampleCurve(neckSpec, uAtArc(neckArc, arc));
-    const tl = Math.hypot(tan[0], tan[1]);
-    const tX = tan[0] / tl;
-    const tY = tan[1] / tl;
-    const r = profileAt(neckProfile, arc / neckArc.total) / H;
-    const width = 0.17 - (0.07 * k) / (SEAHORSE_PLATE_COUNT - 1); // widest low on the neck, 0.10 at the top
-    const off = r - aN + prot;
-    add({
-      kind: 'sphere', name: `neck-plate-${k}`, position: loc(p[0] + tY * off, p[1] - tX * off, 0),
-      scale: v3(width / 2 / aH, 1, aN / aH), rotation: v3(Math.atan2(tX, tY), 0, 0), color: col(neckPlateTone(head.primary)),
-      params: { radius: r4(aH * H) }, ...head3,
-    });
-  }
 
   // --- Skull and cheek: two overlapping ellipsoids in the same slot (head primary), skull axis pitched down.
   const ellipsoid = (name: string, e: { c: readonly number[]; r: readonly number[] }): void => {

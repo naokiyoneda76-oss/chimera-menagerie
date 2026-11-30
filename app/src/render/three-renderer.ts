@@ -19,17 +19,20 @@ import {
   OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
+  Raycaster,
   RingGeometry,
   Scene,
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
   TubeGeometry,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
+import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
@@ -77,8 +80,6 @@ function contactShadowMask(): CanvasTexture {
   }
   return new CanvasTexture(c);
 }
-const AZIMUTH = (37 * Math.PI) / 180;
-const ELEVATION = (10 * Math.PI) / 180;
 const CREATURE_STAGE_FRACTION = 0.8; // creature height / stage height
 
 // Linear interpolation of a tube's radiusProfile ({ t: arc-length fraction, radius }), clamped at both ends.
@@ -210,6 +211,7 @@ function buildCreature(
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
   group.add(headGroup);
 
+  const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   for (const part of description.parts) {
@@ -235,6 +237,7 @@ function buildCreature(
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
     (part.group === 'head' ? headGroup : group).add(mesh);
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
     if (part.name === 'body') {
       bodyMesh = mesh;
       bodyScale = [...part.scale];
@@ -306,13 +309,26 @@ function buildCreature(
 
   const halfStage = unit / CREATURE_STAGE_FRACTION / 2;
   const camera = new OrthographicCamera(-halfStage, halfStage, halfStage, -halfStage, 0.1, unit * 40);
+  // L70: the camera is presentation state outside the scene description. Orbit angles come from the user's drag only.
   const distance = unit * 10;
-  camera.position.set(
-    target.x + distance * Math.cos(ELEVATION) * Math.sin(AZIMUTH),
-    target.y + distance * Math.sin(ELEVATION),
-    target.z + distance * Math.cos(ELEVATION) * Math.cos(AZIMUTH),
-  );
-  camera.lookAt(target);
+  const orbit = { state: initialOrbit() };
+  const placeCamera = (): void => {
+    const o = orbitOffset(orbit.state, distance);
+    camera.position.set(target.x + o[0], target.y + o[1], target.z + o[2]);
+    camera.lookAt(target);
+  };
+  placeCamera();
+
+  // L70: tap ripple, an expanding ring on the ground (separate from the earthquake ripples of the description).
+  const tapRippleGeometry = new RingGeometry(0.93, 1, 64);
+  const tapRippleMaterial = new MeshBasicMaterial({ color: new Color('#ffffff'), transparent: true, opacity: 0, depthWrite: false, side: DoubleSide });
+  geometries.push(tapRippleGeometry);
+  materials.push(tapRippleMaterial);
+  const tapRipple = new Mesh(tapRippleGeometry, tapRippleMaterial);
+  tapRipple.rotation.x = -Math.PI / 2;
+  tapRipple.position.y = 0.012 * unit;
+  tapRipple.visible = false;
+  scene.add(tapRipple);
 
   container.replaceChildren(canvas);
 
@@ -325,7 +341,22 @@ function buildCreature(
   let disposed = false;
   const draw = (): void => renderer.render(scene, camera);
 
+  // L70: tap reaction (hop, head lift, blink, ground ripple). Every value is set absolutely from the reaction's progress each frame,
+  // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
+  const reaction = new TapReaction();
+  const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
+  const applyReaction = (now: number): void => {
+    const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
+    group.position.y = pose.hop;
+    headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
+    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    tapRipple.visible = pose.rippleOpacity > 0;
+    tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
+    tapRippleMaterial.opacity = pose.rippleOpacity;
+  };
+
   const tick = (ms: number): void => {
+    frame = 0;
     if (disposed) return;
     const t = ms / 1000;
     if (breathes && bodyMesh !== null) {
@@ -338,12 +369,68 @@ function buildCreature(
       group.position.x = Math.sin(t * 47) * a;
       group.position.z = Math.cos(t * 53) * a;
     }
+    applyReaction(ms);
     draw();
-    frame = requestAnimationFrame(tick);
+    if (breathes || trembles || reaction.active) frame = requestAnimationFrame(tick);
   };
 
-  if (breathes || trembles) frame = requestAnimationFrame(tick);
+  const wake = (): void => {
+    if (frame === 0 && !disposed) frame = requestAnimationFrame(tick);
+  };
+
+  if (breathes || trembles) wake();
   else draw(); // single static frame
+
+  // L70: pointer input. One active pointer (mouse, touch or pen). A drag orbits the camera; a short, small press is a tap.
+  const raycaster = new Raycaster();
+  const ndc = new Vector2();
+  const hitsCreature = (clientX: number, clientY: number): boolean => {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
+    raycaster.setFromCamera(ndc, camera);
+    const candidates = group.children.filter((c) => !c.name.startsWith('ripple-'));
+    return raycaster.intersectObjects(candidates, true).length > 0;
+  };
+  let activeId: number | null = null;
+  let downSample: PointerSample | null = null;
+  let last = { x: 0, y: 0 };
+  canvas.style.touchAction = 'none'; // the drag belongs to the creature, not to page scrolling
+  canvas.style.cursor = 'grab';
+  const onDown = (e: PointerEvent): void => {
+    if (activeId !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    activeId = e.pointerId;
+    downSample = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    last = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e: PointerEvent): void => {
+    if (e.pointerId !== activeId) return;
+    orbit.state = applyDrag(orbit.state, e.clientX - last.x, e.clientY - last.y);
+    last = { x: e.clientX, y: e.clientY };
+    placeCamera();
+    if (frame === 0) draw(); // no animation loop running: render the new view now
+  };
+  const onUp = (e: PointerEvent): void => {
+    if (e.pointerId !== activeId) return;
+    const down = downSample;
+    activeId = null;
+    downSample = null;
+    canvas.releasePointerCapture?.(e.pointerId);
+    if (down === null || reduced) return;
+    if (isTap(down, { x: e.clientX, y: e.clientY, t: e.timeStamp }) && hitsCreature(e.clientX, e.clientY)) {
+      if (reaction.start(performance.now())) wake();
+    }
+  };
+  const onCancel = (e: PointerEvent): void => {
+    if (e.pointerId !== activeId) return;
+    activeId = null;
+    downSample = null;
+  };
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onCancel);
 
   return {
     redraw: draw,
@@ -352,6 +439,10 @@ function buildCreature(
       if (disposed) return;
       disposed = true;
       if (frame !== 0) cancelAnimationFrame(frame);
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onCancel);
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       renderer.dispose();

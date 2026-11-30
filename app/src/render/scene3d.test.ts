@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -281,95 +281,26 @@ test('L51 neck: one Catmull-Rom tube with a radius profile (root > middle), no b
   assert.ok((prof[0] as { radius: number }).radius > middle.radius * 1.5, 'root is clearly wider than the middle');
   assert.ok((prof[4] as { radius: number }).radius > middle.radius, 'the top flares again toward the skull');
   assert.ok(!s.parts.some((p) => /neck-band|neck-ring/.test(p.name)), 'no band or ring parts');
-  assert.ok(!s.parts.some((p) => p.name.startsWith('neck') && p.name !== 'neck' && !p.name.startsWith('neck-plate-')));
+  assert.ok(!s.parts.some((p) => p.name.startsWith('neck') && p.name !== 'neck'));
   assert.ok(!s.parts.some((p) => p.group === 'head' && p.kind === 'cylinder' && p.name.startsWith('neck')));
 });
 
-test('L51 ventral plates: 5 to 6 flat tinted ellipsoids on the front of the neck only', () => {
+test('L70 neck: the ventral plates are gone, the neck is the smooth tube only', () => {
   const s = SEA();
-  const H = seaH(s);
+  assert.ok(!s.parts.some((p) => p.name.startsWith('neck-plate-')), 'no neck-plate-* parts');
+  assert.deepEqual(s.parts.filter((p) => p.name.startsWith('neck')).map((p) => p.name), ['neck']);
   const neck = part(s.parts, 'neck');
-  const plates = s.parts.filter((p) => p.name.startsWith('neck-plate-'));
-  assert.ok(plates.length >= 5 && plates.length <= 6);
-  const hp = base().palettes.head.primary;
-  const spaces: number[] = [];
-  const centres = plates.map((p) => spec(s, p));
-  const axis = neck.points as Vec3[];
-  plates.forEach((p, i) => {
-    assert.equal(p.kind, 'sphere');
-    assert.equal(p.color, neckPlateTone(hp));
-    const [ph, ps, pl] = hsl(p.color), [nh, ns, nl] = hsl(hp);
-    assert.ok(pl - nl >= 0.04 - 0.01 && pl - nl <= 0.06 + 0.01, `plate lightness delta ${pl - nl}`); // +5 points, 8-bit rounding slack
-    assert.ok(Math.abs(ph - nh) < 3 || ns < 0.05, 'same hue');
-    assert.ok(Math.abs(ps - ns) < 0.05, 'same saturation');
-    assert.ok(pl < hsl(headTint(hp))[2], 'much subtler than the old tint');
-    const height = (2 * p.params.radius * p.scale[1]) / H;
-    const width = (2 * p.params.radius * p.scale[0]) / H;
-    assert.ok(height >= 0.035 - 1e-3 && height <= 0.045 + 1e-3, `height ${height}`);
-    assert.ok(width >= 0.1 - 1e-3 && width <= 0.17 + 1e-3, `width ${width}`);
-    assert.ok(p.scale[2] < 1, 'flat');
-    // On the ventral (front, +X) side: the plate centre is ahead of the nearest point of the neck centre line.
-    const ctr = centres[i] as number[];
-    let best = Infinity;
-    let ahead = 0;
-    for (let u = 0; u <= 400; u++) {
-      const [c] = sampleCurve(axis, u / 400);
-      const d = Math.hypot(c[1] - p.position[1], c[2] - p.position[2]);
-      if (d < best) {
-        best = d;
-        ahead = p.position[2] - c[2];
-      }
-    }
-    assert.ok(ahead > 0, `plate ${i} sits on the front side`);
-    assert.ok(Math.abs(p.position[0]) < 1e-3, 'on the mid line: no ring around the neck');
-    void ctr;
-  });
-  // Spacing along the neck (arc length) 0.038 to 0.045H.
-  const arc = (a: ScenePart): number => {
-    let acc = 0;
-    let prev = sampleCurve(axis, 0)[0];
-    let bestD = Infinity;
-    let out = 0;
-    for (let u = 1; u <= 800; u++) {
-      const c = sampleCurve(axis, u / 800)[0];
-      acc += Math.hypot(c[1] - prev[1], c[2] - prev[2]);
-      prev = c;
-      const d = Math.hypot(c[1] - a.position[1], c[2] - a.position[2]);
-      if (d < bestD) { bestD = d; out = acc; }
-    }
-    return out;
-  };
-  const arcs = plates.map(arc);
-  for (let i = 1; i < arcs.length; i++) spaces.push(((arcs[i] as number) - (arcs[i - 1] as number)) / H);
-  assert.ok(spaces.every((d) => d >= 0.036 && d <= 0.047), `spacing ${spaces}`); // nearest-point projection of a plate centre is approximate
-  // Protrusion 0.004 to 0.008H beyond the tube surface, measured at the plate's mid line.
-  const prof = neck.radiusProfile as { t: number; radius: number }[];
-  const total = arcs.length > 0 ? (() => {
-    let acc = 0; let prev = sampleCurve(axis, 0)[0];
-    for (let u = 1; u <= 800; u++) { const c = sampleCurve(axis, u / 800)[0]; acc += Math.hypot(c[1] - prev[1], c[2] - prev[2]); prev = c; }
-    return acc;
-  })() : 1;
-  plates.forEach((p, i) => {
-    const r = (() => {
-      const t = (arcs[i] as number) / total;
-      for (let k = 1; k < prof.length; k++) if (t <= (prof[k] as { t: number }).t) {
-        const a = prof[k - 1] as { t: number; radius: number };
-        const b = prof[k] as { t: number; radius: number };
-        return a.radius + ((b.radius - a.radius) * (t - a.t)) / (b.t - a.t);
-      }
-      return (prof[4] as { radius: number }).radius;
-    })();
-    const half = (p.params.radius * p.scale[2]) / 1; // half thickness
-    let best = Infinity;
-    let off = 0;
-    for (let u = 0; u <= 800; u++) {
-      const [c, tan] = sampleCurve(axis, u / 800);
-      const d = Math.hypot(c[1] - p.position[1], c[2] - p.position[2]);
-      if (d < best) { best = d; const tl = Math.hypot(tan[1], tan[2]); off = ((p.position[2] - c[2]) * tan[1] - (p.position[1] - c[1]) * tan[2]) / tl; }
-    }
-    const protrusion = (off + half - r) / H;
-    assert.ok(protrusion <= 0.001 + 2e-4 && protrusion >= -0.002, `plate ${i} protrusion ${protrusion} (L56: flush, at most 0.001H)`);
-  });
+  assert.equal(neck.kind, 'tube');
+  assert.equal(neck.group, 'head');
+  assert.equal(neck.color, base().palettes.head.primary);
+  // The other seahorse parts are untouched (crown, mouth, eyes, coiled tail).
+  const names = s.parts.map((p) => p.name);
+  assert.deepEqual(names, [
+    'body', 'neck', 'head', 'cheek', 'muzzle', 'snout', 'snout-inner', 'snout-floor', 'snout-lip',
+    'crest-stem-0', 'crest-0', 'crest-stem-1', 'crest-1', 'crest-stem-2', 'crest-2', 'crest-stem-3', 'crest-3', 'crest-stem-4', 'crest-4',
+    'eye-left', 'eye-iris-left', 'eye-pupil-left', 'eye-highlight-left', 'eye-right', 'eye-iris-right', 'eye-pupil-right', 'eye-highlight-right',
+    'tail', 'tail-tip', 'leg-0', 'foot-0', 'leg-1', 'foot-1', 'ripple-0', 'ripple-1',
+  ]);
 });
 
 test('L51 skull and cheek: two overlapping ellipsoids in the same head primary slot, no seam colour, pitched down 0 to 10 degrees', () => {
@@ -661,7 +592,7 @@ test('L51 wilt: the whole new assembly hangs from the neck root and droops with 
   const t = w.headGroup.tilt;
   const ny = dy * Math.cos(t) - dz * Math.sin(t);
   assert.ok(ny < dy && Math.hypot(dy, dz) > 0.3 * H);
-  for (const n of ['neck', 'head', 'cheek', 'snout', 'crest-0', 'neck-plate-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color));
+  for (const n of ['neck', 'head', 'cheek', 'snout', 'crest-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color));
   assert.equal(w.parts.length, f.parts.filter((p) => p.kind !== 'ring').length + 2, 'wilt adds exactly the two lids (ripples are fresh-only)');
 });
 
@@ -1403,7 +1334,7 @@ test('L55 octopus wilt: the whole new assembly hangs from the neck base and droo
   assert.ok(w.headGroup.pivot[1] < f.headGroup.pivot[1]);
 });
 
-// ---- L56 (design v2.17): flush belly plates and the coiled tail ----
+// ---- L56 (design v2.17): the coiled tail (the flush belly plates of the same entry were removed in L70) ----
 test('L56 tail: a tapered tube in head primary, a tip sphere, a body-side part, root buried, above ground, coil diameter, visible beside the body', () => {
   const s = SEA();
   const H = seaH(s);
