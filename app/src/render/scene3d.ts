@@ -68,10 +68,11 @@ export interface LightingDescription {
 // ambient intensity 1.0 to 1.1). Key, fill and rim are unchanged, so the wilted mood stays.
 // L65 (v2.27): three 0.180 ignores shadow.radius for PCFSoftShadowMap on directional lights, so the radius 14 of L63 never took effect.
 // The key light now uses PCFShadowMap (which honours radius), map 1024 to 2048 so the wider kernel does not band, radius 10, ambient 1.1 to 1.15.
+// L67 (v2.28): hemisphere light (the scene's only ambient term) 1.15 to 1.3 (+0.15), shadow intensity 0.45 to 0.40, against a too-dark lower body.
 // Positions are in units of (height / 3) relative to the creature centre.
 export const LIGHTING: LightingDescription = {
-  ambient: { sky: '#e6e9e2', ground: '#46513f', intensity: 1.15 },
-  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCF', shadowRadius: 10, shadowIntensity: 0.45, shadowMapSize: 2048 },
+  ambient: { sky: '#e6e9e2', ground: '#46513f', intensity: 1.3 },
+  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCF', shadowRadius: 10, shadowIntensity: 0.40, shadowMapSize: 2048 },
   fill: { color: '#e9e4d8', intensity: 1.25, position: [3, 1.5, 5] },
   rim: { color: '#d9e4d2', intensity: 0.9, position: [1, 3, -4] },
 };
@@ -85,6 +86,9 @@ export const WILT_EYE_SCALE_Y = 0.7; // L47: back from 0.5; the sleepy look come
 export const WILT_LID_RADIUS_MULT = 1.25; // lid sphere radius / eye radius (L63: 1.15 to 1.25 so the lid wraps the eye instead of reading as a separate ellipsoid)
 export const WILT_LID_SCALE_Y = 0.4; // lid is squashed vertically
 export const WILT_LID_LIFT = 0.25; // lid centre above the eye centre, in eye radii
+export const WILT_LID_EMBED = 0.3; // L67 (v2.28): share of the lid's thickness (its smaller extent, vertical or depth) sunk into the eyeball
+// Sink distance toward the eye centre, in the same unit as the semi axes. The vertical position (and so the wilted coverage) is unchanged.
+export const lidSink = (semiY: number, semiZ: number): number => WILT_LID_EMBED * 2 * Math.min(semiY, semiZ);
 export const WILT_LID_OUT = 0.1; // lid centre outward of the eye centre, in eye radii
 export const WILT_WARM_HUE_SHIFT_DEG = 15;
 export const BREATHE_FRESH = { periodSeconds: 2.5, amplitude: 0.02 } as const;
@@ -593,7 +597,7 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     layer(`eye-pupil-${nm}`, E.pupil, at(0.024, E.irisForward, 0), col(EYE_COLOR));
     if (wilted) {
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(WILT_LID_OUT * eyeR, 0, SEAHORSE_LID_LIFT * eyeR),
+        kind: 'sphere', name: `lid-${nm}`, position: at(WILT_LID_OUT * eyeR - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, WILT_LID_RADIUS_MULT * E.ball[0]), 0, SEAHORSE_LID_LIFT * eyeR),
         scale: v3(0.55, WILT_LID_SCALE_Y, E.ball[0] / eyeR), rotation: rot, color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR * H) }, ...head3,
       });
@@ -779,7 +783,7 @@ function buildOctopusHead(add: AddPart, col: (hex: string) => string, head: Crea
     layer(`eye-pupil-${nm}`, E.pupil, at(0.022, 0), col(EYE_COLOR));
     const L = OCTOPUS_LID;
     add({
-      kind: 'sphere', name: `lid-${nm}`, position: at(0, wilted ? L.liftWilted : L.liftFresh),
+      kind: 'sphere', name: `lid-${nm}`, position: at(wilted ? -lidSink(L.semi[1], L.semi[2]) : 0, wilted ? L.liftWilted : L.liftFresh),
       scale: v3(1, L.semi[1] / L.semi[0], L.semi[2] / L.semi[0]), rotation: rot, color: prim, params: { radius: r4(L.semi[0] * H) }, ...head3,
     });
     add({
@@ -962,7 +966,7 @@ function buildBearHead(add: AddPart, col: (hex: string) => string, head: Creatur
     if (wilted) {
       const eyeR = (Ey.ball[0] / 2) * Hb;
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hb + side * WILT_LID_OUT * eyeR, cy + Ey.y * Hb + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hb),
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hb + side * WILT_LID_OUT * eyeR, cy + Ey.y * Hb + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hb - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, (Ey.ball[2] / 2) * 1.3 * Hb)),
         scale: v3(1, WILT_LID_SCALE_Y, Ey.ball[2] / 2 * 1.3 / (WILT_LID_RADIUS_MULT * Ey.ball[0] / 2)), rotation: v3(0, 0, 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
@@ -1049,7 +1053,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
     if (wilted) {
       const eyeR = (Ey.ball[0] / 2) * Hk;
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hk),
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hk - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, (Ey.ball[2] / 2) * 1.3 * Hk)),
         scale: v3(1, WILT_LID_SCALE_Y, Ey.ball[2] / 2 * 1.3 / (WILT_LID_RADIUS_MULT * Ey.ball[0] / 2)), rotation: v3(0, 0, 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
@@ -1091,6 +1095,7 @@ export const OWL_TUFT_SPEC: readonly (readonly [number, number, number, number, 
   [0.19, 47, 0.065, 0.24, 0.04],
   [0.24, 54, 0.06, 0.22, 0.04],
 ];
+export const OWL_TUFT_WIDTH_MULT = 1.25; // L67 (v2.28): tuft width x1.25 so the tufts stop reading as leaves; count, angle and root position unchanged
 export const OWL_TUFT_BURY = 0.05; // the lower end of each tuft is this deep inside the skull, along its axis
 export const OWL_BEAK = { radius: 0.048, height: 0.144, rootY: -0.045, rootZ: 0.145, pitch: 0.5 } as const; // L65: size x1.2, rootZ +0.01H. Cone tip points down; pitch = forward lean from straight down (rad)
 export const OWL_CHEST = { count: 5, size: [0.18, 0.22, 0.06], fanY: -0.06, fanZ: 0.14, radius: 0.14, stepRad: (28 * Math.PI) / 180 } as const; // fan of flat feathers, head tint
@@ -1143,7 +1148,7 @@ function buildOwlHead(add: AddPart, col: (hex: string) => string, head: Creature
       const eyeR = (E.rim / 2) * Ho;
       add({
         kind: 'sphere', name: `lid-${nm}`,
-        position: v3(side * E.x * Ho + side * WILT_LID_OUT * eyeR, cy + E.y * Ho + WILT_LID_LIFT * eyeR, (discFront + 0.005) * Ho),
+        position: v3(side * E.x * Ho + side * WILT_LID_OUT * eyeR, cy + E.y * Ho + WILT_LID_LIFT * eyeR, (discFront + 0.005) * Ho - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, 0.035 * Ho)),
         scale: v3(1, WILT_LID_SCALE_Y, 0.035 / (WILT_LID_RADIUS_MULT * (E.rim / 2))), rotation: v3(0, 0, 0), color: tint,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
@@ -1162,7 +1167,7 @@ function buildOwlHead(add: AddPart, col: (hex: string) => string, head: Creature
       const base = [side * xr, S[1] * Math.sqrt(1 - (xr / S[0]) ** 2), -0.01] as const; // on the skull top surface
       const dir = [side * Math.sin(a), Math.cos(a)] as const; // axis direction, outward and up
       const d = len / 2 - OWL_TUFT_BURY; // centre ahead of the surface point along the axis
-      ell(`ear-tuft-${side < 0 ? 'left' : 'right'}-${i}`, loc(base[0] + dir[0] * d, base[1] + dir[1] * d, base[2]), [w, len, th], shade, v3(0, 0, -side * a));
+      ell(`ear-tuft-${side < 0 ? 'left' : 'right'}-${i}`, loc(base[0] + dir[0] * d, base[1] + dir[1] * d, base[2]), [w * OWL_TUFT_WIDTH_MULT, len, th], shade, v3(0, 0, -side * a));
     });
   }
 
@@ -1283,7 +1288,7 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
     layer(`eye-pupil-${nm}`, E.pupil, E.pupilT, E.pupilDz, col(EYE_COLOR));
     if (wilted) {
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(0.022, WILT_LID_LIFT * (E.ball / 2)),
+        kind: 'sphere', name: `lid-${nm}`, position: at(0.022 - lidSink(WILT_LID_RADIUS_MULT * (E.ball / 2) * WILT_LID_SCALE_Y, 0.02), WILT_LID_LIFT * (E.ball / 2)),
         scale: v3(1, WILT_LID_SCALE_Y, 0.04 / (WILT_LID_RADIUS_MULT * E.ball)), rotation: rot, color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
@@ -1454,7 +1459,7 @@ function buildButterflyHead(add: AddPart, col: (hex: string) => string, head: Cr
     if (wilted) {
       const eyeR = (E.ball[0] / 2) * Hb;
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(0.02, WILT_LID_LIFT * (E.ball[0] / 2)),
+        kind: 'sphere', name: `lid-${nm}`, position: at(0.02 - lidSink(WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y, 0.02), WILT_LID_LIFT * (E.ball[0] / 2)),
         scale: v3(1, WILT_LID_SCALE_Y, 0.04 / (WILT_LID_RADIUS_MULT * E.ball[0])), rotation: rot, color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
@@ -1677,7 +1682,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
         // Eyelid: a flat sphere in the head colour over the upper half of the eye, so the eye reads as half-closed skin.
         add({
           kind: 'sphere', name: side < 0 ? 'lid-left' : 'lid-right',
-          position: at(eyeCx + side * WILT_LID_OUT * eyeR, eyeY * hr + WILT_LID_LIFT * eyeR, eyeZ * hr),
+          position: at(eyeCx + side * WILT_LID_OUT * eyeR, eyeY * hr + WILT_LID_LIFT * eyeR, eyeZ * hr - lidSink(WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y, WILT_LID_RADIUS_MULT * eyeR)),
           scale: v3(1, WILT_LID_SCALE_Y, 1), rotation: skullRot, color: col(head.primary),
           params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
         });

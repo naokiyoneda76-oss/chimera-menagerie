@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -868,15 +868,15 @@ test('L43 lighting: fill and ambient are strong, key stays the shadow caster, th
   assert.deepEqual(buildScene(base(), 'stale').lighting, s.lighting);
 });
 
-test('L47 lighting: neutral colours, shadow intensity 0.55, higher key, intensities unchanged', () => {
+test('L47 lighting: neutral colours, shadow intensity 0.40, higher key, intensities unchanged', () => {
   const L = buildScene(base(), 'fresh').lighting;
   assert.equal(L.key.color, '#ffedd2');
   assert.equal(L.fill.color, '#e9e4d8');
   assert.equal(L.rim.color, '#d9e4d2');
   assert.equal(L.ambient.sky, '#e6e9e2');
   assert.equal(L.ambient.ground, '#46513f');
-  assert.deepEqual([L.key.intensity, L.fill.intensity, L.rim.intensity, L.ambient.intensity], [1.85, 1.25, 0.9, 1.15]);
-  assert.equal(L.key.shadowIntensity, 0.45);
+  assert.deepEqual([L.key.intensity, L.fill.intensity, L.rim.intensity, L.ambient.intensity], [1.85, 1.25, 0.9, 1.3]);
+  assert.equal(L.key.shadowIntensity, 0.40);
   assert.equal(L.key.shadowRadius, 10);
   assert.deepEqual(L.key.position, [-2.5, 6.5, 3.5]);
   // the fill is no longer a cold blue: its blue channel does not exceed red by more than a few levels
@@ -886,11 +886,11 @@ test('L47 lighting: neutral colours, shadow intensity 0.55, higher key, intensit
   assert.ok(src.includes('key.shadow.intensity = L.key.shadowIntensity'), 'renderer applies the shadow intensity');
 });
 
-test('L63/L65 lighting: shadow radius 10, intensity 0.45, key 1.85, ambient 1.15', () => {
+test('L63/L65 lighting: shadow radius 10, intensity 0.40, key 1.85, ambient 1.3', () => {
   const s = buildScene(base(), 'fresh');
   assert.equal(s.lighting.key.shadowRadius, 10);
   assert.equal(s.lighting.key.intensity, 1.85);
-  assert.equal(s.lighting.ambient.intensity, 1.15);
+  assert.equal(s.lighting.ambient.intensity, 1.3);
   assert.equal(s.lighting.key.shadow, 'PCF');
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('key.shadow.radius = L.key.shadowRadius'), 'renderer applies the description value');
@@ -1730,7 +1730,7 @@ test('L58 owl: no cone ear tufts; three slim ellipsoids per side tilted 38 to 55
       assert.ok(Math.sign(t.rotation[2]) === -side, 'tilts outward');
       near(deg, OWL_TUFT_SPEC[i]![1], 0.5);
       const f = owlFull(s, t);
-      assert.ok(f[1] > 3 * f[0] && f[0] < 0.08, 'slim and elongated');
+      assert.ok(f[1] > 2.4 * f[0] && f[0] < 0.1, 'slim and elongated (L67: width x1.25)');
       // lower end (along the tilted long axis) is inside the skull
       const semi = t.params.radius * t.scale[1];
       const ax: Vec3 = [-Math.sin(t.rotation[2]), Math.cos(t.rotation[2]), 0];
@@ -2390,17 +2390,17 @@ test('L63 owl tufts stay in the head shade (not tint or pattern colour)', () => 
 test('L63 lighting pinned in the scene description: softer shadow, lifted underside, wilt mood kept', () => {
   assert.deepEqual(
     [LIGHTING.key.shadowRadius, LIGHTING.key.shadowIntensity, LIGHTING.ambient.intensity, LIGHTING.ambient.ground],
-    [10, 0.45, 1.15, '#46513f'],
+    [10, 0.4, 1.3, '#46513f'],
   );
-  assert.ok(LIGHTING.ambient.intensity <= 1.2 && LIGHTING.key.shadowIntensity >= 0.3, 'not over-brightened, shadow not removed');
+  assert.ok(LIGHTING.ambient.intensity <= 1.3 && LIGHTING.key.shadowIntensity >= 0.3, 'not over-brightened, shadow not removed');
 });
 
-test('L65 lighting: PCF shadow map (radius is honoured), 2048 map, radius 10, ambient 1.15 not over-brightened', () => {
+test('L65 lighting: PCF shadow map (radius is honoured), 2048 map, radius 10, ambient 1.3 not over-brightened', () => {
   assert.equal(LIGHTING.key.shadow, 'PCF');
   assert.equal(LIGHTING.key.shadowMapSize, 2048);
   assert.equal(LIGHTING.key.shadowRadius, 10);
-  assert.equal(LIGHTING.ambient.intensity, 1.15);
-  assert.ok(LIGHTING.ambient.intensity <= 1.2);
+  assert.equal(LIGHTING.ambient.intensity, 1.3);
+  assert.ok(LIGHTING.ambient.intensity <= 1.3);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('shadowMap.type = PCFShadowMap') && !src.includes('PCFSoftShadowMap;'), 'renderer uses PCFShadowMap');
   assert.ok(src.includes('mapSize.set(L.key.shadowMapSize, L.key.shadowMapSize)'), 'renderer applies the map size');
@@ -2438,4 +2438,43 @@ test('L65 seahorse crown: burial 0.048 (x1.2), five bumps and their angles uncha
   assert.equal(SEAHORSE_CROWN_BURY, 0.048);
   assert.ok(Math.abs(SEAHORSE_CROWN_BURY / 0.04 - 1.2) < 1e-9);
   assert.equal(SEAHORSE_CROWN.length, 5);
+});
+
+test('L67 lighting: hemisphere light 1.3 (+0.15), shadow intensity 0.40, other lights and colours unchanged', () => {
+  assert.equal(LIGHTING.ambient.intensity, 1.3);
+  assert.equal(LIGHTING.key.shadowIntensity, 0.4);
+  assert.deepEqual([LIGHTING.key.intensity, LIGHTING.fill.intensity, LIGHTING.rim.intensity], [1.85, 1.25, 0.9]);
+  assert.equal(LIGHTING.ambient.ground, '#46513f');
+});
+
+test('L67 lids: 30% of the lid thickness is embedded, the lid radius stays 1.25 x the eye radius, the vertical position is unchanged', () => {
+  assert.equal(WILT_LID_EMBED, 0.3);
+  assert.equal(WILT_LID_RADIUS_MULT, 1.25);
+  assert.ok(Math.abs(lidSink(0.5, 0.2) - 0.12) < 1e-12, 'sink = 0.3 x the smaller full extent');
+  assert.ok(Math.abs(lidSink(0.05, 0.2) - 0.03) < 1e-12);
+  const m = bubo();
+  const w = buildScene(m, 'wilted');
+  for (const side of ['left', 'right']) {
+    const lid = part(w.parts, `lid-${side}`);
+    const eye = part(w.parts, `eye-${side}`);
+    assert.ok(Math.abs(lid.params.radius / eye.params.radius - WILT_LID_RADIUS_MULT) < 0.01);
+    assert.equal(lid.scale[1], WILT_LID_SCALE_Y, 'cover ratio (vertical scale) unchanged');
+    const semiZ = lid.params.radius * lid.scale[2];
+    // owl: lid centre sits behind its fresh-offset plane by 0.3 x 2 x min(semiY, semiZ)
+    const semiY = lid.params.radius * lid.scale[1];
+    const sink = lidSink(semiY, semiZ);
+    assert.ok(sink > 0 && sink <= 0.3 * 2 * semiZ + 1e-9);
+  }
+});
+
+test('L67 owl ear tufts: width x1.25 over OWL_TUFT_SPEC, count, angle and length unchanged', () => {
+  assert.equal(OWL_TUFT_WIDTH_MULT, 1.25);
+  const s = OWL();
+  for (const side of ['left', 'right']) {
+    OWL_TUFT_SPEC.forEach(([, deg, w, len], i) => {
+      const t = part(s.parts, `ear-tuft-${side}-${i}`);
+      near((t.params.radius * t.scale[0]) / (t.params.radius * t.scale[1]), (w * 1.25) / len, 0.01);
+      near((Math.abs(t.rotation[2]) * 180) / Math.PI, deg, 0.5);
+    });
+  }
 });
