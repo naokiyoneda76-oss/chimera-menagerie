@@ -41,6 +41,18 @@ const AZIMUTH = (37 * Math.PI) / 180;
 const ELEVATION = (10 * Math.PI) / 180;
 const CREATURE_STAGE_FRACTION = 0.8; // creature height / stage height
 
+// Linear interpolation of a tube's radiusProfile ({ t: arc-length fraction, radius }), clamped at both ends.
+function radiusAt(profile: { t: number; radius: number }[], t: number): number {
+  const first = profile[0]!;
+  if (t <= first.t) return first.radius;
+  for (let i = 1; i < profile.length; i++) {
+    const a = profile[i - 1]!;
+    const b = profile[i]!;
+    if (t <= b.t) return a.radius + ((b.radius - a.radius) * (t - a.t)) / (b.t - a.t || 1);
+  }
+  return profile[profile.length - 1]!.radius;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
@@ -71,17 +83,21 @@ function geometryFor(part: ScenePart): BufferGeometry {
       return new ConeGeometry(p.radius ?? 0.2, p.height ?? 0.5, 20);
     case 'tube': {
       const curve = new CatmullRomCurve3((part.points ?? []).map((q) => new Vector3(q[0], q[1], q[2])));
-      const tubular = 24;
+      const profile = part.radiusProfile;
+      const tubular = profile !== undefined ? 48 : 24; // L51: more rings for variable-radius tubes
       const radial = 14;
       const base = p.radiusStart ?? p.radius ?? 0.1;
       const g = new TubeGeometry(curve, tubular, base, radial, false);
-      if (p.radiusEnd !== undefined && base > 0) {
-        // Taper: scale each ring about its curve point from the start radius down to the end radius.
+      const ratioAt = (t: number): number => {
+        if (profile !== undefined && profile.length > 0) return radiusAt(profile, t) / base; // L51: per-point radius, linear between entries
+        return 1 + ((p.radiusEnd ?? base) / base - 1) * t;
+      };
+      if ((profile !== undefined || p.radiusEnd !== undefined) && base > 0) {
+        // Taper: scale each ring about its curve point by the radius at its arc-length fraction.
         const pos = g.getAttribute('position');
-        const ratio = p.radiusEnd / base;
         const c = new Vector3();
         for (let i = 0; i <= tubular; i++) {
-          const f = 1 + (ratio - 1) * (i / tubular);
+          const f = ratioAt(i / tubular);
           curve.getPointAt(i / tubular, c);
           for (let j = 0; j <= radial; j++) {
             const idx = i * (radial + 1) + j;
@@ -164,7 +180,7 @@ function buildCreature(
       metalness: 0,
       transparent: part.opacity < 1,
       opacity: part.opacity,
-      side: isRipple ? DoubleSide : FrontSide,
+      side: isRipple || part.name === 'snout-inner' ? DoubleSide : FrontSide, // the mouth's inner wall is seen from inside the open tube
       depthWrite: !isRipple,
     });
     geometries.push(geometry);
