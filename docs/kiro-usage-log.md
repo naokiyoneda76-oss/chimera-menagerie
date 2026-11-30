@@ -217,3 +217,17 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - design.md is unchanged.
 
 **Verification status**: documentation only; the supplied species-basis text was used as is, and the GBIF counts in it were not re-queried in this round. The 184-test figure comes from the L45 log entry.
+
+## L47: fixes after the GPT visual re-review (70 points)
+
+**Why**: The GPT visual re-review scored 70 (pass line 85). The supervisor's pixel check showed that the octopus "hat" boundary was not a shape: all head parts share one colour (`#6a778b`) in the scene data, but the rendered upper part was blue-grey and the lower part greenish, because the warm key and the cold fill acted on a desaturated base colour. The fix therefore targets the lighting and the wilt desaturation, plus the remaining silhouette points of the review.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, design.md v2.8, tasks.md 9.23):
+- Lighting colours made near neutral (key `#FFEDD2`, fill `#E9E4D8`, rim `#D9E4D2`, hemisphere `#E6E9E2` / `#2A3324`), intensities kept; key shadow intensity 0.55 (`key.shadow.intensity` in the renderer), key position (-2.5, 6.5, 3.5), shadow radius 10 kept.
+- Wilt saturation multiplier 0.30 to 0.45.
+- Octopus arms re-posed (front pair split left and right, outer pair flared with curled-up tips, short back pair, taper 0.25 kept; clearance from body and ground is enforced in world space, also under the wilt droop). Suckers also on the outer arm tips (12 in total), radius ratio 0.20, lighter tint.
+- Wilted eyelids (`lid-left` / `lid-right`, head colour, 1.15x eye radius, flat) on every head; `WILT_EYE_SCALE_Y` back to 0.7; the highlight sits in the visible lower part.
+- Neck rings removed for every head, with their constants and tests.
+- Tests: 187 (was 184): ring tests removed; new tests for lids (wilted only), side-arm tips pointing up, tip suckers, lighting colours and shadow intensity, wilt saturation, and arm clearance from body and ground; arm, sucker and eye-floor tests updated.
+
+**Verification status**: `npm test` passes in the sandbox (187 tests). `npm ci` is blocked in the sandbox (403 from the registry), so there is no `node_modules`: `tsc`, `npm run build` and the real-render check (whether the colour split is gone, lid look, arm silhouette, shadow strength) are merge-side. The pose was checked only through scene description numbers, not by looking at a render. README.md still says 184 tests and v2.0–v2.7 (outside this round's scope).
