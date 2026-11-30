@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -838,11 +838,12 @@ test('L42 Bubo keeps ear tufts in the head shade (L58: three ellipsoids per side
   assert.ok(!buildScene(corvus(), 'fresh').parts.some((p) => p.name.startsWith('ear-tuft')));
 });
 
-test('L42 Corvus beak is 1.3x thicker and longer than a generic bird beak', () => {
-  const generic = part(buildScene(withSpecies({ klass: 'Aves', family: 'Phasianidae', genus: 'Gallus' }), 'fresh').parts, 'beak').params as { radius: number; height: number };
-  const crow = part(buildScene(corvus(), 'fresh').parts, 'beak').params as { radius: number; height: number };
-  assert.ok(Math.abs(crow.radius / generic.radius - 1.3) < 0.01);
-  assert.ok(Math.abs(crow.height / generic.height - 1.3) < 0.01);
+test('L42 (L59) a generic bird keeps the single pink-accent cone beak; Corvus has its own two-ellipsoid beak', () => {
+  const generic = buildScene(withSpecies({ klass: 'Aves', family: 'Phasianidae', genus: 'Gallus' }), 'fresh').parts;
+  assert.equal(part(generic, 'beak').kind, 'cone');
+  const crow = buildScene(corvus(), 'fresh').parts;
+  assert.ok(!crow.some((p) => p.name === 'beak'));
+  assert.ok(crow.some((p) => p.name === 'beak-upper') && crow.some((p) => p.name === 'beak-lower'));
 });
 
 test('L42 Phascolarctos muzzle is 1.4x with a dark head shade; other mammals keep the secondary colour', () => {
@@ -1644,13 +1645,12 @@ const ellFront = (s: ReturnType<typeof buildScene>, p: ScenePart, x: number, y: 
   return q < 0 ? -Infinity : c[2] + (f[2] / 2) * Math.sqrt(q);
 };
 
-test('L58 owl: only Bubo Aves is an owl; Corvus keeps the old head, neck and pink-accent beak', () => {
+test('L58 owl: only Bubo Aves is an owl; Corvus has the raven head (no neck tube, no facial disc, no iris-orange)', () => {
   assert.ok(isOwl(bubo()));
   assert.ok(!isOwl(corvus()));
   const c = buildScene(corvus(), 'fresh');
-  assert.ok(c.parts.some((p) => p.name === 'neck'));
-  assert.ok(!c.parts.some((p) => p.name.startsWith('facial-disc') || p.name.startsWith('chest-feather') || p.name.startsWith('eye-iris')));
-  assert.equal(part(c.parts, 'beak').color, corvus().palettes.head.accent);
+  assert.ok(!c.parts.some((p) => p.name === 'neck' || p.name.startsWith('facial-disc') || p.name.startsWith('chest-feather')));
+  assert.notEqual(part(c.parts, 'eye-iris-left').color, OWL_IRIS_COLOR);
 });
 
 test('L58 owl: two facial discs 0.32 x 0.31 x 0.13 H at +-0.135H, a light head tint, deep in the skull with no visible step', () => {
@@ -1824,5 +1824,210 @@ test('L58 owl: wilt composes (colours, droop, eye scale and lids), deterministic
   }
   assert.deepEqual(f.parts.map((p) => p.name), OWL('fresh').parts.map((p) => p.name));
   // the crown (ear tufts) is the top of the creature and the framing follows the real geometry
+  assert.ok(f.framing.height > 0);
+});
+
+// ---- L59: raven (Corvus) rebuilt, design v2.21 ----
+const RAVEN = (h: HealthState = 'fresh') => buildScene(corvus(), h);
+// H = raven scale: the shared body width is CORVUS_BODY_WIDTH_PER_H of it.
+const rvH = (s: ReturnType<typeof buildScene>): number => (2 * part(s.parts, 'body').scale[0]) / CORVUS_BODY_WIDTH_PER_H;
+const rvFull = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => [2 * p.params.radius * p.scale[0] / rvH(s), 2 * p.params.radius * p.scale[1] / rvH(s), 2 * p.params.radius * p.scale[2] / rvH(s)];
+const rvRel = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => {
+  const sk = part(s.parts, 'head');
+  return [0, 1, 2].map((i) => (p.position[i]! - sk.position[i]!) / rvH(s)) as Vec3;
+};
+const hackles = (s: ReturnType<typeof buildScene>): ScenePart[] => s.parts.filter((p) => p.name.startsWith('hackle-'));
+
+test('L59 raven: only Corvus is a raven; Bubo and other birds are unchanged', () => {
+  assert.ok(isRaven(corvus()));
+  assert.ok(!isRaven(bubo()));
+  const gal = buildScene(withSpecies({ klass: 'Aves', family: 'Phasianidae', genus: 'Gallus' }), 'fresh');
+  assert.ok(gal.parts.some((p) => p.name === 'neck') && !gal.parts.some((p) => p.name.startsWith('hackle-') || p.name.startsWith('folded-wing')));
+  assert.ok(!buildScene(bubo(), 'fresh').parts.some((p) => p.name.startsWith('hackle-') || p.name.startsWith('folded-wing') || p.name === 'neck-base'));
+  assert.equal(RAVEN().headGroup.baseTilt, 0);
+});
+
+test('L59b raven: beak is two tapering tubes (upper + lower, each with a tip sphere), darkest head shade, round section, wedge not flat', () => {
+  const s = RAVEN();
+  const m = corvus();
+  const H = rvH(s);
+  const sk = part(s.parts, 'head');
+  const skFront = rvRel(s, sk)[2] + rvFull(s, sk)[2] / 2;
+  const names = s.parts.filter((p) => p.name.startsWith('beak')).map((p) => p.name).sort();
+  assert.deepEqual(names, ['beak-lower', 'beak-lower-tip', 'beak-upper', 'beak-upper-tip']);
+  assert.ok(!s.parts.some((p) => p.name.startsWith('beak') && p.kind === 'sphere' && !p.name.endsWith('-tip')), 'no ellipsoid beak');
+  const len = (p: ScenePart): number => p.points!.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - p.points![i]![0], q[1] - p.points![i]![1], q[2] - p.points![i]![2]), 0) / H;
+  const prof = (p: ScenePart): number[] => p.radiusProfile!.map((q) => q.radius / H);
+  const up = part(s.parts, 'beak-upper');
+  const lo = part(s.parts, 'beak-lower');
+  for (const b of s.parts.filter((p) => p.name.startsWith('beak'))) {
+    assert.equal(b.group, 'head');
+    assert.equal(b.color, ravenBeakShade(m.palettes.head.primary));
+    assert.ok(hsl(b.color)[2] < hsl(headShade(m.palettes.head.primary))[2] && hsl(b.color)[2] <= 0.15);
+  }
+  assert.equal(up.kind, 'tube');
+  assert.equal(lo.kind, 'tube');
+  // upper: radius profile 0.10 / 0.065 / 0.038 / 0.015 H at t = 0 / 0.5 / 0.8 / 1; length about 0.30H
+  assert.deepEqual(up.radiusProfile!.map((q) => q.t), [0, 0.5, 0.8, 1]);
+  [0.1, 0.065, 0.038, 0.015].forEach((r, i) => near(prof(up)[i]!, r, 0.001));
+  near(len(up), 0.3, 0.02);
+  // lower: 0.06 to 0.012H, length about 65% of the upper
+  near(prof(lo)[0]!, 0.06, 0.001);
+  near(prof(lo)[prof(lo).length - 1]!, 0.012, 0.001);
+  near(len(lo) / len(up), 0.65, 0.04);
+  // tip spheres close each tube at the tip radius, at the last centre-line point
+  for (const [t, sp] of [[up, part(s.parts, 'beak-upper-tip')], [lo, part(s.parts, 'beak-lower-tip')]] as const) {
+    near(sp.params.radius / H, t.radiusProfile![t.radiusProfile!.length - 1]!.radius / H, 0.0005);
+    assert.deepEqual(sp.position, t.points![t.points!.length - 1]);
+  }
+  // root buried at least 0.05H in the skull: root centre z against the skull surface at the same height
+  const rootRel = (up.points![0]![2] - sk.position[2]) / H;
+  const rootY = (up.points![0]![1] - sk.position[1]) / H;
+  const surf = CORVUS_SKULL.semi[2] * Math.sqrt(1 - (rootY / CORVUS_SKULL.semi[1]) ** 2);
+  assert.ok(surf - rootRel >= 0.05, String(surf - rootRel));
+  // protrudes past the skull front, tip below the root (curves down), centred
+  const tip = up.points![up.points!.length - 1]!;
+  const protrusion = (tip[2] - sk.position[2]) / H + prof(up)[3]! - skFront;
+  assert.ok(protrusion >= 0.2 && protrusion <= 0.35, String(protrusion));
+  assert.ok(tip[1] < up.points![0]![1], 'tip curves down');
+  assert.ok(up.points!.every((q) => q[0] === 0));
+  // a round section: root height equals root width, so the beak is deep, not flat
+  assert.ok(prof(up)[0]! >= 0.09 && prof(up)[0]! > 2 * prof(up)[3]!);
+  assert.ok(lo.points![lo.points!.length - 1]![1] < up.points![up.points!.length - 1]![1] + 0.1 * H && len(lo) < len(up));
+  assert.equal(up.points!.length >= 3 && up.points!.length <= 4, true);
+});
+
+test('L59 raven: thick connector ellipsoid (width 0.43H) overlaps both the skull and the body; skull is 0.44H wide', () => {
+  const s = RAVEN();
+  const sk = part(s.parts, 'head');
+  near(rvFull(s, sk)[0], 0.44, 0.002);
+  const nb = part(s.parts, 'neck-base');
+  assert.equal(nb.group, 'head');
+  near(rvFull(s, nb)[0], 0.43, 0.002);
+  assert.equal(nb.color, sk.color);
+  assert.ok(!s.parts.some((p) => p.name === 'neck'));
+  // vertical overlap with the skull (above the connector bottom) and with the body (below the body top)
+  const nbCy = nb.position[1] + s.headGroup.pivot[1];
+  const nbTop = nbCy + rvFull(s, nb)[1] / 2 * rvH(s);
+  const nbBottom = nbCy - rvFull(s, nb)[1] / 2 * rvH(s);
+  const skBottom = sk.position[1] + s.headGroup.pivot[1] - sk.params.radius * sk.scale[1];
+  const bodyTop = 2 * part(s.parts, 'body').scale[1];
+  assert.ok(nbTop > skBottom + 0.05 * rvH(s), 'overlaps the skull');
+  assert.ok(nbBottom < bodyTop - 0.05 * rvH(s), 'overlaps the body');
+  assert.ok(CORVUS_NECK_BASE.semi[0] * 2 >= 0.42 && CORVUS_SKULL.semi[0] * 2 === 0.44);
+});
+
+test('L59 raven: 28 hackles (throat 8 + 8, cheeks 3 + 3, nape 6) flat, in head shade / tint, with deterministic part-seed variation', () => {
+  const s = RAVEN();
+  const m = corvus();
+  const hs = hackles(s);
+  assert.ok(hs.length >= 25 && hs.length <= 31, String(hs.length));
+  assert.equal(hs.length, 28);
+  const grp = (pre: string): ScenePart[] => hs.filter((p) => p.name.startsWith(pre));
+  const upper = grp('hackle-throat-upper-');
+  const lower = grp('hackle-throat-lower-');
+  assert.ok(upper.length >= 7 && upper.length <= 9 && lower.length >= 7 && lower.length <= 9);
+  assert.equal(grp('hackle-cheek-left-').length, 3);
+  assert.equal(grp('hackle-cheek-right-').length, 3);
+  const nape = grp('hackle-nape-');
+  assert.ok(nape.length >= 5 && nape.length <= 7);
+  assert.equal(CORVUS_HACKLE_COUNT.throatUpper + CORVUS_HACKLE_COUNT.throatLower + 2 * CORVUS_HACKLE_COUNT.cheekPerSide + CORVUS_HACKLE_COUNT.nape, 28);
+  const okColors = new Set([headShade(m.palettes.head.primary), headTint(m.palettes.head.primary)]);
+  for (const p of hs) {
+    assert.equal(p.kind, 'sphere');
+    assert.equal(p.group, 'head');
+    assert.ok(okColors.has(p.color), p.name);
+    assert.ok(rvFull(s, p)[2] < 0.5 * rvFull(s, p)[0], 'flat');
+  }
+  assert.equal(new Set(hs.map((p) => p.color)).size, 2, 'both shade and tint are used');
+  assert.ok(new Set(hs.map((p) => p.params.radius * p.scale[1])).size > 20, 'sizes vary');
+  assert.ok(new Set(upper.map((p) => p.rotation[2])).size === upper.length, 'angles vary');
+  assert.deepEqual(RAVEN().parts, s.parts, 'deterministic');
+  // upper throat row is above the lower row; cheeks are on the sides, nape behind
+  assert.ok(Math.min(...upper.map((p) => rvRel(s, p)[1])) > Math.max(...lower.map((p) => rvRel(s, p)[1])) - 0.02);
+  assert.ok(grp('hackle-cheek-left-').every((p) => rvRel(s, p)[0] < -0.12) && grp('hackle-cheek-right-').every((p) => rvRel(s, p)[0] > 0.12));
+  assert.ok(nape.every((p) => rvRel(s, p)[2] < -0.1));
+});
+
+test('L59 raven: eyes are D 0.11H, centres +-0.16H (spacing 0.32H), layered white / iris / pupil / highlight, in order front to back', () => {
+  const s = RAVEN();
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const [ball, iris, pupil, hi] = [`eye-${nm}`, `eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`].map((n) => part(s.parts, n)) as [ScenePart, ScenePart, ScenePart, ScenePart];
+    near(rvFull(s, ball)[0], CORVUS_EYE.ball, 0.002);
+    near(rvFull(s, ball)[1], 0.11, 0.002);
+    near(rvRel(s, ball)[0], side * 0.16, 0.002);
+    assert.ok(rvFull(s, iris)[0] < 0.11 && rvFull(s, pupil)[0] < rvFull(s, iris)[0] && rvFull(s, hi)[0] < rvFull(s, pupil)[0]);
+    const n: Vec3 = [Math.sin(ball.rotation[1]), 0, Math.cos(ball.rotation[1])];
+    const depth = (p: ScenePart): number => [0, 1, 2].reduce((a, k) => a + (p.position[k]! - ball.position[k]!) * n[k]!, 0) / rvH(s) + rvFull(s, p)[2] / 2;
+    assert.ok(depth(iris) > depth(ball) && depth(pupil) > depth(iris) && depth(hi) > depth(pupil));
+    assert.ok(Math.sign(ball.rotation[1]) === side, 'turned outward');
+    assert.equal(ball.color, '#e9e6dc');
+    assert.equal(pupil.color, '#10161a');
+    assert.equal(hi.color, '#ffffff');
+  }
+  near(rvRel(s, part(s.parts, 'eye-right'))[0] - rvRel(s, part(s.parts, 'eye-left'))[0], 0.32, 0.004);
+});
+
+test('L59 raven: two folded wings on the body sides, dark body shade, large and flat, tip behind and below the body centre, separate from the legs', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = RAVEN(h);
+    const m = corvus();
+    const body = part(s.parts, 'body');
+    for (const side of [-1, 1]) {
+      const w = part(s.parts, side < 0 ? 'folded-wing-left' : 'folded-wing-right');
+      assert.equal(w.group, undefined);
+      assert.equal(w.kind, 'sphere');
+      assert.equal(w.color, h === 'fresh' ? headShade(m.palettes.body.primary) : wiltColor(headShade(m.palettes.body.primary)));
+      assert.ok(hsl(w.color)[2] < hsl(body.color)[2] || h !== 'fresh');
+      assert.ok(Math.sign(w.position[0]) === side && Math.abs(w.position[0]) > 0.7 * body.scale[0], 'on the body side');
+      const f = rvFull(s, w);
+      assert.ok(f[1] >= 0.4 && f[2] >= 0.2 && f[0] < 0.4 * f[2], 'large and flat');
+      const semi = (w.params.radius * w.scale[1]);
+      const tipY = w.position[1] - semi * Math.cos(w.rotation[0]);
+      const tipZ = w.position[2] - semi * Math.sin(w.rotation[0]);
+      assert.ok(tipY < body.position[1], 'tip below the body centre');
+      assert.ok(tipZ < 0, 'tip behind');
+    }
+    assert.ok(!s.parts.filter((p) => p.name.startsWith('leg-') || p.name.startsWith('foot-')).some((p) => p.name.startsWith('folded')));
+    assert.ok(s.parts.some((p) => p.name === 'leg-0'));
+  }
+});
+
+test('L59b raven: folded wing is a narrower teardrop, long axis near fore-aft, frontal area about half of v2.21 (0.027 H-squared)', () => {
+  const s = RAVEN();
+  const H = rvH(s);
+  for (const side of [-1, 1]) {
+    const w = part(s.parts, side < 0 ? 'folded-wing-left' : 'folded-wing-right');
+    const semi = [w.params.radius * w.scale[0], w.params.radius * w.scale[1], w.params.radius * w.scale[2]];
+    const cx = Math.cos(w.rotation[0]), sx = Math.sin(w.rotation[0]), cz = Math.cos(w.rotation[2]), sz = Math.sin(w.rotation[2]);
+    const Rz = [[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]];
+    const Rx = [[1, 0, 0], [0, cx, -sx], [0, sx, cx]];
+    const R = Rx.map((r) => [0, 1, 2].map((j) => r[0]! * Rz[0]![j]! + r[1]! * Rz[1]![j]! + r[2]! * Rz[2]![j]!));
+    const A = [0, 1].map((i) => [0, 1, 2].map((j) => R[i]![j]! * semi[j]!));
+    const m = (i: number, k: number): number => A[i]!.reduce((t, v, j) => t + v * A[k]![j]!, 0);
+    const area = (Math.PI * Math.sqrt(m(0, 0) * m(1, 1) - m(0, 1) ** 2)) / (H * H);
+    const OLD_AREA = 0.027640; // v2.21: semi (0.04, 0.23, 0.13) H, pitch 0.45, lean 0.15
+    near(area / OLD_AREA, 0.5, 0.1);
+    assert.ok(rvFull(s, w)[1] >= 0.45, 'size kept: long axis 0.46H');
+    // long axis direction (0, cos p, sin p): mostly along z (fore-aft)
+    assert.ok(Math.abs(Math.sin(w.rotation[0])) > Math.abs(Math.cos(w.rotation[0])));
+  }
+});
+
+test('L59 raven: wilt composes (colours, droop, eye scale and lids), deterministic, framing health-independent, same part names', () => {
+  const f = RAVEN('fresh');
+  const w = RAVEN('stale');
+  assert.equal(f.framing.height, w.framing.height);
+  assert.equal(w.headGroup.tilt, WILT_HEAD_TILT_RAD);
+  assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
+  for (const nm of ['left', 'right']) {
+    assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
+    assert.ok(part(w.parts, `eye-${nm}`).scale[1] < part(f.parts, `eye-${nm}`).scale[1]);
+  }
+  for (const n of ['head', 'neck-base', 'beak-upper', 'beak-lower', 'eye-iris-left', 'hackle-throat-upper-0', 'hackle-nape-5', 'folded-wing-left']) {
+    assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
+  }
+  assert.deepEqual(w.parts.filter((p) => !p.name.startsWith('lid-')).map((p) => p.name), f.parts.filter((p) => !p.name.startsWith('ripple-')).map((p) => p.name));
   assert.ok(f.framing.height > 0);
 });

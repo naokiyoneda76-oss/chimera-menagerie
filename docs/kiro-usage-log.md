@@ -378,3 +378,38 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (g) The old `ear-tuft-left/right` names changed to `ear-tuft-{side}-{0..2}`; the L42 tuft test was updated.
 
 **Verification status**: `npm test` passes in the sandbox (219 of 219, 0 failed). `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess` (no `three` import involved). `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run; the test file shows the same 6 type errors as on `main` (missing `node` types). The look is unverified and merge-side.
+
+## L59: raven head, hackles and folded wings rebuilt (design v2.21)
+
+**Date**: 2026-12-01. Branch `feat/l59-raven-rebuild-v2-21`, from `main`. Corvus only; Bubo and other birds unchanged.
+
+**Why**: the Reykjavik raven read as a small bird head (about 25/100 legibility as a raven). A raven is recognised by its large beak and throat hackles.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.21, tasks.md 9.36, README counts): new `buildRavenHead` and `buildRavenWings`, selected by `isRaven` (Aves and genus Corvus). Two-ellipsoid beak (darkest head shade, upper tip about 0.32H ahead of the skull, root 0.26H wide, tip down); thick `neck-base` connector 0.43H under a 0.44H skull (no neck tube); 28 hackles (throat 8 + 8, cheeks 3 + 3, nape 6) in head shade/tint with variation from a stream seeded by the species-seed palette; layered eyes D 0.11H at +-0.16H; two folded-wing ellipsoids on the body sides (body shade). Tests 219 to 226 (two updated, seven added).
+
+**Interpretations and deviations from the brief**:
+(a) The body width is fixed by the weather, so H is derived from it (body width = 0.56H).
+(b) "Total protrusion 0.30 to 0.35H" is read as the frontmost beak point (the upper beak) relative to the skull front, about 0.32H. The lower beak is shorter.
+(c) "Root width 0.25 to 0.28H" is the upper beak ellipsoid's full width (0.26H), placed so its widest section is at the skull front.
+(d) The model has no numeric part seed, so the hackle stream is seeded from the head palette hex values (themselves derived from the species seed).
+(e) Hackle sizes, rows, rotations, eye layer sizes, iris colour (head secondary x0.55 lightness), wing size and angles are not in the brief and were chosen here. The lower throat row is placed on the front of the connector or body, whichever is further forward, so it is not buried by the body.
+(f) The old Corvus 1.3x beak test and the L58 "Corvus keeps the old head" test were replaced.
+(g) The look was not rendered, so the proportions are verified only numerically.
+
+**Verification status**: `npm test` passes in the sandbox (226 of 226, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --target es2022`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run.
+
+## L59b: raven beak rebuilt as tubes (design v2.22)
+
+**Date**: 2026-12-01. Branch `feat/l59b-raven-beak-v2-22`, from `feat/l59-raven-rebuild-v2-21` (PR #68). Corvus only.
+
+**Why**: in the L59 blind judgement the first candidate was the platypus. The beak was a wide, flat ellipsoid with a round flat end. A raven beak is deep at the root, narrow, and a pointed wedge with a slight downward hook.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.22, tasks.md 9.37, README test count): `beak-upper` is a variable-radius round tube (length about 0.30H, radius 0.10 / 0.065 / 0.038 / 0.015H at t 0 / 0.5 / 0.8 / 1, root buried about 0.057H) with a tip sphere; `beak-lower` is a shorter tube (about 65%, 0.06 to 0.012H) with a tip sphere; colour stays the darkest head shade. The folded wing is turned so its long axis runs fore-aft (pitch 1.3 rad, no lean) and is a little flatter (0.07 x 0.46 x 0.22H, was 0.08 x 0.46 x 0.26H), which brings the frontal projected area to about 0.49 of before. Tests 226 to 227 (beak test rewritten, wing-area test added).
+
+**Interpretations and deviations from the brief**:
+(a) "Two-part beak" is two tubes; each has a tip sphere, so four scene parts have names starting with `beak`.
+(b) The 0.30H length is the whole centre line, buried part included, so the beak protrudes about 0.25H past the skull front (plus the tip radius), less than the 0.32H of v2.21.
+(c) Halving the frontal area by rotation alone was not possible with the old size (best about 0.59). The wing was made slightly flatter and narrower (thickness 0.08 to 0.07H, width 0.26 to 0.22H); the long axis 0.46H is kept.
+(d) The wing is still one ellipsoid, so the teardrop is approximate.
+
+**Verification status**: `npm test` passes in the sandbox (227 of 227, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
