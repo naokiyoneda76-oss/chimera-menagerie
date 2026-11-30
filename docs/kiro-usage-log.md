@@ -107,3 +107,20 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Unchanged**: pure `buildScene` to JSON description, `three` imported only in `three-renderer.ts`, SVG fallback, `CreatureModel` / `HealthState` contracts, care loop. No new npm dependencies.
 
 **Verification status**: `npm test` equivalent (`node --test`) passes in the sandbox. `npm install` is impossible there, so `tsc`, `npm run build` and a visual check of `three-renderer.ts` remain merge-side.
+
+## L39: seahorse head v2.1
+
+**Why**: A real render of the L38 creature was reviewed and a healthy creature looked like a duck or a bird. Four causes: the head was a sphere, the snout came out of the lower front like a beak, the head axis was vertical on top of the neck, and the neck was a straight column. A seahorse head is the opposite: an elongated skull whose long axis is nearly horizontal (80 to 90 degrees from the neck), a snout that extends the skull axis, a crest at the rear-upper skull, and a neck that arcs into the head.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md, tasks.md 9.15):
+- Skull: ellipsoid stretched 1.35x along its axis plus a pronounced cheek/jaw ellipsoid in the same colour, bulging below and beside the snout root.
+- Head angle: the head set is pitched 20 degrees (0.349 rad) below horizontal and exposed as `headGroup.baseTilt`; the 0.49 rad wilt droop adds on top.
+- Snout: axis extension from the skull front, 0.32H long, radius 0.075H to 0.045H, dark tip disc kept.
+- Crest: three graded round knobs (short stem + sphere, not cones) on the rear-upper skull, leaning back, coloured with the head `secondary` (the `accent` is the complementary hue and made the crest look blue-grey in L38).
+- Neck: 4-point forward arc ending at the rear-lower skull, constant radius 0.10H.
+- Eyes: diameter 0.065H (allowed 0.055H to 0.07H), mid height and slightly above the snout root, ahead of the skull centre.
+- Mammalia and Aves: mild skull elongation, slight forward tilt, muzzle and beak along the head axis.
+
+**Unchanged**: pure and deterministic `buildScene`, `three` imported only in `three-renderer.ts` (no renderer change was needed because the base tilt is baked into the part transforms), SVG fallback, input contracts. No new npm dependencies.
+
+**Verification status**: `npm test` passes in the sandbox. `npm install` is impossible there, so `tsc`, `npm run build` and a real-render check of the new head shape are merge-side.
