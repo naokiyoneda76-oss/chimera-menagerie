@@ -885,6 +885,102 @@ function buildOctopusHead(add: AddPart, col: (hex: string) => string, head: Crea
   });
 }
 
+// ---- Brown bear (Ursus) head rebuilt (L57, design v2.18) ----
+// H = full height of the creature (ground to the top of the ears). The body (weather) is shared and not shrunk, so H follows from it:
+// the body top sits at BEAR_BODY_TOP_PER_H of H. Sizes below are full dimensions (width, height, depth) in H unless noted as semi-axes.
+// Head-local frame: origin at the skull centre; x left/right, y up, z front (+z faces the default camera).
+export const BEAR_BODY_TOP_PER_H = 0.685;
+export const BEAR_SKULL = { semi: [0.3, 0.24, 0.26] } as const; // width 0.60H
+export const BEAR_HEAD_OVERLAP = 0.195; // head bottom sinks this deep below the body top (allowed 0.175 to 0.215)
+export const BEAR_EAR = { size: [0.2, 0.21, 0.1], x: 0.21, y: 0.165, z: -0.02 } as const; // ellipsoid width x height x thickness; centre on the skull surface, lower half buried
+export const BEAR_INNER_EAR = { diameter: 0.12, thickness: 0.028, lift: 0.025, forward: 0.0 } as const; // flat ellipsoid on the ear front, head tint
+export const BEAR_MUZZLE = { size: [0.27, 0.21, 0.18], y: -0.07, z: 0.2 } as const;
+export const BEAR_NOSE = { size: [0.11, 0.078, 0.07], y: -0.02, z: 0.275 } as const; // separate part on the front of the upper half of the muzzle
+export const BEAR_NOSE_LIGHTNESS = 0.3; // nose = darkest shade: head primary lightness x0.3 (cap 0.14)
+export const BEAR_EYE = { x: 0.112, y: 0.06, ball: [0.085, 0.075, 0.04], iris: [0.056, 0.056, 0.016], pupil: [0.036, 0.036, 0.012], highlight: 0.012 } as const; // full sizes
+export const BEAR_TAIL = { diameter: 0.11, y: -0.45 } as const; // sphere centred on the lower back surface (half buried); y = fraction of the body half-height from its centre
+export function bearNoseShade(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s, Math.min(0.14, l * BEAR_NOSE_LIGHTNESS));
+}
+export function isBear(model: CreatureModel): boolean {
+  return model.headFamily === 'Mammalia' && model.genus === 'Ursus';
+}
+
+function buildBearHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean): void {
+  const Hb = bodyHeight / BEAR_BODY_TOP_PER_H;
+  const head3 = { group: 'head' as const };
+  const S = BEAR_SKULL.semi;
+  // Skull centre relative to the neck pivot (fresh: pivot is NECK_ROOT_SINK below the body top). No neck part: the head sits on the body.
+  const cy = NECK_ROOT_SINK * bodyHeight - (BEAR_HEAD_OVERLAP - S[1]) * Hb;
+  const loc = (x: number, y: number, z: number): Vec3 => v3(x * Hb, cy + y * Hb, z * Hb);
+  const ell = (name: string, c: Vec3, size: readonly number[], color: string, rot: Vec3 = v3(0, 0, 0), semi = false): void => {
+    const f = semi ? 1 : 0.5;
+    add({
+      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: rot, color,
+      params: { radius: r4(size[0]! * f * Hb) }, ...head3,
+    });
+  };
+  const prim = col(head.primary);
+  ell('head', loc(0, 0, 0), S, prim, v3(0, 0, 0), true);
+
+  // Ears: large round, lower half buried in the skull. Inner ear: flat ellipsoid on the ear front in a light head tint.
+  const E = BEAR_EAR;
+  const I = BEAR_INNER_EAR;
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, prim);
+    ell(`ear-inner-${nm}`, loc(side * E.x, E.y + I.lift, E.z + E.size[2] / 2 - I.thickness / 2 + I.forward), [I.diameter, I.diameter, I.thickness], col(headTint(head.primary)));
+  }
+
+  // Muzzle (about twice the old size) with a separate dark nose on the front of its upper half.
+  const Z = BEAR_MUZZLE;
+  ell('muzzle', loc(0, Z.y, Z.z), Z.size, col(head.secondary));
+  const N = BEAR_NOSE;
+  ell('nose', loc(0, N.y, N.z), N.size, col(bearNoseShade(head.primary)));
+
+  // Eyes: layered (white, iris, pupil, highlight) on the front of the skull; wilted = scaled eye + lid.
+  const Ey = BEAR_EYE;
+  const wy = wilted ? WILT_EYE_SCALE_Y : 1;
+  const zs = S[2] * Math.sqrt(Math.max(0, 1 - (Ey.x / S[0]) ** 2 - (Ey.y / S[1]) ** 2)); // skull surface z at the eye centre
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, Ey.y + dy * wy, zs + dz);
+    const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
+      add({
+        kind: 'sphere', name, position: at(0, 0, dz), scale: v3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
+        params: { radius: r4(size[0]! * 0.5 * Hb) }, ...head3,
+      });
+    };
+    layer(`eye-${nm}`, Ey.ball, -0.004, col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, Ey.iris, 0.006, col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, Ey.pupil, 0.012, col(EYE_COLOR));
+    if (wilted) {
+      const eyeR = (Ey.ball[0] / 2) * Hb;
+      add({
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hb + side * WILT_LID_OUT * eyeR, cy + Ey.y * Hb + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hb),
+        scale: v3(1, WILT_LID_SCALE_Y, Ey.ball[2] / 2 * 1.3 / (WILT_LID_RADIUS_MULT * Ey.ball[0] / 2)), rotation: v3(0, 0, 0), color: prim,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
+      });
+    }
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(side * 0.01, wilted ? -0.008 : 0.012, 0.016),
+      scale: v3(1, wy, 1), rotation: v3(0, 0, 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(Ey.highlight * 0.5 * Hb) }, ...head3,
+    });
+  }
+}
+
+// Bear tail: a small round sphere on the lower back, centred on the body surface so half of it is buried. Body-side part (no head group).
+function buildBearTail(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], bodyHeight: number, bodyY: number, bodyScale: Vec3): void {
+  const Hb = bodyHeight / BEAR_BODY_TOP_PER_H;
+  const u = BEAR_TAIL.y;
+  const ring = Math.sqrt(1 - u * u);
+  add({
+    kind: 'sphere', name: 'tail', position: v3(0, bodyY + u * bodyScale[1], -ring * bodyScale[2]), scale: v3(1, 1, 1), rotation: v3(0, 0, 0),
+    color: col(headShade(body.primary)), params: { radius: r4((BEAR_TAIL.diameter / 2) * Hb) },
+  });
+}
+
 // Geometry shared by the scene and the fixed framing, independent of health.
 function layout(model: CreatureModel, wilted: boolean): { sx: number; sy: number; bodyHeight: number; hr: number; neckLen: number; pivotY: number } {
   const sx = model.bulk * POSTURE_X[model.posture];
@@ -963,12 +1059,17 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const shape = (Object.hasOwn(HEAD_SHAPES, model.headFamily) ? HEAD_SHAPES[model.headFamily] : undefined) ?? DEFAULT_HEAD_SHAPE;
   const seahorse = model.headFamily === 'Syngnathidae';
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
-  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : shape.tilt); // rounded so the description and part rotations agree exactly
+  const bear = isBear(model);
+  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
     buildSeahorseTail(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H * SEAHORSE_ASSEMBLY_SCALE, bodyY, bodyScale);
     pivot[2] = SEAHORSE_NECK[0]![0] * SEAHORSE_HEIGHT_PER_BODY * H; // L52: the group origin is the neck root P0, which is now ahead of the body centre
+  } else if (bear) {
+    // L57 (v2.18): Ursus head rebuilt in units of H (full height); no neck part, the head sinks into the body.
+    buildBearHead(add, col, head, H, wilted);
+    buildBearTail(add, col, body, H, bodyY, bodyScale);
   } else if (octopus) {
     // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
     // so H follows from it: the body top is at OCTOPUS_BODY_TOP_PER_H of H.

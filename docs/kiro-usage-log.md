@@ -339,3 +339,13 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (f) `nominalHeight` still adds the head pivot to every tube; the tail is far below the crown, so framing is unchanged.
 
 **Verification status**: `npm test` passes in the sandbox (202 of 202, 0 failed; was 200). Build, full `tsc` and the real render were not run (dependencies for `vite/client` types are not installed here), so the look is unverified and merge-side.
+
+## L57: brown bear head rebuilt and tail (design v2.18)
+
+**Why**: the Sapporo bear (Ursus arctos) read as a small horned monster or a cow because of the cone ears and a small muzzle. Branch `feat/l57-bear-rebuild-v2-18`, from `main`. Ursus only; koala and generic Mammalia unchanged.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.18, tasks.md 9.33, README counts): new `buildBearHead` and `buildBearTail`, selected by `isBear` (Mammalia and genus Ursus). Round ears and inner ears, muzzle 0.27 x 0.21 x 0.18H, separate near-black nose, eyes 0.224H apart with the layered structure, head 0.60H wide with no neck part and 0.195H overlap, half-buried tail 0.11H. Tests 202 to 210.
+
+**Interpretations**: (a) H is the full height, so H = body height / 0.685 (the weather body is shared and not shrunk, as for the octopus). (b) Muzzle, nose, ear and eye sizes are read as full dimensions (width x height x depth), not semi-axes; as semi-axes the muzzle would be 0.54H wide on a 0.60H head. (c) Depth values the brief did not give are chosen here: ear thickness 0.10H, inner ear 0.028H, skull height 0.48H and depth 0.52H. (d) The measured head and body overlap is about 0.20H because the posture tilt moves the neck pivot; it stays inside 0.175 to 0.215H.
+
+**Verification status**: `npm test` passes in the sandbox (210 of 210, 0 failed). Build, full `tsc` and the real render were not run, so the look is unverified and merge-side.
