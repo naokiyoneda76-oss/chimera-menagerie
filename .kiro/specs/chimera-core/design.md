@@ -196,8 +196,8 @@ function normalizeWeather(response: any, timezone: string): WeatherValues;
 
 Normalization rules:
 - Convert `current.time` (local time string) to UTC using the response's `utc_offset_seconds`: `observedAtUtc = current.time - utc_offset_seconds`.
-- Missing `precipitation`: default to `0`.
-- Validate required fields: `current.temperature_2m`, `current.relative_humidity_2m`, `current.weather_code`, `current.wind_speed_10m`, `current.wind_direction_10m`, `current.precipitation` (all numeric).
+- `precipitation` is OPTIONAL in the Open-Meteo response: a missing `current.precipitation` defaults to `0` in the normalized `WeatherValues` (where `precipitationMm` remains a required field, filled by the default when absent). A missing `precipitation` is NOT a validation failure and never causes a fallback.
+- Validate required fields: `current.temperature_2m`, `current.relative_humidity_2m`, `current.weather_code`, `current.wind_speed_10m`, `current.wind_direction_10m` (all numeric). `current.precipitation` is not in this list; if present it must be numeric.
 
 **feeds/seismic.ts**:
 ```typescript
@@ -262,6 +262,7 @@ Per-part responsibility (Contract 3):
 - **Weather seed** → body plan, bulk, posture, mood, limbs, pattern
 - **Seismic seed** → aura (size, color heat, halo), tremor amplitude
 - **Species seed** → head family (klass → family → phylum fallback), display name (genus + city label)
+- **Per-part palettes (Contract 3)**: palettes are per-part, not one shared palette. Body, limbs and pattern colors are derived from the weather seed (body plan and mood select within the weather palette); head colors are tones derived from the species seed; aura colors derive from the seismic seed. The only elements shared across parts are line style and rendering language.
 - **Health state** (computed separately) → saturation, droop shape changes, aura visibility, animation on/off — ALL applied by the renderer from the health state alone; `generateCreature` does not model wilt and takes no health input.
 
 Determinism guarantee: same inputs → byte-identical `CreatureModel`. No `Math.random()` anywhere.
@@ -288,17 +289,19 @@ Wilt rendering responsibility (Contract 3): The SVG renderer owns the wilt shape
 
 **render/label.ts**:
 ```typescript
-function renderSpecimenLabel(result: FeedResult, manifestFetchedAtUtc: string): string;
+function renderSpecimenLabel(result: FeedResult): string;
 ```
+
+The function reads `result.manifestFetchedAtUtc`; there is no separate date parameter.
 
 Displays:
 - Creature stitched name: `model.displayName`
 - Feed provenance (per Contract 1 reference time kinds):
   - **Weather**: "model valid time" (observedAtUtc)
   - **Seismic**: "feed generated" (generatedAtUtc)
-  - **Species**: "resolved" (referenceTimeUtc, phrased as "time since resolution")
+  - **Species**: for `live` and `snapshot` slices, show the record's `resolvedAtUtc` as the resolution time (phrased as "time since resolution"). For an `emergency` species slice, show NO resolution time and label it "built-in placeholder data"; the slice's `referenceTimeUtc` is never presented as a resolution time.
 - Source state per slice: `live`, `snapshot`, `emergency`
-- For snapshot: show recording date (manifestFetchedAtUtc)
+- For snapshot: show recording date (`result.manifestFetchedAtUtc`). When `manifestFetchedAtUtc` is null, the label states that the recording date is unavailable and shows no date.
 - For emergency: label as "built-in placeholder data"
 
 ### care/ (Orchestration, Health, Snapshot Loading)
@@ -336,7 +339,7 @@ function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
 
 `evaluateHealth` applies Contract 1's decision table from tech.md (the table is defined only there), computing slice ages in minutes from each slice's referenceTimeUtc.
 
-`reevaluate`: Re-computes health from `current.slices` with the new `nowUtc`, without network access. Only the all-live case can change state this way (fresh → stale when a reference time crosses 30 minutes). If the health state changes, regenerates the creature with the same slices and returns a new `FeedResult`; otherwise returns `current` unchanged.
+`reevaluate`: Works without network access. (a) It computes the candidate health via `evaluateHealth(current.slices, nowUtc)`, then applies Contract 1's monotonic guard: the returned health may only keep the current state or move to a worse one (fresh → stale/emergency, stale → emergency). It NEVER improves the displayed state, even if the supplied `nowUtc` is earlier than a previous evaluation. (b) It does NOT regenerate the creature: it returns a `FeedResult` carrying the SAME `CreatureModel` as the input (the model is health-independent; the renderer applies wilt from the health state), with only the `health` field updated. (c) It therefore needs no `CityPreset` and no `generateCreature` call. If the guarded health equals the current health, it returns `current` unchanged.
 
 **care/controller.ts** (`CareLoopController`):
 
@@ -389,11 +392,11 @@ Malformed payload = failure: the normalizers validate required fields and throw 
 - `FeedSlices` → `evaluateHealth(slices, now)` → `HealthState`
 - `FeedSlices` + `city` → `generateCreature(slices, city)` → `CreatureModel`
 - `model` + `health` → `renderSvg(model, health)` → SVG string (wilt applied by renderer)
-- `result` → `renderSpecimenLabel(result, manifestFetchedAtUtc)` → HTML label
-- `main.ts` injects SVG and label into DOM, updates data-age indicator
+- `result` → `renderSpecimenLabel(result)` → HTML label
+- `main.ts` injects SVG and label into DOM, updates data-age indicator. Ages are computed from the `evaluatedAtUtc` carried by the controller's `onUpdate` notification (the same instant used for that update's health evaluation), never from a separately read clock.
 
 **Re-evaluation (periodic, no network)**:
-- `reevaluate(current, now)` recomputes health from displayed slices' reference times. If health changes (fresh → stale), regenerates creature with wilt and returns new `FeedResult`. If unchanged, returns `current` (data-age indicator text still refreshes). The timer and the visibility handler live in the care controller, and both are suspended while a Feed is in progress (Contract 1).
+- `reevaluate(current, now)` recomputes health from displayed slices' reference times. The candidate health passes Contract 1's monotonic guard (it can only stay the same or get worse, never improve). If health worsens, returns a new `FeedResult` with the SAME `CreatureModel` and only `health` updated (no creature regeneration; the renderer applies wilt from the health state). If unchanged, returns `current` (data-age indicator text still refreshes). The timer and the visibility handler live in the care controller, and both are suspended while a Feed is in progress (Contract 1).
 
 ---
 
@@ -411,7 +414,7 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
 **Re-evaluation**:
 - A 60-second timer in the care controller (`care/controller.ts`) calls `reevaluate(current, nowUtc)`.
 - Also re-evaluate when the tab becomes visible again (`visibilitychange` event).
-- `reevaluate` calls `evaluateHealth(current.slices, nowUtc)` with the new time.
+- `reevaluate` calls `evaluateHealth(current.slices, nowUtc)` with the new time to get a candidate health, then applies Contract 1's monotonic guard: the result keeps the current state or moves to a worse one, and never improves, even if `nowUtc` is earlier than a previous evaluation. It does not regenerate the creature (same `CreatureModel`, only `health` updated), so it needs no `CityPreset`.
 - Only the all-live case can change state this way (fresh → stale when a reference time crosses 30 minutes).
 - Snapshot and emergency slices keep their sources, so a stale or emergency display never becomes fresh without a Feed.
 - Recovery to fresh happens only through a Feed whose result is all-live and within the threshold.
@@ -499,7 +502,7 @@ The quantized values are combined using FNV-1a hash to produce a single u32 seed
 
 **Visual elements**:
 - Stitch seams at part joins (dashed seam lines or patch edges where body, head, aura, and limbs connect).
-- One line style and one palette family across all body plans and both health states.
+- One line style and one rendering language across all parts, body plans and both health states. Palettes are per-part (weather for body/limbs/pattern, species for head, seismic for aura), not one shared palette.
 - Specimen label (via `render/label.ts`) with per-part provenance: body/mood/limbs/pattern from the city's weather (Open-Meteo), aura/tremor from earthquakes (USGS), head/name from the resolved species (GBIF, showing its scientific name).
 - Each feed's source state (`live`, `snapshot`, or `emergency`) and reference-time kind (weather model valid time, seismic feed generation time, species resolution time).
 - The bundle recording date (from `manifest.json` `fetchedAtUtc`) when any slice is from the snapshot.
