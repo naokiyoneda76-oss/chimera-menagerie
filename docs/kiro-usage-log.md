@@ -92,3 +92,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Determinism**: identical (model, health) gives an identical scene description. Byte-identical SVG applies to the fallback only.
 
 **Verification status**: `three` could not be installed in the sandbox (no network), so `three-renderer.ts` was written against the three 0.180 API and not compiled there. `three` and `@types/three` are declared in `app/package.json`, and `package-lock.json` must be regenerated and the final build (`npm run build`) verified on the merge side.
+
+## L38: 3D creature redesign v2
+
+**Why**: An external design review scored the prototype 3D creature 42/100 and asked for a redesign. The head looked like a dome placed on the body, the wilt state buried the face and turned colours brown, and rings around the body hid the silhouette.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, design.md, tasks.md 9.14):
+- `headGroup` with the neck base as pivot; the head, curved neck (tube), eyes and family parts are group-relative. Head width is about 0.51x the body width, the body is egg-shaped, and only the neck root overlaps the body.
+- Syngnathidae: tapered snout pitched down with a dark tip and exactly three crest cones.
+- Wilt is a droop: the head group tilts forward 0.49 rad, the body squashes (0.84 / 1.06 / 1.04), eyes close 65%, and colours get an HSL correction (saturation x0.30, lightness -10 points with a 45% floor, warm hues toward yellow-green). The old head sink, nod, gray mix and darkening were removed.
+- Earthquake: body rings removed; flat ground ripples (0 to 3 by strength) replace them. No ripples when aura is null or wilted.
+- Renderer: orthographic camera (37/10 degrees, fixed framing), MeshStandardMaterial, key/fill/rim plus hemisphere lighting, ACES tone mapping. Breathing values (2.5 s / 2%, 4.5 s / 0.5%) now come from the scene description.
+
+**Unchanged**: pure `buildScene` to JSON description, `three` imported only in `three-renderer.ts`, SVG fallback, `CreatureModel` / `HealthState` contracts, care loop. No new npm dependencies.
+
+**Verification status**: `npm test` equivalent (`node --test`) passes in the sandbox. `npm install` is impossible there, so `tsc`, `npm run build` and a visual check of `three-renderer.ts` remain merge-side.
