@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "check-city-snapshot-coverage",
+      "trigger": "PostFileSave",
+      "description": "Verifies every city.id has a weather.json key, every city.speciesName matches exactly one species.json record, and the manifest batch is consistent",
+      "matcher": "app/src/(data/cities|care/snapshot)\\.ts$",
+      "action": {
+        "type": "command",
+        "command": "cd app && npm run --silent check:city-snapshot-coverage || { echo \"check-city-snapshot-coverage FAILED: see offending item above\" >&2; exit 1; }"
+      }
+    }
+  ]
+}

@@ -48,3 +48,35 @@ The Kiro Web sandbox cannot reach Open-Meteo / USGS / GBIF (all fetches failed t
 - `scripts/refresh-snapshot-bundle.ts <runId>` — committed via the **migration** branch: Day-0 raw files archived to `app/src/data/snapshots-previous-raw/`, normalized bundle committed.
 - `scripts/verify-bundled-snapshot.ts` — **OK: all 7 cities resolve every slice to 'snapshot' (zero emergency)** (task 6.10 pass condition).
 Decisions informed: preset city list and species seed list confirmed final; production bundle is now normalized; follow-ups applied (raw-format tests repointed to snapshots-previous-raw/, bundled-snapshot cast removed — build and 168 tests pass).
+
+## 2026-12-01 — Phase 7 hooks and firing-verification experiments (task 7.4)
+Hook definitions added: `.kiro/hooks/check-mcp-contracts.json`, `check-city-snapshot-coverage.json`, `check-creature-svg.json` (plus the existing `check-care-loop-recovery.json` from task 5.19). Each check also runs as a script, independent of the hook mechanism (run from `app/`):
+
+| Check | Hook file | Script equivalent |
+|---|---|---|
+| MCP contracts | `check-mcp-contracts.json` | `npm run check:mcp-contracts` (`scripts/checks/check-mcp-contracts.ts`, runs `mcp/tests/contract.test.ts`) |
+| City/snapshot coverage | `check-city-snapshot-coverage.json` | `npm run check:city-snapshot-coverage` (`scripts/checks/check-city-snapshot-coverage.ts`) |
+| Creature SVG | `check-creature-svg.json` | `npm run check:creature-svg` (`scripts/checks/check-creature-svg.ts`) |
+| Care-loop recovery | `check-care-loop-recovery.json` | `npm run check:care-loop-recovery` |
+
+`npm run check:hooks` runs all four.
+
+### Experiment: does an agent file save fire the hooks?
+Environment: Kiro Web sandbox, coding sub-agent session. Method: the agent saved a one-line comment into a trigger file using the file edit tool, then looked for hook output in the tool result.
+
+| Trigger file saved by the agent | Hook expected | Result |
+|---|---|---|
+| `app/src/types.ts` | check-mcp-contracts | No hook output observed |
+| `app/src/data/cities.ts` | check-city-snapshot-coverage | No hook output observed |
+| `app/src/creature/seed.ts` | check-creature-svg | No hook output observed |
+| `app/src/care/state.ts` | check-care-loop-recovery | No hook output observed |
+
+Silence could also mean a passing check with no output, so a second probe was run: a temporary hook (`PostFileSave`, matcher `app/src/.*\.ts$`) whose command appended a line to a marker file. Two agent saves of `app/src/creature/seed.ts` (one with the marker in `/tmp`, one inside the repository) left no marker file. The probe hook was deleted and all probe edits were reverted.
+
+**Result: no hook was observed to fire on an agent file save in this environment. None of the four hooks is claimed to fire.** This covers this sandbox only. The experiment was not repeated in the desktop IDE, and `svg.ts`, `generate.ts`, `snapshot.ts`, `mcp.json` and `mcp/*/src` saves were not individually probed (the matcher mechanism was shown not to fire at all).
+Post-task execution trigger: NOT tested. The hook files use only `PostFileSave`, and the sandbox offers no way to start a spec task execution from a sub-agent.
+
+Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/` before finishing any change to the trigger files). The hook files stay in the repository as the intended configuration.
+
+### Check results at time of writing
+`npm run check:hooks` passes; `npm test` in `app/` (120 tests), `mcp/tests/contract.test.ts` and `scripts/refresh-snapshot-bundle.test.ts` pass.

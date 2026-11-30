@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "check-mcp-contracts",
+      "trigger": "PostFileSave",
+      "description": "Boots each MCP server from mcp.json, compares tools/list names and input schemas with the tech.md contracts, calls tools with external APIs stubbed, asserts return shapes",
+      "matcher": "(mcp/[^/]+/src/.*\\.ts|\\.kiro/settings/mcp\\.json|app/src/types\\.ts)$",
+      "action": {
+        "type": "command",
+        "command": "cd app && npm run --silent check:mcp-contracts || { echo \"check-mcp-contracts FAILED: see offending item above\" >&2; exit 1; }"
+      }
+    }
+  ]
+}

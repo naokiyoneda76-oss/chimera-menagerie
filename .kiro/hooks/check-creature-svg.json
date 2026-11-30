@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "check-creature-svg",
+      "trigger": "PostFileSave",
+      "description": "Verifies SVG determinism, empty seismic gives no aura and tremor 0, and klass null uses the family/phylum head fallback",
+      "matcher": "app/src/(creature/(seed|generate)|render/svg)\\.ts$",
+      "action": {
+        "type": "command",
+        "command": "cd app && npm run --silent check:creature-svg || { echo \"check-creature-svg FAILED: see offending item above\" >&2; exit 1; }"
+      }
+    }
+  ]
+}
