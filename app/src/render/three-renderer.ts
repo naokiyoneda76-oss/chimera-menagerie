@@ -71,7 +71,27 @@ function geometryFor(part: ScenePart): BufferGeometry {
       return new ConeGeometry(p.radius ?? 0.2, p.height ?? 0.5, 20);
     case 'tube': {
       const curve = new CatmullRomCurve3((part.points ?? []).map((q) => new Vector3(q[0], q[1], q[2])));
-      return new TubeGeometry(curve, 24, p.radius ?? 0.1, 14, false);
+      const tubular = 24;
+      const radial = 14;
+      const base = p.radiusStart ?? p.radius ?? 0.1;
+      const g = new TubeGeometry(curve, tubular, base, radial, false);
+      if (p.radiusEnd !== undefined && base > 0) {
+        // Taper: scale each ring about its curve point from the start radius down to the end radius.
+        const pos = g.getAttribute('position');
+        const ratio = p.radiusEnd / base;
+        const c = new Vector3();
+        for (let i = 0; i <= tubular; i++) {
+          const f = 1 + (ratio - 1) * (i / tubular);
+          curve.getPointAt(i / tubular, c);
+          for (let j = 0; j <= radial; j++) {
+            const idx = i * (radial + 1) + j;
+            pos.setXYZ(idx, c.x + (pos.getX(idx) - c.x) * f, c.y + (pos.getY(idx) - c.y) * f, c.z + (pos.getZ(idx) - c.z) * f);
+          }
+        }
+        pos.needsUpdate = true;
+        g.computeVertexNormals();
+      }
+      return g;
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
@@ -178,14 +198,16 @@ function buildCreature(
   ground.receiveShadow = true;
   scene.add(ground);
 
-  scene.add(new HemisphereLight(0xe8f1e8, 0x59614d, 0.8));
+  const L = description.lighting;
+  scene.add(new HemisphereLight(new Color(L.ambient.sky), new Color(L.ambient.ground), L.ambient.intensity));
 
   // Key light is the only shadow caster.
-  const key = new DirectionalLight(0xfff0d8, 2.2);
-  key.position.set(-3, 5, 4).multiplyScalar(unit / 3).add(target);
+  const key = new DirectionalLight(new Color(L.key.color), L.key.intensity);
+  key.position.set(...L.key.position).multiplyScalar(unit / 3).add(target);
   key.target.position.copy(target);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
+  key.shadow.radius = 4; // softer penumbra with PCFSoftShadowMap
   const reach = unit * 2;
   key.shadow.camera.left = -reach;
   key.shadow.camera.right = reach;
@@ -196,13 +218,13 @@ function buildCreature(
   key.shadow.camera.updateProjectionMatrix();
   scene.add(key, key.target);
 
-  const fill = new DirectionalLight(0xd8e6f2, 0.7);
-  fill.position.set(4, 2, 3).multiplyScalar(unit / 3).add(target);
+  const fill = new DirectionalLight(new Color(L.fill.color), L.fill.intensity);
+  fill.position.set(...L.fill.position).multiplyScalar(unit / 3).add(target);
   fill.target.position.copy(target);
   scene.add(fill, fill.target);
 
-  const rim = new DirectionalLight(0xd4e8d4, 1.0);
-  rim.position.set(1, 3, -4).multiplyScalar(unit / 3).add(target);
+  const rim = new DirectionalLight(new Color(L.rim.color), L.rim.intensity);
+  rim.position.set(...L.rim.position).multiplyScalar(unit / 3).add(target);
   rim.target.position.copy(target);
   scene.add(rim, rim.target);
 

@@ -43,9 +43,27 @@ export interface SceneDescription {
   parts: ScenePart[];
   breathe: { periodSeconds: number; amplitude: number };
   tremorAmplitude: number;
+  // Lighting parameters (consumed by three-renderer.ts). Key is the only shadow caster (PCFSoft).
+  lighting: LightingDescription;
   // Fixed framing: nominal (unwilted, ripple-free) creature height. Identical for every health.
   framing: { height: number };
 }
+
+export interface LightingDescription {
+  ambient: { sky: string; ground: string; intensity: number };
+  key: { color: string; intensity: number; position: Vec3; shadow: 'PCFSoft' };
+  fill: { color: string; intensity: number; position: Vec3 };
+  rim: { color: string; intensity: number; position: Vec3 };
+}
+
+// L43: stronger frontal fill and ambient so dark creatures keep a readable face and a lit lower body.
+// Positions are in units of (height / 3) relative to the creature centre.
+export const LIGHTING: LightingDescription = {
+  ambient: { sky: '#e8f1e8', ground: '#7a8470', intensity: 1.25 },
+  key: { color: '#fff0d8', intensity: 1.9, position: [-3, 5, 4], shadow: 'PCFSoft' },
+  fill: { color: '#e4eef6', intensity: 1.6, position: [3, 1.5, 5] },
+  rim: { color: '#d4e8d4', intensity: 0.9, position: [1, 3, -4] },
+};
 
 export const WILT_SATURATION_MULT = 0.3;
 export const WILT_LIGHTNESS_DELTA = 0.1;
@@ -68,7 +86,7 @@ export const SNOUT_TIP_RADIUS_RATIO = 0.045;
 export const EYE_RADIUS_RATIO = 0.04; // eye diameter 0.08 of body height (L40, target image)
 export const EYE_HIGHLIGHT_RADIUS_RATIO = 0.3; // of the eye radius
 export const NECK_RING_COUNT = 4;
-export const NECK_RING_RADIUS_MULT = 1.4; // ring radius / neck radius
+export const NECK_RING_RADIUS_MULT = 1.04; // ring radius / neck radius
 const NECK_RING_HEIGHT_RATIO = 0.022; // of body height
 export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
 export const SEAHORSE_BASE_TILT_RAD = (12 * Math.PI) / 180; // long axis points this far below horizontal
@@ -114,6 +132,20 @@ export function headShade(primary: string): string {
   return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
 }
 const HEAD_SHADE_LIGHTNESS = 0.7;
+const HEAD_TINT_LIGHTNESS = 1.35; // octopus suckers: same hue, lighter
+export const MANTLE_LIGHTNESS = 0.85; // octopus mantle: close to head primary, slightly darker, same hue
+export const ARM_LENGTH_MULT = 1.4;
+export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
+export const SUCKER_ARMS = [2, 3] as const; // front arms (nearest the camera, +x)
+export const SUCKERS_PER_ARM = 3;
+export function headTint(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s, Math.min(0.85, l * HEAD_TINT_LIGHTNESS + 0.05));
+}
+export function mantleShade(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s, l * MANTLE_LIGHTNESS);
+}
 const MUZZLE_KOALA_SCALE = 1.4; // Phascolarctos: muzzle radius multiplier
 const BEAK_CORVUS_SCALE = 1.3; // Corvus: beak radius and length multiplier
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
@@ -173,6 +205,21 @@ function mixHex(a: string, b: string, t: number): string {
 
 function rippleCount(size: number): number {
   return RIPPLE_BANDS.filter((edge) => size >= edge).length;
+}
+
+// Uniform Catmull-Rom (end points doubled) through any number of points: position and tangent at t in [0, 1].
+function sampleCurve(pts: Vec3[], t: number): [Vec3, Vec3] {
+  const n = pts.length - 1;
+  const seg = Math.min(n - 1, Math.floor(t * n));
+  const u = t * n - seg;
+  const q = [pts[Math.max(0, seg - 1)], pts[seg], pts[seg + 1], pts[Math.min(n, seg + 2)]] as Vec3[];
+  const f = (k: number, i: number): number => {
+    const [a, b, c, d] = [q[0]![i]!, q[1]![i]!, q[2]![i]!, q[3]![i]!];
+    return k === 0
+      ? 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (-a + 3 * b - 3 * c + d) * u ** 3)
+      : 0.5 * ((-a + c) + 2 * (2 * a - 5 * b + 4 * c - d) * u + 3 * (-a + 3 * b - 3 * c + d) * u * u);
+  };
+  return [[f(0, 0), f(0, 1), f(0, 2)], [f(1, 0), f(1, 1), f(1, 2)]];
 }
 
 // Geometry shared by the scene and the fixed framing, independent of health.
@@ -386,22 +433,39 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
       // 'Cephalopoda' is an alias: a record whose family is unknown may still arrive with class Cephalopoda.
       add({
         kind: 'sphere', name: 'mantle', position: at(0, 0.45 * hr, -0.55 * hr), scale: v3(1, 1.15, 1.2), rotation: skullRot,
-        color: col(head.secondary), params: { radius: r4(0.85 * hr) }, ...head3,
+        color: col(mantleShade(head.primary)), params: { radius: r4(0.85 * hr) }, ...head3,
       });
       const armR = 0.2 * hr;
+      // Arm centre line in (y, z) head radii from the head base: 1.4x the L41 length, curling down at the tip.
+      const armYZ: [number, number][] = [[-0.6, 0.3], [-0.95, 1.0], [-1.5, 1.7], [-2.25, 1.95]];
       for (let i = 0; i < 4; i++) {
         const sx4 = (i - 1.5) * 0.5 * hr; // spread across the width of the head base
         const out = 1 + 0.12 * Math.abs(i - 1.5); // outer arms flare a little
+        const xs = [0.8, out, out * 1.15, out * 1.25];
+        const pts = armYZ.map(([y, z], k) => at(sx4 * (xs[k] as number), y * hr, z * hr));
         add({
           kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
-          params: { radius: r4(armR) }, group: 'head',
-          points: [
-            at(sx4 * 0.8, -0.6 * hr, 0.3 * hr),
-            at(sx4 * out, -0.85 * hr, 0.9 * hr),
-            at(sx4 * out * 1.15, -1.05 * hr, 1.5 * hr),
-            at(sx4 * out * 1.25, -1.35 * hr, 1.9 * hr),
-          ],
+          params: { radius: r4(armR), radiusStart: r4(armR), radiusEnd: r4(armR * ARM_TIP_RADIUS_RATIO) }, group: 'head',
+          points: pts,
         });
+        if ((SUCKER_ARMS as readonly number[]).includes(i)) {
+          for (let k = 0; k < SUCKERS_PER_ARM; k++) {
+            const t = 0.35 + 0.2 * k;
+            const [c, tan] = sampleCurve(pts, t);
+            const rAt = armR * (1 + (ARM_TIP_RADIUS_RATIO - 1) * t);
+            // Outward normal: toward the viewer side (+x, +z), perpendicular-ish to the tangent.
+            const n0: Vec3 = [0.8, 0, 0.35];
+            const dot = n0[0] * tan[0] + n0[1] * tan[1] + n0[2] * tan[2];
+            const tl = Math.hypot(...tan) || 1;
+            const n: Vec3 = [n0[0] - (dot * tan[0]) / (tl * tl), n0[1] - (dot * tan[1]) / (tl * tl), n0[2] - (dot * tan[2]) / (tl * tl)];
+            const nl = Math.hypot(...n) || 1;
+            add({
+              kind: 'sphere', name: `sucker-${i}-${k}`, position: v3(c[0] + (n[0] / nl) * rAt * 0.95, c[1] + (n[1] / nl) * rAt * 0.95, c[2] + (n[2] / nl) * rAt * 0.95),
+              scale: v3(1, 1, 0.45), rotation: v3(0, Math.atan2(n[0], n[2]), 0),
+              color: col(headTint(head.primary)), params: { radius: r4(0.1 * hr * (1 - 0.35 * t)) }, ...head3,
+            });
+          }
+        }
       }
       // Siphon: small cone on the right side of the mantle, pointing back and outward.
       add({
@@ -529,6 +593,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     parts,
     breathe: wilted ? { ...BREATHE_WILTED } : { ...BREATHE_FRESH },
     tremorAmplitude: tremorAmplitude(model, health),
+    lighting: LIGHTING,
     framing: { height: r4(nominalTop) },
   };
 }
