@@ -206,3 +206,14 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Tests: 7 new (single dome and eye placement, 6 arms and placement/variation, sucker size, lighting, eye floor, feet, ripple lightness), 3 old octopus tests rewritten, 1 mantle-lightness test removed, ring ratio assertions changed from 1.04 to 1.02.
 
 **Verification status**: `npm test` passes in the sandbox (184 tests: 180 before, 7 added, 1 removed, 3 rewritten in place). There is no `node_modules` in the sandbox, so `tsc`, `npm run build` and the real-render check (octopus silhouette, sucker visibility, soft shadows) are merge-side. The 3D result was checked only through the scene description numbers, not by looking at a render.
+
+## L46: evidence-consistency documentation round (GPT writing re-review, 83 points)
+
+**Why**: The GPT writing re-review scored 83. This round aligns the documents with the evidence. No code changes.
+
+**What changed** (`docs/species-basis.md`, `README.md`, tasks.md 9.22):
+- New `docs/species-basis.md`: GBIF occurrence counts per city species (checked 2026-11-30), with Naha's monarch butterfly (0 within ±3.0°, 4 in Japan) and Fukuoka's eagle-owl (sparse) recorded as the weakest bases.
+- README.md: "180 automated tests" to "184", "design revisions v2.0–v2.6" to "v2.0–v2.7". Nothing else changed.
+- design.md is unchanged.
+
+**Verification status**: documentation only; the supplied species-basis text was used as is, and the GBIF counts in it were not re-queried in this round. The 184-test figure comes from the L45 log entry.
