@@ -116,11 +116,11 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 **Acceptance Criteria**:
 
-5.1. WHEN two generation runs receive identical weather data THEN the system SHALL produce byte-identical SVG body plans, moods, limbs, and patterns.
+5.1. WHEN two generation runs receive identical weather data THEN the system SHALL produce byte-identical SVG body plans, moods, limbs, and patterns, under identical health state and render conditions (the CreatureModel guarantee is unchanged, see REQ-5.6).
 
-5.2. WHEN two generation runs receive identical seismic data THEN the system SHALL produce byte-identical auras and tremor amplitudes.
+5.2. WHEN two generation runs receive identical seismic data THEN the system SHALL produce byte-identical auras and tremor amplitudes, under identical health state and render conditions (the CreatureModel guarantee is unchanged, see REQ-5.6).
 
-5.3. WHEN two generation runs receive identical species data for the same city THEN the system SHALL produce byte-identical head silhouettes and display names.
+5.3. WHEN two generation runs receive identical species data for the same city THEN the system SHALL produce byte-identical head silhouettes and display names, under identical health state and render conditions (the CreatureModel guarantee is unchanged, see REQ-5.6).
 
 5.4. The system SHALL NOT use `Math.random()` or any other source of non-determinism in the generation pipeline.
 
@@ -294,6 +294,6 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 14.1. WHEN the app first loads THEN the specimen label and the copy next to the Feed button SHALL state that the creature was born from a recorded snapshot and show the recording date (from `manifest.json` `fetchedAtUtc`). Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
 
-14.2. The UI copy SHALL state that feeding the creature live data revives it.
+14.2. The UI copy SHALL state conditionally that feeding the creature revives it WHEN all three feeds return fresh live data; otherwise the creature stays wilted with the fallback shown.
 
 14.3. A first-time viewer with no prior context SHALL be able to tell from the first screen alone why the creature looks wilted (its data is a recording, not live) and what action brings it back.
