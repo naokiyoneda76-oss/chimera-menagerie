@@ -152,11 +152,11 @@ test('body plan, limbs and pattern follow the stitching map', () => {
 test('2.8 missing class rank falls back to family, then phylum, never blank', () => {
   const s = makeSlices();
   s.species.values = { ...baseSpecies, klass: null };
-  assert.equal(generateCreature(s, tokyo).headFamily, 'Actinopterygii');
+  assert.equal(generateCreature(s, tokyo).headFamily, 'Syngnathidae');
   s.species.values = { ...baseSpecies, klass: null, family: null };
   assert.equal(generateCreature(s, tokyo).headFamily, 'Chordata');
   s.species.values = { ...baseSpecies, klass: null, family: 'Unknownidae', phylum: 'Chordata' };
-  assert.equal(generateCreature(s, tokyo).headFamily, 'Chordata');
+  assert.equal(generateCreature(s, tokyo).headFamily, 'Unknownidae');
   s.species.values = { ...baseSpecies, klass: null, family: null, phylum: null };
   assert.equal(generateCreature(s, tokyo).headFamily, 'Generic');
   s.species.values = { ...baseSpecies, klass: '' };
@@ -179,4 +179,60 @@ test('palettes are per part, not shared', () => {
   for (const c of [body, head, aura]) {
     for (const v of Object.values(c)) assert.match(v, /^#[0-9a-f]{6}$/);
   }
+});
+
+test('wind direction sectors set posture tilt (sin of sector angle, 12 deg max)', () => {
+  const s = makeSlices();
+  const tilt = (deg: number): number => {
+    s.weather.values = { ...s.weather.values, windDirectionDeg: deg };
+    return generateCreature(s, tokyo).postureTiltDeg;
+  };
+  assert.equal(tilt(0), 0);
+  assert.equal(tilt(359), 0);
+  assert.equal(tilt(22), 0);
+  assert.equal(tilt(23), 8.5);
+  assert.equal(tilt(90), 12);
+  assert.equal(tilt(180), 0);
+  assert.equal(tilt(270), -12);
+});
+
+test('mood thresholds', () => {
+  const s = makeSlices();
+  const mood = (temperatureC: number, humidityPct: number) => {
+    s.weather.values = { ...s.weather.values, temperatureC, humidityPct };
+    return generateCreature(s, tokyo).mood;
+  };
+  assert.equal(mood(28, 60), 'electric');
+  assert.equal(mood(28, 50), 'bright');
+  assert.equal(mood(20, 80), 'gloomy');
+  assert.equal(mood(3, 40), 'gloomy');
+  assert.equal(mood(18, 40), 'bright');
+  assert.equal(mood(12, 40), 'calm');
+});
+
+test('bulk stays within bounds and grows with temperature', () => {
+  const s = makeSlices();
+  const bulk = (temperatureC: number, humidityPct: number): number => {
+    s.weather.values = { ...s.weather.values, temperatureC, humidityPct };
+    return generateCreature(s, tokyo).bulk;
+  };
+  assert.equal(bulk(-10, 0), 0.8);
+  assert.equal(bulk(40, 100), 1.3);
+  assert.ok(bulk(30, 50) > bulk(0, 50));
+});
+
+test('non-null magnitude with zero events keeps the aura but no tremor', () => {
+  const s = makeSlices();
+  s.seismic.values = { eventCount: 0, maxMagnitude: 4.5, anyTsunami: false, generatedAtUtc: T };
+  const aura = generateCreature(s, tokyo).aura;
+  assert.ok(aura);
+  assert.equal(aura.tremorAmplitude, 0);
+});
+
+test('emergency species values produce a non-blank head family', () => {
+  const s = makeSlices();
+  s.species.values = { ...baseSpecies, klass: null, family: null, phylum: null, genus: null };
+  const m = generateCreature(s, tokyo);
+  assert.equal(m.headFamily, 'Generic');
+  assert.ok(m.displayName.endsWith(' Tokyo'));
 });

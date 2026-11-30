@@ -76,6 +76,7 @@ type WeatherPart = Pick<CreatureModel, 'bodyPlan' | 'bulk' | 'posture' | 'postur
 function weatherPart(w: WeatherValues): WeatherPart {
   const q = quantizeWeather(w);
   const rng = stream(deriveWeatherSeed(w), 'weather');
+  // Validators reject codes outside the table upstream; 'clear' is only a defensive default.
   const cls = WEATHER_CODE_CLASS.get(q.weatherCode) ?? 'clear';
   const bodyPlan = BODY_PLAN[cls];
 
@@ -135,30 +136,13 @@ function seismicPart(s: SeismicValues): { aura: CreatureModel['aura']; palette: 
 
 // --- Species seed: head family, display name inputs, head palette ---
 
-const CLASSES = new Set([
-  'Mammalia', 'Aves', 'Reptilia', 'Amphibia', 'Actinopterygii', 'Cephalopoda', 'Insecta', 'Arachnida',
-]);
-
-const FAMILY_TO_CLASS: Record<string, string> = {
-  Ursidae: 'Mammalia', Canidae: 'Mammalia', Felidae: 'Mammalia', Elephantidae: 'Mammalia',
-  Hippopotamidae: 'Mammalia', Phascolarctidae: 'Mammalia', Pteropodidae: 'Mammalia', Ornithorhynchidae: 'Mammalia',
-  Strigidae: 'Aves', Corvidae: 'Aves', Spheniscidae: 'Aves', Ramphastidae: 'Aves', Struthionidae: 'Aves',
-  Chamaeleonidae: 'Reptilia', Varanidae: 'Reptilia',
-  Ambystomatidae: 'Amphibia', Dendrobatidae: 'Amphibia',
-  Syngnathidae: 'Actinopterygii',
-  Octopodidae: 'Cephalopoda',
-  Nymphalidae: 'Insecta',
-};
-
-const PHYLUM_FAMILY: Record<string, string> = { Chordata: 'Chordata', Arthropoda: 'Arthropoda', Mollusca: 'Mollusca' };
-
 const present = (s: string | null): s is string => s !== null && s.trim() !== '';
 
 // klass -> family -> phylum -> generic. Never blank.
 function headFamilyOf(sp: SpeciesValues | EmergencySpeciesValues): string {
-  if (present(sp.klass)) return CLASSES.has(sp.klass) ? sp.klass : sp.klass.trim();
-  if (present(sp.family) && FAMILY_TO_CLASS[sp.family]) return FAMILY_TO_CLASS[sp.family];
-  if (present(sp.phylum)) return PHYLUM_FAMILY[sp.phylum] ?? sp.phylum.trim();
+  if (present(sp.klass)) return sp.klass.trim();
+  if (present(sp.family)) return sp.family.trim();
+  if (present(sp.phylum)) return sp.phylum.trim();
   return 'Generic';
 }
 
