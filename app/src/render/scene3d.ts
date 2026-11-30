@@ -268,7 +268,6 @@ export function neckPlateTone(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(1, l + SEAHORSE_PLATE_LIGHTNESS_DELTA));
 }
-const MUZZLE_KOALA_SCALE = 1.4; // Phascolarctos: muzzle radius multiplier
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
 
 function channels(hex: string): [number, number, number] {
@@ -970,6 +969,92 @@ function buildBearHead(add: AddPart, col: (hex: string) => string, head: Creatur
   }
 }
 
+// ---- Koala (Phascolarctos) head rebuilt (L60, design v2.23) ----
+// H = full height of the creature (ground to the top of the ears). Sizes are full dimensions (width, height, depth) in H unless noted as semi-axes.
+// Head-local frame as the bear: origin at the skull centre, x left/right, y up, z front. No tilt, no neck part, no muzzle.
+export const KOALA_SKULL = { semi: [0.3, 0.275, 0.25] } as const; // width 0.60H, height 0.55H
+export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the body, so no neck shows
+export const KOALA_EAR = { size: [0.4, 0.42, 0.12], x: 0.28, y: 0.17, z: -0.02 } as const; // outer edges at +-0.48H: total width 0.96H
+export const KOALA_INNER_EAR = { size: [0.23, 0.25, 0.03] } as const; // head tint, on the ear front
+export const KOALA_FRINGE = { count: 8, diameter: 0.14 } as const; // fluffy rim spheres; centres on the ear outline inset by one radius, so the width stays 0.96H
+export const KOALA_NOSE = { size: [0.175, 0.215, 0.14], y: 0, z: 0.2 } as const; // front at 0.27H, ahead of the skull front 0.25H
+export const KOALA_EYE = { x: 0.16, dy: 0.0538, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013 } as const; // dy: centre of the nose's upper half (0.25 x nose height)
+export const KOALA_BODY_TOP_PER_H = 1 - (0.055 + (KOALA_EAR.y + KOALA_EAR.size[1] / 2)); // body top: 0.565H, so the ear tops are at H
+export function isKoala(model: CreatureModel): boolean {
+  return model.headFamily === 'Mammalia' && model.genus === 'Phascolarctos';
+}
+
+function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean): void {
+  const Hk = bodyHeight / KOALA_BODY_TOP_PER_H;
+  const head3 = { group: 'head' as const };
+  const S = KOALA_SKULL.semi;
+  const cy = NECK_ROOT_SINK * bodyHeight - (KOALA_HEAD_OVERLAP - S[1]) * Hk;
+  const loc = (x: number, y: number, z: number): Vec3 => v3(x * Hk, cy + y * Hk, z * Hk);
+  const ell = (name: string, c: Vec3, size: readonly number[], color: string, semi = false): void => {
+    const f = semi ? 1 : 0.5;
+    add({
+      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
+      params: { radius: r4(size[0]! * f * Hk) }, ...head3,
+    });
+  };
+  const prim = col(head.primary);
+  ell('head', loc(0, 0, 0), S, prim, true);
+
+  // Ears: big round ellipsoids on the head sides, a light inner ear on the front, and eight small fluffy spheres around the rim.
+  const E = KOALA_EAR;
+  const I = KOALA_INNER_EAR;
+  const fr = KOALA_FRINGE.diameter / 2;
+  const fringeColor = col(mixHex(head.primary, headTint(head.primary), 0.5));
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, prim);
+    ell(`ear-inner-${nm}`, loc(side * E.x, E.y, E.z + E.size[2] / 2 - I.size[2] / 2 + 0.004), I.size, col(headTint(head.primary)));
+    for (let i = 0; i < KOALA_FRINGE.count; i++) {
+      const a = ((i + 0.5) * 2 * Math.PI) / KOALA_FRINGE.count;
+      ell(
+        `ear-fringe-${nm}-${i}`,
+        loc(side * (E.x + (E.size[0] / 2 - fr) * Math.cos(a)), E.y + (E.size[1] / 2 - fr) * Math.sin(a), E.z),
+        [KOALA_FRINGE.diameter, KOALA_FRINGE.diameter, KOALA_FRINGE.diameter], fringeColor,
+      );
+    }
+  }
+
+  // Nose: one tall dark ellipsoid on the front centre of the head (no muzzle).
+  const N = KOALA_NOSE;
+  ell('nose', loc(0, N.y, N.z), N.size, col(bearNoseShade(head.primary)));
+
+  // Eyes: forward, left and right of the nose at the height of its upper half. Layered like the seahorse and octopus; wilted = scaled eye + lid.
+  const Ey = KOALA_EYE;
+  const eyeY = N.y + Ey.dy;
+  const wy = wilted ? WILT_EYE_SCALE_Y : 1;
+  const zs = S[2] * Math.sqrt(Math.max(0, 1 - (Ey.x / S[0]) ** 2 - (eyeY / S[1]) ** 2));
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, eyeY + dy * wy, zs + dz);
+    const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
+      add({
+        kind: 'sphere', name, position: at(0, 0, dz), scale: v3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
+        params: { radius: r4(size[0]! * 0.5 * Hk) }, ...head3,
+      });
+    };
+    layer(`eye-${nm}`, Ey.ball, -0.004, col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, Ey.iris, 0.006, col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, Ey.pupil, 0.012, col(EYE_COLOR));
+    if (wilted) {
+      const eyeR = (Ey.ball[0] / 2) * Hk;
+      add({
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + WILT_LID_LIFT * eyeR, (zs - 0.004) * Hk),
+        scale: v3(1, WILT_LID_SCALE_Y, Ey.ball[2] / 2 * 1.3 / (WILT_LID_RADIUS_MULT * Ey.ball[0] / 2)), rotation: v3(0, 0, 0), color: prim,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
+      });
+    }
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(side * 0.01, wilted ? -0.008 : 0.012, 0.016),
+      scale: v3(1, wy, 1), rotation: v3(0, 0, 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(Ey.highlight * 0.5 * Hk) }, ...head3,
+    });
+  }
+}
+
 // Bear tail: a small round sphere on the lower back, centred on the body surface so half of it is buried. Body-side part (no head group).
 function buildBearTail(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], bodyHeight: number, bodyY: number, bodyScale: Vec3): void {
   const Hb = bodyHeight / BEAR_BODY_TOP_PER_H;
@@ -1345,7 +1430,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const seahorse = model.headFamily === 'Syngnathidae';
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
   const bear = isBear(model);
-  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || isOwl(model) || isRaven(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
+  const koala = isKoala(model);
+  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
@@ -1355,6 +1441,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     // L57 (v2.18): Ursus head rebuilt in units of H (full height); no neck part, the head sinks into the body.
     buildBearHead(add, col, head, H, wilted);
     buildBearTail(add, col, body, H, bodyY, bodyScale);
+  } else if (koala) {
+    // L60 (v2.23): Phascolarctos head rebuilt in units of H (full height); no neck part, no muzzle, the head sinks into the body.
+    buildKoalaHead(add, col, head, H, wilted);
   } else if (isOwl(model)) {
     // L58 (v2.20): Bubo head rebuilt in units of H (derived from the body width); no neck part, the head sinks into the body.
     buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted);
@@ -1463,11 +1552,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
         break;
       }
       case 'Mammalia': {
-        // Koala (Phascolarctos): a big dark nose is the signature, so the muzzle is 1.4x and a dark head shade.
-        const koala = model.genus === 'Phascolarctos';
         add({
           kind: 'sphere', name: 'muzzle', position: at(0, -0.2 * hr, (stretch - 0.2) * hr), scale: v3(1, 0.8, 1.2), rotation: skullRot,
-          color: col(koala ? headShade(head.primary) : head.secondary), params: { radius: r4((koala ? MUZZLE_KOALA_SCALE : 1) * 0.4 * hr) }, ...head3,
+          color: col(head.secondary), params: { radius: r4(0.4 * hr) }, ...head3,
         });
         for (const side of [-1, 1]) {
           add({
