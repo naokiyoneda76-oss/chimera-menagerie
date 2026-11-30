@@ -3,7 +3,8 @@ import { CareLoopController, type UpdateInfo } from './care/controller.ts'
 import { BUNDLED_SNAPSHOT_BUNDLE } from './care/bundled-snapshot.ts'
 import { CITIES } from './data/cities.ts'
 import { renderSpecimenLabel } from './render/label.ts'
-import { mountCreature } from './ui/creature-view.ts'
+import { currentCanvasSource, mountCreature } from './ui/creature-view.ts'
+import { browserDownload, browserSvgDeps, readStageSvg, saveSpecimenPng, specimenFileName } from './ui/save-png.ts'
 import { computeDataAge, firstScreenCopy, type Phase } from './ui/copy.ts'
 import type { Fixture } from './ui/fixture.ts'
 import type { CityPreset, FeedResult, HealthState } from './types.ts'
@@ -46,8 +47,10 @@ function buildPage(root: HTMLElement): void {
   </section>
   <div class="feed-row">
     <button id="feed-button" type="button">Feed</button>
+    <button id="save-png-button" type="button">Save specimen PNG</button>
     <span id="loading" class="loading" hidden>Feeding: fetching live data...</span>
   </div>
+  <p id="save-note" class="error-note" role="alert" hidden></p>
   <p id="error-note" class="error-note" role="alert" hidden></p>
   <p class="sources">Sources: Open-Meteo (weather), USGS (earthquakes), GBIF (species). Each part and its freshness is listed on the label above.</p>
   <footer class="footer"><p>Weather data by Open-Meteo.com, licensed CC-BY 4.0.</p></footer>
@@ -72,7 +75,10 @@ function renderCopy(result: FeedResult, evaluatedAtUtc: string, phase: Phase): v
   )
 }
 
+let shown: FeedResult | null = null
+
 function render(result: FeedResult, info: UpdateInfo, phase: Phase): void {
+  shown = result
   void mountCreature(el('stage'), result.model, result.health)
   el('label').innerHTML = renderSpecimenLabel(result)
   const badge = el('health-badge')
@@ -143,6 +149,24 @@ async function boot(): Promise<void> {
   })
   el<HTMLButtonElement>('feed-button').addEventListener('click', () => {
     void controller.feed()
+  })
+
+  el<HTMLButtonElement>('save-png-button').addEventListener('click', () => {
+    const result = shown
+    if (result === null) return
+    const note = el('save-note')
+    note.hidden = true
+    // Synchronous up to the capture call: redraw and toBlob run in this click tick.
+    saveSpecimenPng({
+      fileName: specimenFileName(result.cityId, result.health),
+      source: currentCanvasSource(),
+      svg: readStageSvg(el('stage')),
+      download: browserDownload,
+      svgDeps: browserSvgDeps,
+    }).catch((e: unknown) => {
+      note.textContent = `Could not save the PNG: ${e instanceof Error ? e.message : String(e)}`
+      note.hidden = false
+    })
   })
 
   if (fixture !== null) fixture.mountPanel(controller)

@@ -16,7 +16,7 @@ Each creature is stitched together from three data feeds:
 | USGS | Ripples and tremors beneath the creature, based on earthquake data |
 | GBIF | The creature's head and name, based on species occurrence records |
 
-As the data grows stale, the creature wilts. Feed brings it back to life. Data failure becomes part of the care experience rather than an error screen.
+As the data grows stale, the creature wilts. Feed brings it back to life, and "Save specimen PNG" downloads the specimen you are looking at as `chimera-<city>-<fresh|wilted>.png`. Data failure becomes part of the care experience rather than an error screen.
 
 The app is built with TypeScript and three.js, rendering from a pure, deterministic scene description, with an SVG fallback.
 
@@ -28,7 +28,7 @@ Build:
 npm run build
 ```
 
-Run the 244 automated tests:
+Run the 249 automated tests:
 
 ```sh
 npm test

@@ -461,6 +461,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `node --test` in the sandbox: 244 pass, 0 fail. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
 
+## L64: Save specimen PNG button (design v2.26)
+
+**Date**: 2026-12-01. Branch `feat/l64-save-png-v2-26`, from `main`. User-facing feature.
+
+**What changed** (`ui/save-png.ts`, `ui/save-png.test.ts`, `ui/creature-view.ts`, `render/three-renderer.ts`, `main.ts`, design.md v2.26, tasks.md 9.41, README): a "Save specimen PNG" button next to Feed. 3D: `redraw()` then `canvas.toBlob` in the same click tick, `preserveDrawingBuffer` untouched. SVG fallback: serialize, rasterize on a 2D canvas, download. File name `chimera-<city>-<fresh|wilted>.png`. Tests 244 to 249.
+
+**Decisions**: SVG fallback is rasterized rather than disabled (design.md v2.26). Size is the canvas bitmap or displayed SVG size with no extra scaling.
+
+**Verification status**: `node --test` in the sandbox: 249 pass, 0 fail. The new modules type-check with the global `tsc --strict`; `three` is missing, so only the `three-renderer.ts` import fails there. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real browser download (WebGL and SVG paths) were not run.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.
