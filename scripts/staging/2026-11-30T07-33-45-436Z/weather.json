@@ -1,0 +1,67 @@
+{
+  "cities": {
+    "fukuoka": {
+      "temperatureC": 16.9,
+      "humidityPct": 64,
+      "weatherCode": 0,
+      "windSpeedKmh": 11.2,
+      "windDirectionDeg": 186,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    },
+    "naha": {
+      "temperatureC": 21.7,
+      "humidityPct": 58,
+      "weatherCode": 3,
+      "windSpeedKmh": 10.1,
+      "windDirectionDeg": 94,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    },
+    "osaka": {
+      "temperatureC": 14.3,
+      "humidityPct": 76,
+      "weatherCode": 0,
+      "windSpeedKmh": 3.8,
+      "windDirectionDeg": 253,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    },
+    "reykjavik": {
+      "temperatureC": 1.8,
+      "humidityPct": 86,
+      "weatherCode": 3,
+      "windSpeedKmh": 8.3,
+      "windDirectionDeg": 64,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    },
+    "sapporo": {
+      "temperatureC": 4.2,
+      "humidityPct": 86,
+      "weatherCode": 2,
+      "windSpeedKmh": 10.9,
+      "windDirectionDeg": 130,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    },
+    "sydney": {
+      "temperatureC": 19.4,
+      "humidityPct": 62,
+      "weatherCode": 1,
+      "windSpeedKmh": 22,
+      "windDirectionDeg": 149,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    },
+    "tokyo": {
+      "temperatureC": 12.4,
+      "humidityPct": 65,
+      "weatherCode": 0,
+      "windSpeedKmh": 2.8,
+      "windDirectionDeg": 50,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-30T07:30:00.000Z"
+    }
+  }
+}
