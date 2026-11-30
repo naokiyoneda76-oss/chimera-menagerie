@@ -2,8 +2,9 @@ import type { CareLoopController } from '../care/controller.ts';
 import type { executeFeed as ExecuteFeed } from '../care/feed.ts';
 import { loadSnapshot } from '../care/snapshot.ts';
 import { evaluateHealth } from '../care/state.ts';
+import { resolveSpecies } from '../feeds/species.ts';
 import { generateCreature } from '../creature/generate.ts';
-import type { FeedSlice, FeedSlices, SnapshotBundle } from '../types.ts';
+import type { FeedSlice, FeedSlices, SnapshotBundle, SpeciesValues } from '../types.ts';
 import weatherJson from '../data/snapshots-test/weather.json' with { type: 'json' };
 import seismicJson from '../data/snapshots-test/seismic.json' with { type: 'json' };
 import speciesJson from '../data/snapshots-test/species.json' with { type: 'json' };
@@ -48,6 +49,39 @@ export const FIXTURE_BUNDLE = {
   manifest: manifestJson,
 } as unknown as SnapshotBundle;
 
+// Runs the production species path (GBIF match response -> normalizeSpecies ->
+// resolveSpecies) against a stubbed GBIF endpoint; resolvedAtUtc comes from nowProvider.
+async function resolveSpeciesStubbed(
+  name: string,
+  bundle: SnapshotBundle,
+  nowProvider: () => string,
+  fail: boolean,
+): Promise<SpeciesValues> {
+  const recorded = bundle.species.find((s) => s.canonicalName === name || s.scientificName === name);
+  const match = {
+    scientificName: recorded?.scientificName ?? name,
+    canonicalName: recorded?.canonicalName ?? name,
+    usageKey: recorded?.usageKey ?? 1,
+    matchType: 'EXACT',
+    class: recorded?.klass ?? undefined,
+    family: recorded?.family ?? undefined,
+    phylum: recorded?.phylum ?? undefined,
+    genus: recorded?.genus ?? undefined,
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: unknown) => {
+    if (String(input).startsWith('https://api.gbif.org/v1/species/match')) {
+      return fail ? new Response('{}', { status: 500 }) : new Response(JSON.stringify(match), { status: 200 });
+    }
+    return realFetch(input as never, init as never);
+  }) as typeof fetch;
+  try {
+    return await resolveSpecies(name, nowProvider);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 export type FeedOutcome = 'all-live' | 'weather-fails' | 'seismic-fails' | 'species-fails';
 
 export interface Fixture {
@@ -68,7 +102,9 @@ export function createFixture(): Fixture {
     const sampledNow = nowProvider();
     const fallback = loadSnapshot(city, bundle, sampledNow);
     const weatherValues = bundle.weather.cities[city.id];
-    const speciesValues = bundle.species.find((s) => s.scientificName === city.speciesName);
+    const speciesResult = await Promise.allSettled([
+      resolveSpeciesStubbed(city.speciesName, bundle, nowProvider, outcome === 'species-fails'),
+    ]);
     const live = <T>(values: T, referenceTimeUtc: string): FeedSlice<T> => ({ values, source: 'live', referenceTimeUtc });
 
     const slices: FeedSlices = {
@@ -81,9 +117,9 @@ export function createFixture(): Fixture {
           ? fallback.slices.seismic
           : live({ ...bundle.seismic, generatedAtUtc: sampledNow }, sampledNow),
       species:
-        outcome === 'species-fails' || speciesValues === undefined
-          ? fallback.slices.species
-          : live({ ...speciesValues, resolvedAtUtc: sampledNow }, sampledNow),
+        speciesResult[0].status === 'fulfilled'
+          ? live(speciesResult[0].value, speciesResult[0].value.resolvedAtUtc as string)
+          : fallback.slices.species,
     };
     return {
       slices,
