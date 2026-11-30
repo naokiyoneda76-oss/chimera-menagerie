@@ -505,6 +505,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `node --test` in the sandbox: 267 pass, 0 fail. `node_modules` is not installed and the sandbox cannot reach the npm registry, so the project `tsc`, `npm run build` and the real render were not run (a global TypeScript 5.9 check without `three` types showed no errors outside the `three` import). The look is unverified.
 
+## L69: colour system v2 (design v2.30)
+
+**Date**: 2026-12-01. Branch `feat/l69-color-v2-30`, from `main` (ebc9876, L68 merged). Colour generation, head and appendage colours, tests.
+
+**Why**: GPT design review, Stage 1 continued: the head hue was a seed-random full-circle value unrelated to the body, the largest cause of the creature not reading as one object.
+
+**What changed** (new `creature/color-rules.ts`, `creature/generate.ts`, `render/scene3d.ts`, new `creature/color.test.ts`, updated `creature/generate.test.ts`, `render/render.test.ts`, `render/scene3d.test.ts`, design.md v2.30, tasks.md 9.45, steering `tech.md` and `creature-design.md` wording on per-part colours, README test count and design version): body base colours clear 36/72/64, cloud 265/48/69, fog 170/48/67, rain 198/58/61, snow 195/48/73, thunderstorm 232/50/57; heat pull toward coral 12/68/65 (0 at 30 C, linear to 0.5 at 40 C); head hue +10 plus species-seed micro difference within +-5, lightness +5, saturation -2; appendages hue +-28 and lightness -+4; light parts lightness +16 and saturation -15 (`lightPartTone`); Corvus head and wings fixed 218/20/36, 218/20/32, 218/20/38; owl iris, monarch pattern, koala nose and octopus suckers unchanged. Tests 267 to 277.
+
+**Deviations and open points**: see design.md v2.30. The mood-based saturation and lightness shifts of the body were removed so the base colours are the specified values. The head colour now depends on the weather, which changes Contract 3 colour independence (three tests changed). Octopus arms and mantle, seahorse tail and neck, and owl ear tufts keep head-primary shades (no hue offset). The octopus sucker colour (`headTint`) is kept as it was, although its lightness gain is larger than the brief's +15 to 25 points. The heat cap 0.5 and 30 to 40 C ramp are adopted values.
+
+**Verification status**: `node --test` in the sandbox: 277 pass, 0 fail. `node_modules` is not installed and the sandbox cannot reach the npm registry, so the project `tsc`, `npm run build` and the real render were not run (global TypeScript 5.9: only the missing `vite/client` types error). The look is unverified. Production dist was not built, so the "no fixture string in dist" check was not run; nothing touching the fixture flag changed.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.

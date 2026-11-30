@@ -38,7 +38,7 @@ const makeSlices = (): FeedSlices => ({
 const json = (x: unknown): string => JSON.stringify(x);
 const weatherParts = (m: ReturnType<typeof generateCreature>): string =>
   json([m.bodyPlan, m.bulk, m.posture, m.postureTiltDeg, m.mood, m.limbs, m.pattern, m.palettes.body]);
-const headParts = (m: ReturnType<typeof generateCreature>): string => json([m.headFamily, m.displayName, m.palettes.head]);
+const headParts = (m: ReturnType<typeof generateCreature>): string => json([m.headFamily, m.displayName]);
 const auraParts = (m: ReturnType<typeof generateCreature>): string => json([m.aura, m.palettes.aura]);
 
 test('mulberry32 is deterministic and in [0, 1)', () => {
@@ -80,7 +80,7 @@ test('2.5 determinism: identical inputs give byte-identical models', () => {
   assert.equal(a.specimenId, deriveIntegratedSeed(makeSlices()));
 });
 
-test('2.6 independence: weather-only change leaves aura and head identical', () => {
+test('2.6 independence: weather-only change leaves aura and head shape identical (L69: the head colour follows the body)', () => {
   const base = generateCreature(makeSlices(), tokyo);
   const s = makeSlices();
   s.weather.values = { ...s.weather.values, temperatureC: -5, humidityPct: 95, weatherCode: 95, windSpeedKmh: 70, windDirectionDeg: 200, precipitationMm: 9 };
@@ -89,6 +89,7 @@ test('2.6 independence: weather-only change leaves aura and head identical', () 
   assert.equal(json(m.aura), json(base.aura));
   assert.equal(json(m.palettes.aura), json(base.palettes.aura));
   assert.equal(headParts(m), headParts(base));
+  assert.notEqual(json(m.palettes.head), json(base.palettes.head), 'L69: the head colour is derived from the body colour');
 });
 
 test('2.6 independence: seismic-only change leaves body/limbs/pattern and head identical', () => {
@@ -99,6 +100,7 @@ test('2.6 independence: seismic-only change leaves body/limbs/pattern and head i
   assert.notEqual(auraParts(m), auraParts(base));
   assert.equal(weatherParts(m), weatherParts(base));
   assert.equal(headParts(m), headParts(base));
+  assert.equal(json(m.palettes.head), json(base.palettes.head));
 });
 
 test('2.6 independence: species-only change leaves body/limbs/pattern and aura identical', () => {

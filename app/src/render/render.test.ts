@@ -145,17 +145,16 @@ test('fragment independence (3.5): species change leaves body and aura identical
   assert.notEqual(a.head, b.head);
 });
 
-test('fragment independence (3.5): weather change leaves head and aura identical', () => {
+test('fragment independence (3.5): weather change leaves aura identical (L69: the head colour follows the body, the head shape does not)', () => {
   const a = renderFragments(model(slices()), 'fresh');
   const b = renderFragments(model(slices({ temperatureC: -5, weatherCode: 95, windSpeedKmh: 70, precipitationMm: 12, windDirectionDeg: 270 })), 'fresh');
-  assert.equal(a.head, b.head);
   assert.equal(a.aura, b.aura);
   assert.notEqual(a.body, b.body);
 });
 
 test('fragment independence holds in wilted state too', () => {
   const a = renderFragments(model(slices()), 'stale');
-  const b = renderFragments(model(slices({ temperatureC: -5, weatherCode: 95 }, { eventCount: 0, maxMagnitude: null, anyTsunami: false })), 'stale');
+  const b = renderFragments(model(slices({}, { eventCount: 0, maxMagnitude: null, anyTsunami: false })), 'stale');
   assert.equal(a.head, b.head);
 });
 
