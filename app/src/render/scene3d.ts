@@ -1099,9 +1099,18 @@ export const CORVUS_BODY_WIDTH_PER_H = 0.56;
 export const CORVUS_SKULL = { semi: [0.22, 0.19, 0.21] } as const; // width 0.44H
 export const CORVUS_HEAD_OVERLAP = 0.06; // head bottom sinks this deep below the body top
 export const CORVUS_NECK_BASE = { c: [0, -0.16, 0.01], semi: [0.215, 0.14, 0.18] } as const; // connector: width 0.43H, overlaps skull and body
-// Beak: two ellipsoids (upper, lower). size = full (width, height, length); pitch about x (positive = tip down).
-export const CORVUS_BEAK_UPPER = { size: [0.26, 0.12, 0.57], y: -0.025, z: 0.25, pitch: 0.1 } as const; // root width 0.26H; tip 0.32H ahead of the skull front
-export const CORVUS_BEAK_LOWER = { size: [0.19, 0.07, 0.52], y: -0.095, z: 0.235, pitch: 0.07 } as const;
+// Beak (L59b, v2.22): two variable-radius tubes (upper, lower), each closed by a tip sphere of the tip radius. Centre lines in H, head-local
+// (x = 0, [y, z] pairs, tip last, curving gently down). A round section keeps width = height: a wedge, not a flat bill.
+export const CORVUS_BEAK_UPPER = {
+  centre: [[-0.03, 0.15], [-0.035, 0.24], [-0.055, 0.34], [-0.1, 0.435]],
+  profile: [{ t: 0, radius: 0.1 }, { t: 0.5, radius: 0.065 }, { t: 0.8, radius: 0.038 }, { t: 1, radius: 0.015 }],
+  length: 0.3, // approximate arc length of the centre line
+} as const; // root buried about 0.057H in the skull
+export const CORVUS_BEAK_LOWER = {
+  centre: [[-0.085, 0.16], [-0.09, 0.23], [-0.097, 0.3], [-0.105, 0.355]],
+  profile: [{ t: 0, radius: 0.06 }, { t: 1, radius: 0.012 }],
+  lengthFraction: 0.65, // of the upper beak
+} as const;
 export const CORVUS_EYE = {
   x: 0.16, y: 0.04, ball: 0.11, ballT: 0.05, iris: 0.075, irisT: 0.04, pupil: 0.045, pupilT: 0.03, highlight: 0.016,
   sink: 0.012, irisDz: 0.012, pupilDz: 0.02, highlightDz: 0.03,
@@ -1109,7 +1118,7 @@ export const CORVUS_EYE = {
 export const CORVUS_IRIS_LIGHTNESS = 0.55; // iris = head secondary shade, darker still
 export const CORVUS_HACKLE_COUNT = { throatUpper: 8, throatLower: 8, cheekPerSide: 3, nape: 6 } as const; // total 28
 export const CORVUS_HACKLE_SIZE = [0.085, 0.12, 0.03] as const; // base width, length, thickness; each feather varies about +-15% by its part seed
-export const CORVUS_WING = { size: [0.08, 0.46, 0.26], xFrac: 0.93, dy: 0.03, z: -0.02, pitch: 0.45, lean: 0.15 } as const; // pitch: tip back and down; lean: tip toward the body
+export const CORVUS_WING = { size: [0.07, 0.46, 0.22], xFrac: 0.93, dy: 0.03, z: -0.02, pitch: 1.3, lean: 0 } as const; // L59b: long axis lies nearly fore-aft (pitch about x, tip back and down), flat face along the body side; frontal area about half of v2.21
 export function ravenBeakShade(primary: string): string {
   return bearNoseShade(primary); // the darkest shade of the head primary (lightness x0.3, capped at 0.14)
 }
@@ -1142,10 +1151,20 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
   const N = CORVUS_NECK_BASE;
   ell('neck-base', loc(N.c[0], N.c[1], N.c[2]), N.semi, prim, v3(0, 0, 0), true);
 
-  // Beak: two ellipsoids, upper and lower, darkest head shade, tip pitched slightly down.
+  // Beak (v2.22): two tapering tubes plus a tip sphere each, darkest head shade.
   const beakColor = col(ravenBeakShade(head.primary));
   for (const [nm, B] of [['upper', CORVUS_BEAK_UPPER], ['lower', CORVUS_BEAK_LOWER]] as const) {
-    ell(`beak-${nm}`, loc(0, B.y, B.z), B.size, beakColor, v3(B.pitch, 0, 0));
+    const profile = B.profile.map((q) => ({ t: q.t, radius: r4(q.radius * Hc) }));
+    const pts = B.centre.map((q) => loc(0, q[0], q[1]));
+    add({
+      kind: 'tube', name: `beak-${nm}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: beakColor,
+      params: { radius: r4(B.profile[0]!.radius * Hc) }, radiusProfile: profile, points: pts, ...head3,
+    });
+    const tipR = B.profile[B.profile.length - 1]!.radius;
+    add({
+      kind: 'sphere', name: `beak-${nm}-tip`, position: pts[pts.length - 1]!, scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: beakColor,
+      params: { radius: r4(tipR * Hc) }, ...head3,
+    });
   }
 
   // Eyes: layered (white, iris, pupil, highlight), on the skull side-front, normal turned outward from +z to follow the skull surface.
@@ -1230,7 +1249,7 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
   }
 }
 
-// Folded wings: one large flat ellipsoid on each body side, long axis pitched so the tip lies behind and below the body centre. Not part of the head
+// Folded wings: one flat teardrop-like ellipsoid on each body side, long axis nearly fore-aft, tip behind and below the body centre. Not part of the head
 // group and not a leg (legs come from the limbs). Colour: the body primary's darker shade.
 function buildRavenWings(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], Hc: number, bodyScale: Vec3, bodyY: number): void {
   const W = CORVUS_WING;

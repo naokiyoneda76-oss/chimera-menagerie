@@ -397,3 +397,19 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (g) The look was not rendered, so the proportions are verified only numerically.
 
 **Verification status**: `npm test` passes in the sandbox (226 of 226, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --target es2022`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run.
+
+## L59b: raven beak rebuilt as tubes (design v2.22)
+
+**Date**: 2026-12-01. Branch `feat/l59b-raven-beak-v2-22`, from `feat/l59-raven-rebuild-v2-21` (PR #68). Corvus only.
+
+**Why**: in the L59 blind judgement the first candidate was the platypus. The beak was a wide, flat ellipsoid with a round flat end. A raven beak is deep at the root, narrow, and a pointed wedge with a slight downward hook.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.22, tasks.md 9.37, README test count): `beak-upper` is a variable-radius round tube (length about 0.30H, radius 0.10 / 0.065 / 0.038 / 0.015H at t 0 / 0.5 / 0.8 / 1, root buried about 0.057H) with a tip sphere; `beak-lower` is a shorter tube (about 65%, 0.06 to 0.012H) with a tip sphere; colour stays the darkest head shade. The folded wing is turned so its long axis runs fore-aft (pitch 1.3 rad, no lean) and is a little flatter (0.07 x 0.46 x 0.22H, was 0.08 x 0.46 x 0.26H), which brings the frontal projected area to about 0.49 of before. Tests 226 to 227 (beak test rewritten, wing-area test added).
+
+**Interpretations and deviations from the brief**:
+(a) "Two-part beak" is two tubes; each has a tip sphere, so four scene parts have names starting with `beak`.
+(b) The 0.30H length is the whole centre line, buried part included, so the beak protrudes about 0.25H past the skull front (plus the tip radius), less than the 0.32H of v2.21.
+(c) Halving the frontal area by rotation alone was not possible with the old size (best about 0.59). The wing was made slightly flatter and narrower (thickness 0.08 to 0.07H, width 0.26 to 0.22H); the long axis 0.46H is kept.
+(d) The wing is still one ellipsoid, so the teardrop is approximate.
+
+**Verification status**: `npm test` passes in the sandbox (227 of 227, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
