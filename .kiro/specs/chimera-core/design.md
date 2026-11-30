@@ -148,6 +148,7 @@ interface CreatureModel {
   } | null; // null when seismic feed is empty
   headFamily: string; // taxonomic class or family/phylum fallback
   displayName: string; // genus + city label
+  genus: string | null; // trimmed genus or null (v2.4)
   palettes: {
     body: { primary: string; secondary: string; accent: string }; // weather seed — body, limbs, pattern
     head: { primary: string; secondary: string; accent: string }; // species seed — head tones
@@ -298,6 +299,12 @@ Determinism guarantee: identical (feed values, city identity) → identical `Cre
   - Octopus (`Octopodidae`, `Cephalopoda`): besides `mantle`, four short arm `tube` parts (`arm-0..3`, head primary, radius 0.2 head radii, 4-point Catmull-Rom arcing down and forward from the head base, spread sideways) and a small `siphon` cone on the side of the mantle.
   - Neck rings, crest stems and crest knobs use `headShade(head.primary)`: the same hue with lightness x0.7, instead of head `secondary` (which turned green next to Tokyo's head and floated).
   - Syngnathidae base tilt 20 degrees to 12 degrees (`SEAHORSE_BASE_TILT_RAD`, 0.209 rad): the fresh snout is closer to horizontal. Allowed range now 0.15 to 0.30 rad.
+- **v2.4 (L42, genus propagation and genus micro-features)**: changes on top of v2.3:
+  - `CreatureModel.genus: string | null` (`speciesPart` in `creature/generate.ts`): the trimmed `sp.genus`, `null` when absent or blank. It is display-neutral (`displayName` is unchanged) and only selects micro-features in `buildScene`.
+  - Insecta (`antenna-left/right` tubes plus `antenna-club-left/right` spheres): two thin Catmull-Rom antennae (radius 0.06 head radii) arcing from the top of the head up and forward, each ending in a club sphere (0.14 head radii); all in `headShade(head.primary)`. Fixes the Naha butterfly reading as a generic round head.
+  - Aves: genus `Bubo` adds `ear-tuft-left/right`, flattened cones (z scale 0.45) on the upper skull in `headShade`; genus `Corvus` scales the beak radius and length by 1.3 (`BEAK_CORVUS_SCALE`), keeping the beak base at the root. Fixes the Fukuoka eagle-owl not reading as an owl.
+  - Mammalia: genus `Phascolarctos` scales the muzzle radius by 1.4 (`MUZZLE_KOALA_SCALE`) and colours it `headShade(head.primary)` (a dark nose). Fixes the Sydney koala reading as a generic mammal.
+  - Pure `buildScene`, determinism, framing (health-independent), `three` isolation, SVG fallback and input contracts are unchanged.
 - **Animation values** are in the description: `breathe` is 2.5 s / 2% when fresh and 4.5 s / 0.5% when wilted; `tremorAmplitude` as before. `framing.height` is the nominal creature height, identical for every health.
 
 **render/three-renderer.ts**: the only module that imports `three`; it is loaded by `ui/creature-view.ts` through dynamic `import()`. `mountThreeCreature` turns the scene description into meshes: head parts go into a `Group` at `headGroup.pivot` with `rotation.x = tilt`, the neck is a `TubeGeometry` of a `CatmullRomCurve3`, ripples are `RingGeometry` lying on the ground. Camera: `OrthographicCamera`, azimuth 37 degrees, elevation 10 degrees, fixed framing (creature height about 78% of the stage, taken from `framing.height`, so it does not change with health or ripples). Materials: `MeshStandardMaterial`, roughness 0.82 for body and head, 0.30 for eyes, metalness 0. Lights: key `DirectionalLight` `#FFF0D8` 2.2 at (-3, 5, 4), the only shadow caster (PCFSoftShadowMap); fill `#D8E6F2` 0.7 at (4, 2, 3); rim `#D4E8D4` 1.0 at (1, 3, -4); `HemisphereLight` sky `#E8F1E8` / ground `#59614D` 0.8. ACESFilmic tone mapping, exposure 1.0, sRGB output. Background `#14261b`, ground `#1a3020` (receives shadows). The canvas has `role="img"`, and its `aria-label` is set with `setAttribute` (never through HTML). Animation: breathing from `description.breathe` and a tiny tremor from the aura tremor amplitude (fresh with aura only). Both stop under `prefers-reduced-motion: reduce`, in which case a single static frame is drawn. `dispose` cancels the frame loop and releases geometries, materials and the renderer.

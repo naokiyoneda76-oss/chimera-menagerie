@@ -432,3 +432,72 @@ test('Osaka-style species record (klass Cephalopoda, family Octopodidae) generat
   assert.equal(m.headFamily, 'Octopodidae'); // headFamilyOf prefers a known family key
   assert.ok(buildScene(m, 'fresh').parts.some((p) => p.name === 'mantle'));
 });
+
+// ---- L42: genus propagation and genus micro-features ----
+const withSpecies = (over: Partial<FeedSlices['species']['values']>): CreatureModel =>
+  generateCreature({ ...slices, species: { ...slices.species, values: { ...slices.species.values, ...over } } }, tokyo);
+const bubo = () => withSpecies({ canonicalName: 'Bubo bubo', klass: 'Aves', family: 'Strigidae', genus: 'Bubo' });
+const corvus = () => withSpecies({ canonicalName: 'Corvus corax', klass: 'Aves', family: 'Corvidae', genus: 'Corvus' });
+const koala = () => withSpecies({ canonicalName: 'Phascolarctos cinereus', klass: 'Mammalia', family: 'Phascolarctidae', genus: 'Phascolarctos' });
+const butterfly = () => withSpecies({ canonicalName: 'Papilio xuthus', klass: 'Insecta', family: 'Papilionidae', genus: 'Papilio' });
+
+test('L42 genus is propagated to the model, trimmed, and null when blank or absent', () => {
+  assert.equal(base().genus, 'Hippocampus');
+  assert.equal(withSpecies({ genus: '  Bubo ' }).genus, 'Bubo');
+  assert.equal(withSpecies({ genus: null }).genus, null);
+  assert.equal(withSpecies({ genus: '   ' }).genus, null);
+});
+
+test('L42 Insecta gets two antenna tubes (radius about 0.06 head radii, head shade) with club spheres; other families do not', () => {
+  const m = butterfly();
+  const parts = buildScene(m, 'fresh').parts;
+  const head = part(parts, 'head');
+  const hr = (head.params as { radius: number }).radius;
+  for (const side of ['left', 'right']) {
+    const a = part(parts, `antenna-${side}`);
+    const club = part(parts, `antenna-club-${side}`);
+    assert.equal(a.kind, 'tube');
+    assert.equal(a.color, headShade(m.palettes.head.primary));
+    assert.equal(club.color, headShade(m.palettes.head.primary));
+    assert.ok(Math.abs((a.params as { radius: number }).radius / hr - 0.06) < 0.005);
+    assert.ok((a.points as Vec3[]).length >= 4);
+    assert.ok((club.params as { radius: number }).radius > (a.params as { radius: number }).radius);
+  }
+  assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name.startsWith('antenna')));
+});
+
+test('L42 Bubo gets two flat ear tufts in the head shade; other birds do not', () => {
+  const m = bubo();
+  const parts = buildScene(m, 'fresh').parts;
+  for (const side of ['left', 'right']) {
+    const t = part(parts, `ear-tuft-${side}`);
+    assert.equal(t.kind, 'cone');
+    assert.equal(t.color, headShade(m.palettes.head.primary));
+    assert.ok(t.scale[2] < t.scale[0]); // flattened
+  }
+  assert.ok(!buildScene(corvus(), 'fresh').parts.some((p) => p.name.startsWith('ear-tuft')));
+});
+
+test('L42 Corvus beak is 1.3x thicker and longer than a generic bird beak', () => {
+  const generic = part(buildScene(withSpecies({ klass: 'Aves', family: 'Phasianidae', genus: 'Gallus' }), 'fresh').parts, 'beak').params as { radius: number; height: number };
+  const crow = part(buildScene(corvus(), 'fresh').parts, 'beak').params as { radius: number; height: number };
+  assert.ok(Math.abs(crow.radius / generic.radius - 1.3) < 0.01);
+  assert.ok(Math.abs(crow.height / generic.height - 1.3) < 0.01);
+});
+
+test('L42 Phascolarctos muzzle is 1.4x with a dark head shade; other mammals keep the secondary colour', () => {
+  const k = koala();
+  const plain = withSpecies({ klass: 'Mammalia', family: 'Felidae', genus: 'Felis' });
+  const km = part(buildScene(k, 'fresh').parts, 'muzzle');
+  const pm = part(buildScene(plain, 'fresh').parts, 'muzzle');
+  assert.ok(Math.abs((km.params as { radius: number }).radius / (pm.params as { radius: number }).radius - 1.4) < 0.01);
+  assert.equal(km.color, headShade(k.palettes.head.primary));
+  assert.equal(pm.color, plain.palettes.head.secondary);
+});
+
+test('L42 genus micro-features are deterministic and keep the framing health-independent', () => {
+  for (const m of [butterfly(), bubo(), corvus(), koala()]) {
+    assert.deepEqual(buildScene(m, 'fresh'), buildScene(m, 'fresh'));
+    assert.equal(buildScene(m, 'fresh').framing.height, buildScene(m, 'stale' as HealthState).framing.height);
+  }
+});

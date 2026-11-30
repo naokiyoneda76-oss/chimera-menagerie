@@ -152,3 +152,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Syngnathidae base tilt 20 to 12 degrees.
 
 **Verification status**: `npm test` passes in the sandbox (166 tests: 163 existing plus 3 new). `tsc` fails in the sandbox only because the `vite/client` types are not installed, so `tsc`, `npm run build` and a real-render check of the octopus head are merge-side.
+
+## L42: genus propagation and genus micro-features
+
+**Why**: The production-bundle render showed seahorse, octopus, bear and crow readable at family level, but Naha (butterfly) was a generic round head with no insect trait, Fukuoka (eagle-owl) was a bird without owl features, and Sydney (koala) was a generic mammal without the big nose.
+
+**What changed** (`types.ts`, `creature/generate.ts`, `render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.4, tasks.md 9.18):
+- `speciesPart` now outputs `genus` (trimmed `sp.genus`, null when blank), carried on `CreatureModel.genus`.
+- Insecta: 2 antenna tubes (CatmullRom, radius 0.06 head radii) arcing up and forward, plus club spheres, in `headShade(head.primary)`.
+- Aves: `Bubo` gets flat ear tufts; `Corvus` beak x1.3 in radius and length.
+- Mammalia: `Phascolarctos` muzzle x1.4 and `headShade(head.primary)`.
+- Tests (6 new): genus propagation, antennae, Bubo tufts, Corvus beak, Phascolarctos muzzle, determinism and framing.
+
+**Verification status**: `npm test` passes in the sandbox (172 tests: 166 existing plus 6 new). `tsc` fails in the sandbox only because the `vite/client` types are not installed (no `npm install`), so `tsc`, `npm run build` and the real-render check of Naha, Fukuoka and Sydney are merge-side.
