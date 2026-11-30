@@ -514,3 +514,9 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Commands run locally by the director: `npm test` (node --test) — **256 passed, 0 failed**; `npm run build` (tsc + vite) — succeeded; production dist contains no "fixture" string.
 - Deployment: the same build was published to GitHub Pages (gh-pages commit 0d08adc) and the served index asset hash was asserted equal to the dist hash before use.
 - Live revival evidence for this build family is recorded in the L66 entry above (2026-12-01 01:35–01:36 JST run on the deployed save-button build; the care-loop code is unchanged in ff2660b).
+
+## Phase 9 close-out (2026-12-01, director-verified)
+
+- Task 9.10: the demo video's care-loop scenes were recorded in the app's fixture mode (the fixture test panel is visible on screen) and the video itself carries a burned-in caption: "Care-loop scenes: fixture mode (stubbed feeds). Live revival verified on the public deployment." No fixture footage is presented as live data.
+- Task 9.11: evidence set verified complete — this log records the real MCP uses (Phase 6 entry, 2026-11-30) and the hook firing-verification results (Phase 7 entry, 2026-11-30); all four hook checks also exist as npm scripts (check:mcp-contracts, check:city-snapshot-coverage, check:creature-svg, check:care-loop-recovery, aggregated by check:hooks); design decisions taken from steering/spec documents are recorded per session throughout this log and in design.md's revision history.
+- Demo video: kiroween_demo (86.5 s) — title, fixture care-loop scenes, production seven-city tour, Save specimen PNG, live URL end card.
