@@ -138,10 +138,10 @@ interface CreatureModel {
   } | null; // null when seismic feed is empty
   headFamily: string; // taxonomic class or family/phylum fallback
   displayName: string; // genus + city label
-  palette: {
-    primary: string;
-    secondary: string;
-    accent: string;
+  palettes: {
+    body: { primary: string; secondary: string; accent: string }; // weather seed — body, limbs, pattern
+    head: { primary: string; secondary: string; accent: string }; // species seed — head tones
+    aura: { primary: string; secondary: string; accent: string }; // seismic seed — aura
   };
   specimenId: string; // integrated seed hash as hex string (display only, never influences shape/color)
 }
@@ -518,7 +518,7 @@ WHEN `health === 'stale'` OR `health === 'emergency'`:
 - Stop idle animation (no breathing transform).
 
 WHEN `health === 'fresh'`:
-- Full color palette from `model.palette`.
+- Full color palettes from `model.palettes` (per part).
 - Upright posture and limb positions from `model.posture`.
 - Render aura if `model.aura` is non-null (size, colorHeat, halo ring if `hasHalo`).
 - Apply tremor animation with amplitude from `model.aura.tremorAmplitude` (seismic-driven, distinct from idle breathing).
