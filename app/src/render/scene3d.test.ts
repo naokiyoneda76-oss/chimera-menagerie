@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
-import type { ScenePart } from './scene3d.ts';
+import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
 const T = '2025-01-01T00:00:00Z';
@@ -101,7 +101,7 @@ test('wilted: droop 0.49 rad about the neck base, no sink param, body squash, ey
     assert.deepEqual(w.wilt && [w.wilt.saturationMult, w.wilt.lightnessDelta, w.wilt.lightnessFloor], [0.3, 0.1, 0.45]);
     assert.ok(!JSON.stringify(w).toLowerCase().includes('sink'));
     // The head keeps its own rotation; the droop lives on the group.
-    assert.deepEqual(part(w.parts, 'head').rotation, [0, 0, 0]);
+    assert.deepEqual(part(w.parts, 'head').rotation, [w.headGroup.baseTilt, 0, 0]);
     for (const e of ['eye-left', 'eye-right']) assert.equal(part(w.parts, e).scale[1], 0.35);
     const wb = part(w.parts, 'body').scale;
     assert.ok(Math.abs(wb[0] / fb[0] - 1.06) < 1e-3 && Math.abs(wb[1] / fb[1] - 0.84) < 1e-3 && Math.abs(wb[2] / fb[2] - 1.04) < 1e-3);
@@ -147,12 +147,12 @@ test('head: 0.51x body width, clear of the body, only the neck root overlaps', (
   assert.ok(Math.abs((2 * head.params.radius) / (2 * body.scale[0]) - 0.51) < 1e-3);
   assert.equal(head.group, 'head');
   const bodyTop = body.position[1] + body.scale[1];
-  const headBottom = s.headGroup.pivot[1] + head.position[1] - head.params.radius;
+  const headBottom = s.headGroup.pivot[1] + head.position[1] - 1.1 * head.params.radius; // skull is tilted, 1.1 covers its lowest point
   assert.ok(headBottom > bodyTop, 'head does not sink into the body');
   const neck = part(s.parts, 'neck');
   assert.equal(neck.kind, 'tube');
-  assert.ok(neck.points && neck.points.length >= 3 && neck.points.length <= 4);
-  assert.ok(Math.abs(neck.params.radius - 0.11 * 2 * body.scale[1]) < 1e-3);
+  assert.ok(neck.points && neck.points.length === 4);
+  assert.ok(Math.abs(neck.params.radius - 0.1 * 2 * body.scale[1]) < 1e-3);
   assert.deepEqual(neck.points?.[0], [0, 0, 0]); // the root sits at the pivot, inside the body top
   assert.ok(s.headGroup.pivot[1] < bodyTop && s.headGroup.pivot[1] > body.position[1]);
   // Egg body: narrower top, fuller bottom.
@@ -187,24 +187,76 @@ test('headFamily variants differ and unknown falls back to head and eyes', () =>
   assert.equal(part(withFamily('Aves').parts, 'beak').group, 'head');
 });
 
-test('Syngnathidae: tapered snout with dark tip, exactly 3 crest cones, pivot defined', () => {
+test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small eyes, pivot defined', () => {
   const s = withFamily('Syngnathidae');
   const H = 2 * part(s.parts, 'body').scale[1];
+  const head = part(s.parts, 'head');
+  const bt = s.headGroup.baseTilt;
+  // Skull: non-uniform scale (long axis z) and the base tilt, 0.26 to 0.44 rad (about 15 to 25 degrees).
+  assert.ok(head.scale[2] / head.scale[0] > 1.3 && head.scale[0] === head.scale[1], `skull scale ${head.scale}`);
+  assert.ok(bt >= 0.26 && bt <= 0.44, `base tilt ${bt}`);
+  assert.equal(s.wilted, false);
+  assert.equal(s.headGroup.tilt, 0);
+  assert.deepEqual(head.rotation, [bt, 0, 0]);
+  // Cheek: smaller ellipsoid, same colour, overlapping the rear-lower skull.
+  const cheek = part(s.parts, 'cheek');
+  assert.equal(cheek.color, head.color);
+  assert.ok(cheek.params.radius < head.params.radius);
+  const rel = [0, 1, 2].map((i) => cheek.position[i] as number - (head.position[i] as number));
+  assert.ok(Math.hypot(...rel) < head.params.radius * 1.35 + cheek.params.radius, 'cheek overlaps skull');
+  const axisY = -Math.sin(bt);
+  const axisZ = Math.cos(bt);
+  assert.ok(rel[1] as number * axisY + (rel[2] as number) * axisZ < 0, 'cheek sits behind the skull centre'); // rear
+  assert.ok((rel[1] as number) < 0, 'cheek sits below the skull centre');
+  // Snout: long, thin, along the skull axis from the front end.
   const snout = part(s.parts, 'snout');
   assert.equal(snout.group, 'head');
-  assert.ok(Math.abs(snout.params.height / H - 0.27) < 0.01);
-  assert.ok(Math.abs(snout.params.radiusBottom / H - 0.09) < 0.005 && Math.abs(snout.params.radiusTop / H - 0.055) < 0.005);
-  const pitchDeg = ((snout.rotation[0] - Math.PI / 2) * 180) / Math.PI; // below horizontal
-  assert.ok(pitchDeg >= 15 && pitchDeg <= 20, `pitch ${pitchDeg}`);
+  assert.ok(Math.abs(snout.params.height / H - 0.32) < 0.005);
+  assert.ok(Math.abs(snout.params.radiusBottom / H - 0.075) < 0.002 && Math.abs(snout.params.radiusTop / H - 0.045) < 0.002);
+  assert.ok(Math.abs(snout.rotation[0] - Math.PI / 2 - bt) < 1e-3); // axis = skull axis, pitched down by the base tilt
+  const front = [head.position[1] + axisY * head.params.radius * head.scale[2], head.position[2] + axisZ * head.params.radius * head.scale[2]];
+  const root = [snout.position[1] - (axisY * snout.params.height) / 2, snout.position[2] - (axisZ * snout.params.height) / 2];
+  assert.ok(Math.hypot(root[0] as number - (front[0] as number), root[1] as number - (front[1] as number)) < 0.1 * H, 'snout starts at the front of the skull');
+  assert.ok(snout.position[1] <= head.position[1] && snout.position[2] > head.position[2]); // forward, not up
   assert.ok(lum(part(s.parts, 'snout-tip').color) < 40);
+  // Crest: three cones on the rear-upper skull, behind its centre, in a head colour (never the complementary accent).
   const crest = s.parts.filter((p) => p.name.startsWith('crest-'));
   assert.equal(crest.length, 3);
   assert.deepEqual(crest.map((c) => c.kind), ['cone', 'cone', 'cone']);
   [0.05, 0.08, 0.06].forEach((r, i) => assert.ok(Math.abs((crest[i] as ScenePart).params.height / H - r) < 0.002));
-  const head = part(s.parts, 'head');
-  assert.ok(crest.every((c) => c.position[2] < head.position[2])); // toward the back of the head
-  for (const e of ['eye-left', 'eye-right']) assert.ok(Math.abs(part(s.parts, e).position[0]) > 0.6 * head.params.radius); // on the sides
+  assert.ok(crest.every((c) => c.position[2] < head.position[2] && c.position[1] > head.position[1] - 0.1 * head.params.radius));
+  assert.ok(crest.every((c) => c.color === head.color || c.color === part(s.parts, 'snout').color));
+  // Eyes: small (diameter 0.055 H), on the sides, ahead of the skull centre.
+  for (const e of ['eye-left', 'eye-right']) {
+    const eye = part(s.parts, e);
+    assert.ok(Math.abs((2 * eye.params.radius) / H - 0.055) < 0.002);
+    assert.ok(Math.abs(eye.position[0]) > 0.6 * head.params.radius);
+  }
+  assert.ok(part(s.parts, 'eye-left').position[0] < 0 && part(s.parts, 'eye-right').position[0] > 0);
   assert.equal(s.headGroup.pivot.length, 3);
+  // Neck ends at the rear-lower skull, behind the skull centre and below it.
+  const pts = part(s.parts, 'neck').points as Vec3[];
+  const end = pts[3] as Vec3;
+  assert.ok(end[2] < head.position[2] && end[1] < head.position[1]);
+});
+
+test('base tilt composes with the wilt droop for every family without breaking the description', () => {
+  for (const f of ['Syngnathidae', 'Mammalia', 'Aves', 'Zzz']) {
+    const fresh = withFamily(f, 'fresh');
+    const wilted = withFamily(f, 'stale');
+    assert.equal(wilted.headGroup.baseTilt, fresh.headGroup.baseTilt);
+    assert.ok(Math.abs(wilted.headGroup.tilt - 0.49) < 1e-9);
+    assert.ok(wilted.headGroup.baseTilt + wilted.headGroup.tilt < Math.PI / 2);
+    assert.equal(wilted.parts.length, fresh.parts.filter((p) => !p.name.startsWith('ripple-')).length);
+    assert.ok(JSON.stringify(wilted).indexOf('null') === -1 || wilted.wilt !== null);
+    assert.ok(fresh.parts.every((p) => p.position.every(Number.isFinite) && p.scale.every(Number.isFinite) && p.rotation.every(Number.isFinite)));
+  }
+  for (const f of ['Mammalia', 'Aves']) {
+    const s = withFamily(f);
+    assert.ok(s.headGroup.baseTilt > 0 && s.headGroup.baseTilt < 0.26);
+    assert.ok(part(s.parts, 'head').scale[2] > 1);
+  }
+  assert.equal(withFamily('Zzz').headGroup.baseTilt, 0);
 });
 
 test('posture factors on body scale', () => {

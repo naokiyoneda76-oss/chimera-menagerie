@@ -35,8 +35,9 @@ export interface WiltDescription {
 export interface SceneDescription {
   wilted: boolean;
   // Pivot at the neck base (world). Head parts are positioned relative to it.
-  // tilt is a rotation about the x axis (positive = forward, toward the viewer).
-  headGroup: { pivot: Vec3; tilt: number };
+  // tilt is the wilt droop, a rotation about the x axis (positive = forward, toward the viewer).
+  // baseTilt is the resting downward pitch of the head's long axis (radians), already baked into the head parts.
+  headGroup: { pivot: Vec3; tilt: number; baseTilt: number };
   // null when fresh.
   wilt: WiltDescription | null;
   parts: ScenePart[];
@@ -57,14 +58,33 @@ export const BREATHE_FRESH = { periodSeconds: 2.5, amplitude: 0.02 } as const;
 export const BREATHE_WILTED = { periodSeconds: 4.5, amplitude: 0.005 } as const;
 
 export const HEAD_WIDTH_RATIO = 0.51; // head width / body width
-export const NECK_RADIUS_RATIO = 0.11; // of body height
+export const NECK_RADIUS_RATIO = 0.1; // of body height
 export const NECK_ROOT_SINK = 0.06; // neck base sits this fraction of body height inside the body top
 export const EGG_TOP_TAPER = 0.14;
 export const EGG_BOTTOM_FULL = 0.06;
-export const SNOUT_LENGTH_RATIO = 0.27; // of body height
-export const SNOUT_ROOT_RADIUS_RATIO = 0.09;
-export const SNOUT_TIP_RADIUS_RATIO = 0.055;
-export const SNOUT_PITCH_RAD = (17.5 * Math.PI) / 180; // below horizontal
+export const SNOUT_LENGTH_RATIO = 0.32; // of body height
+export const SNOUT_ROOT_RADIUS_RATIO = 0.075;
+export const SNOUT_TIP_RADIUS_RATIO = 0.045;
+export const EYE_RADIUS_RATIO = 0.0275; // eye diameter 0.055 of body height
+export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
+export const SEAHORSE_BASE_TILT_RAD = (20 * Math.PI) / 180; // long axis points this far below horizontal
+const CREST_LEAN_RAD = 0.2;
+// Top of the head (crest included) above the neck length, in head radii. Used for the fixed framing.
+const HEAD_EXTENT_HR = 2.4;
+
+interface HeadShape {
+  stretch: number; // skull length / width
+  tilt: number; // downward pitch of the skull long axis
+  conn: readonly [number, number]; // neck connection (y, z) in skull-local head radii
+  endY: number; // neck end height above neckLen, head radii
+  endZ: number; // neck end forward offset, head radii
+}
+const DEFAULT_HEAD_SHAPE: HeadShape = { stretch: 1, tilt: 0, conn: [-0.7, 0], endY: 0.3, endZ: 0.03 };
+const HEAD_SHAPES: Record<string, HeadShape> = {
+  Syngnathidae: { stretch: SKULL_STRETCH, tilt: SEAHORSE_BASE_TILT_RAD, conn: [-0.5, -1.08], endY: 1.0, endZ: 0.5 },
+  Mammalia: { stretch: 1.15, tilt: 0.12, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
+  Aves: { stretch: 1.12, tilt: 0.14, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
+};
 export const CREST_HEIGHT_RATIO = [0.05, 0.08, 0.06] as const;
 
 // Ripple count by earthquake strength (aura.size, 0.3 to 1): below 0.35 none, then 1, 2, 3.
@@ -180,77 +200,111 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
     color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
   });
 
-  // Head parts are relative to the neck base (headGroup.pivot).
-  const hc: Vec3 = v3(0, neckLen + hr, 0); // head centre
-  const onHead = (x: number, y: number, z: number): Vec3 => v3(hc[0] + x * hr, hc[1] + y * hr, hc[2] + z * hr);
+  // Head parts are relative to the neck base (headGroup.pivot). The head set (skull, snout, eyes, crest)
+  // is built in a skull frame whose long axis is z, then tilted down by the family's base tilt about the
+  // skull centre. The positions and rotations below already include that base tilt; the wilt droop is
+  // applied on top of it by the head group.
+  const shape = (Object.hasOwn(HEAD_SHAPES, model.headFamily) ? HEAD_SHAPES[model.headFamily] : undefined) ?? DEFAULT_HEAD_SHAPE;
+  const bt = r4(shape.tilt); // rounded so the description and part rotations agree exactly
+  const cb = Math.cos(bt);
+  const sb = Math.sin(bt);
+  const stretch = shape.stretch;
+  const endY = neckLen + shape.endY * hr;
+  const endZ = shape.endZ * hr;
+  // Skull centre: placed so the neck end (endY, endZ) coincides with the skull connection point.
+  const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
+  // Skull-local (x, y, z) in absolute units to the head-group frame (tilted about x).
+  const at = (x: number, y: number, z: number): Vec3 => v3(hc[0] + x, hc[1] + y * cb - z * sb, hc[2] + y * sb + z * cb);
+  const axis = [0, -sb, cb] as const; // skull long axis, pointing forward and down
+  const along = (from: Vec3, d: number): Vec3 => v3(from[0], from[1] + axis[1] * d, from[2] + axis[2] * d);
+  const skullRot = v3(bt, 0, 0);
+  const axisRot = v3(Math.PI / 2 + bt, 0, 0); // cylinders and cones: their +y axis follows the skull axis
   const head3 = { group: 'head' as const };
 
+  // Curved neck: four points, base at the pivot, rising and arcing forward (light S), ending at the rear-lower skull.
   add({
     kind: 'tube', name: 'neck', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(body.secondary),
     params: { radius: r4(NECK_RADIUS_RATIO * H) }, group: 'head',
-    points: [v3(0, 0, 0), v3(0, neckLen * 0.4, 0.05 * hr), v3(0, neckLen * 0.8, 0.07 * hr), v3(0, neckLen + 0.3 * hr, 0.03 * hr)],
+    points: [v3(0, 0, 0), v3(0, endY * 0.4, -0.1 * endZ), v3(0, endY * 0.75, 0.3 * endZ), v3(0, endY, endZ)],
   });
   add({
-    kind: 'sphere', name: 'head', position: hc, scale: v3(1, 1, 1), rotation: v3(0, 0, 0),
+    kind: 'sphere', name: 'head', position: hc, scale: v3(1, 1, stretch), rotation: skullRot,
     color: col(head.primary), params: { radius: r4(hr) }, ...head3,
   });
 
-  // Eyes on the head sides. Wilt flattens the eye itself (eyelid closed 65%).
+  // Eyes on the skull sides, on the snout-root line, a little ahead of the skull centre.
+  const eyeY = 0.05;
+  const eyeZ = 0.25 * stretch;
+  const eyeX = 0.97 * Math.sqrt(1 - eyeY * eyeY - (eyeZ / stretch) ** 2);
   for (const side of [-1, 1]) {
     add({
-      kind: 'sphere', name: side < 0 ? 'eye-left' : 'eye-right', position: onHead(side * 0.84, 0.14, 0.48),
-      scale: v3(1, wilted ? WILT_EYE_SCALE_Y : 1, 1), rotation: v3(0, 0, 0),
-      color: col(EYE_COLOR), params: { radius: r4(hr * 0.17) }, ...head3,
+      kind: 'sphere', name: side < 0 ? 'eye-left' : 'eye-right', position: at(side * eyeX * hr, eyeY * hr, eyeZ * hr),
+      scale: v3(1, wilted ? WILT_EYE_SCALE_Y : 1, 1), rotation: skullRot,
+      color: col(EYE_COLOR), params: { radius: r4(EYE_RADIUS_RATIO * H) }, ...head3,
     });
   }
 
   switch (model.headFamily) {
     case 'Syngnathidae': {
-      const len = SNOUT_LENGTH_RATIO * H;
-      const dir = [0, -Math.sin(SNOUT_PITCH_RAD), Math.cos(SNOUT_PITCH_RAD)] as const;
-      const root = onHead(0, -0.1, 0.9);
+      // Cheek and jaw: a smaller ellipsoid in the same material, overlapping the rear-lower skull (declared contact).
       add({
-        kind: 'cylinder', name: 'snout',
-        position: v3(root[0], root[1] + (dir[1] * len) / 2, root[2] + (dir[2] * len) / 2), scale: v3(1, 1, 1),
-        rotation: v3(Math.PI / 2 + SNOUT_PITCH_RAD, 0, 0), // forward, pitched down
+        kind: 'sphere', name: 'cheek', position: at(0, -0.5 * hr, -0.55 * hr), scale: v3(1, 0.9, 1.25), rotation: skullRot,
+        color: col(head.primary), params: { radius: r4(0.62 * hr) }, ...head3,
+      });
+      // Snout continues the skull axis from the front end.
+      const len = SNOUT_LENGTH_RATIO * H;
+      const root = at(0, 0, (stretch - 0.06) * hr);
+      const mid = along(root, len / 2);
+      add({
+        kind: 'cylinder', name: 'snout', position: mid, scale: v3(1, 1, 1), rotation: axisRot,
         color: col(head.secondary),
         params: { radiusTop: r4(SNOUT_TIP_RADIUS_RATIO * H), radiusBottom: r4(SNOUT_ROOT_RADIUS_RATIO * H), height: r4(len) },
         ...head3,
       });
+      // Dark tip disc, nearly flush with the snout end (a closed cap cannot be hollowed without extra geometry).
+      const tip = along(root, len - 0.003 * H);
       add({
-        kind: 'cylinder', name: 'snout-tip',
-        position: v3(root[0], root[1] + dir[1] * (len + 0.004 * H), root[2] + dir[2] * (len + 0.004 * H)), scale: v3(1, 1, 1),
-        rotation: v3(Math.PI / 2 + SNOUT_PITCH_RAD, 0, 0), color: col(EYE_COLOR),
+        kind: 'cylinder', name: 'snout-tip', position: tip, scale: v3(1, 1, 1), rotation: axisRot, color: col(EYE_COLOR),
         params: { radiusTop: r4(SNOUT_TIP_RADIUS_RATIO * H * 0.7), radiusBottom: r4(SNOUT_TIP_RADIUS_RATIO * H * 0.7), height: r4(0.008 * H) },
         ...head3,
       });
-      // Three crest cones toward the back of the head, along its top.
+      // Three crest cones on the rear-upper skull, leaning back, bases buried in the skull.
       CREST_HEIGHT_RATIO.forEach((ratio, i) => {
-        const nz = -(0.15 + 0.3 * i); // surface normal z (unit head)
-        const ny = Math.sqrt(1 - nz * nz);
+        const theta = ((40 + 18 * i) * Math.PI) / 180; // from straight up toward the back
+        const py = Math.cos(theta) * hr;
+        const pz = -Math.sin(theta) * stretch * hr;
+        const nl = Math.hypot(Math.cos(theta), Math.sin(theta) / stretch);
+        const alpha = Math.atan2(Math.sin(theta) / stretch / nl, Math.cos(theta) / nl) + CREST_LEAN_RAD; // lean from +y toward -z
         const h = ratio * H;
+        const c = at(0, py + Math.cos(alpha) * 0.3 * h, pz - Math.sin(alpha) * 0.3 * h);
         add({
-          kind: 'cone', name: `crest-${i}`,
-          position: v3(hc[0], hc[1] + ny * (hr * 0.96) + (ny * h) / 2, hc[2] + nz * (hr * 0.96) + (nz * h) / 2), scale: v3(1, 1, 1),
-          rotation: v3(Math.asin(nz), 0, 0), color: col(head.accent), params: { radius: r4(0.03 * H), height: r4(h) }, ...head3,
+          kind: 'cone', name: `crest-${i}`, position: c, scale: v3(1, 1, 1), rotation: v3(bt - alpha, 0, 0),
+          color: col(head.secondary), params: { radius: r4(0.03 * H), height: r4(h) }, ...head3,
         });
       });
       break;
     }
     case 'Mammalia':
+      add({
+        kind: 'sphere', name: 'muzzle', position: at(0, -0.2 * hr, (stretch - 0.2) * hr), scale: v3(1, 0.8, 1.2), rotation: skullRot,
+        color: col(head.secondary), params: { radius: r4(0.4 * hr) }, ...head3,
+      });
       for (const side of [-1, 1]) {
         add({
-          kind: 'cone', name: side < 0 ? 'ear-left' : 'ear-right', position: onHead(side * 0.62, 0.86, -0.05), scale: v3(1, 1, 1),
-          rotation: v3(0, 0, -side * 0.35), color: col(head.secondary), params: { radius: r4(hr * 0.3), height: r4(hr * 0.6) }, ...head3,
+          kind: 'cone', name: side < 0 ? 'ear-left' : 'ear-right', position: at(side * 0.62 * hr, 0.86 * hr, -0.05 * hr), scale: v3(1, 1, 1),
+          rotation: v3(bt, 0, -side * 0.35), color: col(head.secondary), params: { radius: r4(hr * 0.3), height: r4(hr * 0.6) }, ...head3,
         });
       }
       break;
-    case 'Aves':
+    case 'Aves': {
+      // Beak along the tilted skull axis.
+      const root = at(0, -0.05 * hr, (stretch - 0.1) * hr);
       add({
-        kind: 'cone', name: 'beak', position: onHead(0, -0.08, 1.1), scale: v3(1, 1, 1),
-        rotation: v3(Math.PI / 2, 0, 0), color: col(head.accent), params: { radius: r4(hr * 0.25), height: r4(hr * 0.6) }, ...head3,
+        kind: 'cone', name: 'beak', position: along(root, 0.3 * hr), scale: v3(1, 1, 1),
+        rotation: axisRot, color: col(head.accent), params: { radius: r4(hr * 0.25), height: r4(hr * 0.6) }, ...head3,
       });
       break;
+    }
     default:
       break; // generic head and eyes only
   }
@@ -290,7 +344,7 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
     const color = mixHex(RIPPLE_COLD, RIPPLE_HOT, clamp01(a.colorHeat));
     const rawOuter = (i: number): number => (1.25 + 0.9 * a.size) * (1 + 0.42 * i) * model.bulk;
     const nom = layout(model, false);
-    const maxOuter = (RIPPLE_STAGE_FRACTION * (nom.pivotY + nom.neckLen + 2 * nom.hr)) / STAGE_FILL / 2;
+    const maxOuter = (RIPPLE_STAGE_FRACTION * (nom.pivotY + nom.neckLen + HEAD_EXTENT_HR * nom.hr)) / STAGE_FILL / 2;
     const fit = count > 0 ? Math.min(1, maxOuter / rawOuter(count - 1)) : 1;
     for (let i = 0; i < count; i++) {
       const outer = rawOuter(i) * fit;
@@ -306,7 +360,7 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
   const nominal = layout(model, false);
   return {
     wilted,
-    headGroup: { pivot, tilt },
+    headGroup: { pivot, tilt, baseTilt: r4(bt) },
     wilt: wilted
       ? {
           saturationMult: WILT_SATURATION_MULT, lightnessDelta: WILT_LIGHTNESS_DELTA, lightnessFloor: WILT_LIGHTNESS_FLOOR,
@@ -316,6 +370,6 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
     parts,
     breathe: wilted ? { ...BREATHE_WILTED } : { ...BREATHE_FRESH },
     tremorAmplitude: tremorAmplitude(model, health),
-    framing: { height: r4(nominal.pivotY + nominal.neckLen + 2 * nominal.hr) },
+    framing: { height: r4(nominal.pivotY + nominal.neckLen + HEAD_EXTENT_HR * nominal.hr) },
   };
 }
