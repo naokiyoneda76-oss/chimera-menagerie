@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
-import { buildScene, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
+import { buildScene, headShade, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -192,9 +192,10 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   const H = 2 * part(s.parts, 'body').scale[1];
   const head = part(s.parts, 'head');
   const bt = s.headGroup.baseTilt;
-  // Skull: non-uniform scale (long axis z) and the base tilt, 0.26 to 0.44 rad (about 15 to 25 degrees).
+  // Skull: non-uniform scale (long axis z) and the base tilt, 12 degrees (L41), allowed 0.15 to 0.30 rad.
   assert.ok(head.scale[2] / head.scale[0] > 1.3 && head.scale[0] === head.scale[1], `skull scale ${head.scale}`);
-  assert.ok(bt >= 0.26 && bt <= 0.44, `base tilt ${bt}`);
+  assert.ok(bt >= 0.15 && bt <= 0.30, `base tilt ${bt}`);
+  assert.ok(Math.abs(bt - (12 * Math.PI) / 180) < 1e-3);
   assert.equal(s.wilted, false);
   assert.equal(s.headGroup.tilt, 0);
   assert.deepEqual(head.rotation, [bt, 0, 0]);
@@ -230,11 +231,11 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   const kr = crest.map((c) => c.params.radius / H);
   assert.ok(new Set(kr.map((k) => k.toFixed(3))).size === 3 && Math.max(...kr) > 1.4 * Math.min(...kr), `knob sizes ${kr}`);
   assert.ok(crest.every((c) => c.position[2] < head.position[2] && c.position[1] > head.position[1] - 0.1 * head.params.radius));
-  // Palette (L40): skull, cheek and snout use head primary, crest knobs and stems use head secondary.
+  // Palette (L41): skull, cheek and snout use head primary, crest knobs and stems use a darker shade of head primary.
   const hp = base().palettes.head;
   assert.equal(head.color, hp.primary);
   assert.equal(part(s.parts, 'snout').color, hp.primary);
-  assert.ok([...crest, ...stems].every((c) => c.color === hp.secondary));
+  assert.ok([...crest, ...stems].every((c) => c.color === headShade(hp.primary)));
   // Eyes: diameter 0.055 H to 0.07 H, on the sides, mid height and above the snout root, ahead of the skull centre.
   for (const e of ['eye-left', 'eye-right']) {
     const eye = part(s.parts, e);
@@ -323,11 +324,16 @@ test('palette: snout and crest are drawn with the head palette, not the body pal
   const { primary, secondary } = m.palettes.head;
   assert.equal(part(s.parts, 'head').color, primary);
   assert.equal(part(s.parts, 'snout').color, primary);
-  for (const n of ['crest-0', 'crest-1', 'crest-2']) assert.equal(part(s.parts, n).color, secondary);
+  for (const n of ['crest-0', 'crest-1', 'crest-2']) assert.equal(part(s.parts, n).color, headShade(primary));
+  assert.notEqual(secondary, headShade(primary));
+  // The shade is a primary-derived colour: same hue, lower lightness.
+  const [h0, , l0] = hsl(primary);
+  const [h1, , l1] = hsl(headShade(primary));
+  assert.ok(l1 < l0 - 0.05 && Math.min(Math.abs(h1 - h0), 360 - Math.abs(h1 - h0)) < 8, `shade ${headShade(primary)} of ${primary}`);
   assert.ok(s.parts.filter((p) => p.name.startsWith('crest') || p.name === 'snout').every((p) => !Object.values(m.palettes.body).includes(p.color)));
 });
 
-test('neck: forward arc and 3 to 4 segment rings along the tangent in head secondary', () => {
+test('neck: forward arc and 3 to 4 segment rings along the tangent with a darker shade of head primary', () => {
   const m = base();
   const s = buildScene({ ...m, headFamily: 'Syngnathidae' }, 'fresh');
   const pts = part(s.parts, 'neck').points as Vec3[];
@@ -342,7 +348,7 @@ test('neck: forward arc and 3 to 4 segment rings along the tangent in head secon
   for (const r of rings) {
     assert.equal(r.kind, 'cylinder');
     assert.equal(r.group, 'head');
-    assert.equal(r.color, m.palettes.head.secondary);
+    assert.equal(r.color, headShade(m.palettes.head.primary));
     assert.ok(r.params.radiusTop > nr && r.params.height < r.params.radiusTop, 'flat disc wider than the neck');
     const [, y, z] = r.position;
     assert.ok(y > 0 && z > 0 && y < (pts[3] as Vec3)[1] && z < (pts[3] as Vec3)[2] + 1e-3);
@@ -395,9 +401,34 @@ test('Cephalopoda is an alias of Octopodidae: octopus mantle part, same as the f
   assert.deepEqual(c, o);
 });
 
+test('octopus head: 4 arm tubes arc down and forward from the head base in head primary, plus a side siphon cone', () => {
+  for (const f of ['Octopodidae', 'Cephalopoda']) {
+    const m = { ...base(), headFamily: f };
+    const s = buildScene(m, 'fresh');
+    const hr = part(s.parts, 'head').params.radius;
+    const arms = s.parts.filter((p) => /^arm-\d$/.test(p.name));
+    assert.equal(arms.length, 4);
+    for (const a of arms) {
+      const pts = a.points as Vec3[];
+      assert.equal(a.kind, 'tube');
+      assert.equal(a.group, 'head');
+      assert.equal(a.color, m.palettes.head.primary);
+      assert.ok(pts.length >= 3);
+      assert.ok(pts.every((q, i) => i === 0 || (q[1] < (pts[i - 1] as Vec3)[1] && q[2] > (pts[i - 1] as Vec3)[2])), 'arm goes down and forward');
+      assert.ok(a.params.radius < 0.3 * hr);
+    }
+    assert.equal(new Set(arms.map((a) => (a.points as Vec3[])[3]![0])).size, 4, 'arms are spread sideways');
+    const siphon = part(s.parts, 'siphon');
+    assert.equal(siphon.kind, 'cone');
+    assert.ok(Math.abs(siphon.position[0]) > 0.7 * hr, 'siphon on the side');
+    assert.ok(s.parts.some((p) => p.name === 'mantle'));
+  }
+  assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name === 'siphon'));
+});
+
 test('Osaka-style species record (klass Cephalopoda, family Octopodidae) generates a model with octopus parts', () => {
   const sp = { ...slices.species, values: { ...slices.species.values, canonicalName: 'Octopus vulgaris', klass: 'Cephalopoda', family: 'Octopodidae', genus: 'Octopus' } };
   const m = generateCreature({ ...slices, species: sp }, tokyo);
-  assert.equal(m.headFamily, 'Cephalopoda'); // headFamilyOf prefers klass
+  assert.equal(m.headFamily, 'Octopodidae'); // headFamilyOf prefers a known family key
   assert.ok(buildScene(m, 'fresh').parts.some((p) => p.name === 'mantle'));
 });
