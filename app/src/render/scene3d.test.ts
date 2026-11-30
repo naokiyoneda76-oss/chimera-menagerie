@@ -493,8 +493,8 @@ test('L42 genus micro-features are deterministic and keep the framing health-ind
 test('L43 lighting: fill and ambient are strong, key stays the PCFSoft shadow caster, the description is stable', () => {
   const s = buildScene(base(), 'fresh');
   assert.deepEqual(s.lighting, LIGHTING);
-  assert.ok(s.lighting.fill.intensity >= 1.5, 'frontal fill raised from 0.7');
-  assert.ok(s.lighting.ambient.intensity >= 1.2, 'ambient raised from 0.8');
+  assert.ok(s.lighting.fill.intensity >= 1.2, 'frontal fill raised from 0.7');
+  assert.ok(s.lighting.ambient.intensity >= 1.0, 'ambient raised from 0.8');
   assert.ok(s.lighting.fill.intensity > s.lighting.rim.intensity);
   assert.ok(s.lighting.fill.position[2] > 0, 'fill lights the front (+z, toward the viewer)');
   assert.equal(s.lighting.key.shadow, 'PCFSoft');
@@ -565,7 +565,7 @@ test('L45 octopus arms: 6 around the base, outward then down, varied length and 
   // placement: front-left, front-right, left-outer, right-outer, back-left, back-right
   const [fl, fr, lo, ro, bl, br] = az as [number, number, number, number, number, number];
   assert.ok(fl < 0 && fl > -80 && fr > 0 && fr < 80, 'front pair in front, left and right');
-  assert.ok(lo < -80 && ro > 80, 'outer pair to the sides');
+  assert.ok(lo < -60 && lo > -100 && ro > 60 && ro < 100, 'outer pair on the front side (L48: phi +-75)');
   assert.ok(bl < -110 && br > 110, 'back pair behind, left and right');
   assert.equal(new Set(az.map((x) => Math.round(x))).size, 6, 'six distinct directions');
 });
@@ -611,7 +611,7 @@ test('L47 lighting: neutral colours, shadow intensity 0.55, higher key, intensit
   assert.equal(L.rim.color, '#d9e4d2');
   assert.equal(L.ambient.sky, '#e6e9e2');
   assert.equal(L.ambient.ground, '#2a3324');
-  assert.deepEqual([L.key.intensity, L.fill.intensity, L.rim.intensity, L.ambient.intensity], [1.7, 1.6, 0.9, 1.35]);
+  assert.deepEqual([L.key.intensity, L.fill.intensity, L.rim.intensity, L.ambient.intensity], [1.85, 1.25, 0.9, 1.0]);
   assert.equal(L.key.shadowIntensity, 0.55);
   assert.equal(L.key.shadowRadius, 10);
   assert.deepEqual(L.key.position, [-2.5, 6.5, 3.5]);
@@ -622,11 +622,11 @@ test('L47 lighting: neutral colours, shadow intensity 0.55, higher key, intensit
   assert.ok(src.includes('key.shadow.intensity = L.key.shadowIntensity'), 'renderer applies the shadow intensity');
 });
 
-test('L45 lighting: shadow radius 10, key 1.7, ambient 1.35', () => {
+test('L48 lighting: shadow radius 10, key 1.85, ambient 1.0', () => {
   const s = buildScene(base(), 'fresh');
   assert.equal(s.lighting.key.shadowRadius, 10);
-  assert.equal(s.lighting.key.intensity, 1.7);
-  assert.equal(s.lighting.ambient.intensity, 1.35);
+  assert.equal(s.lighting.key.intensity, 1.85);
+  assert.equal(s.lighting.ambient.intensity, 1.0);
   assert.equal(s.lighting.key.shadow, 'PCFSoft');
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('key.shadow.radius = L.key.shadowRadius'), 'renderer applies the description value');
