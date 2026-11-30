@@ -26,7 +26,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 1.3. The system SHALL NOT fetch live data on load or on city change; live fetching happens only via the Feed action (REQ-8).
 
-1.4. The UI SHALL make clear the creature was born from a recorded snapshot, showing the recording date (from `manifest.json` `fetchedAtUtc`) and that feeding it live data revives it. Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown.
+1.4. The UI SHALL make clear the creature was born from a recorded snapshot, showing the recording date (from `manifest.json` `fetchedAtUtc`) and that feeding it live data revives it. Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
 
 1.5. The snapshot bundle SHALL be imported from `app/src/data/snapshots/` into the build, so after the page has loaded the initial creature needs no network request.
 
@@ -128,7 +128,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 5.6. Determinism is defined over the pair (feed values, city identity): identical pairs SHALL produce byte-identical SVG.
 
-5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3, with the guarantee scoped in four layers: (1) CreatureModel fields — each part's model fields are computed only from its own feed's seed; (2) SVG part fragments — under the same health state and the same render conditions, WHEN only the weather values change THEN the aura and head fragments SHALL remain byte-identical, WHEN only the seismic values change THEN the body and head fragments SHALL remain byte-identical, and WHEN only the species values change THEN the body and aura fragments SHALL remain byte-identical; (3) final rendered output — the health state, decided from ALL slices per Contract 1, MAY change the global rendering of every part at once (saturation, droop, aura visibility, animation); that is a health effect, not a leak between feeds, and is outside this guarantee; (4) the specimen ID changes when any feed changes, by design (REQ-5.8), and is not part of this guarantee.
+5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3, with the guarantee scoped in four layers: (1) CreatureModel fields — each part's model fields are computed only from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3; (2) SVG part fragments — under the same health state and the same render conditions, WHEN only the weather values change THEN the aura and head fragments SHALL remain byte-identical, WHEN only the seismic values change THEN the body and head fragments SHALL remain byte-identical, and WHEN only the species values change THEN the body and aura fragments SHALL remain byte-identical; (3) final rendered output — the health state, decided from ALL slices per Contract 1, MAY change the global rendering of every part at once (saturation, droop, aura visibility, animation); that is a health effect, not a leak between feeds, and is outside this guarantee; (4) the specimen ID changes when any feed changes, by design (REQ-5.8), and is not part of this guarantee.
 
 5.8. The integrated seed (a hash of all quantized values) SHALL be used ONLY as the specimen's individual ID string; it SHALL NOT influence shape, color, or any visual property.
 
@@ -168,7 +168,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 7.5. The label SHALL show the reference time of each feed, using the reference-time kinds defined in Contract 1: weather model valid time (observedAtUtc), seismic feed generation time (generatedAtUtc), species resolution time (resolvedAtUtc).
 
-7.6. WHEN a feed's slice is from the snapshot bundle THEN the label SHALL show the bundle recording date (from `manifest.json` `fetchedAtUtc`) for that feed.
+7.6. WHEN a feed's slice is from the snapshot bundle THEN the label SHALL show the bundle recording date (from `manifest.json` `fetchedAtUtc`) for that feed. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
 
 7.7. WHEN a feed's slice is the built-in emergency constant THEN the label SHALL state it is built-in placeholder data, not recorded or live data.
 
@@ -292,7 +292,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 **Acceptance Criteria**:
 
-14.1. WHEN the app first loads THEN the specimen label and the copy next to the Feed button SHALL state that the creature was born from a recorded snapshot and show the recording date (from `manifest.json` `fetchedAtUtc`). Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown.
+14.1. WHEN the app first loads THEN the specimen label and the copy next to the Feed button SHALL state that the creature was born from a recorded snapshot and show the recording date (from `manifest.json` `fetchedAtUtc`). Exception: if no recording could be loaded (every slice is emergency), the copy states the creature was born from built-in placeholder data and no recording date is shown. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
 
 14.2. The UI copy SHALL state that feeding the creature live data revives it.
 

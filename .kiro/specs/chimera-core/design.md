@@ -25,7 +25,7 @@ app/src/
 ├── feeds/
 │   ├── weather.ts         # fetchWeather(city) + normalizeWeather(response)
 │   ├── seismic.ts         # fetchSeismic() + normalizeSeismic(response)
-│   └── species.ts         # resolveSpecies(scientificName) + normalizeSpecies(response)
+│   └── species.ts         # resolveSpecies(scientificName, nowProvider) + normalizeSpecies(response)
 ├── creature/
 │   ├── seed.ts            # deriveWeatherSeed / deriveSeismicSeed / deriveSpeciesSeed (one independent seed per feed) + mulberry32 PRNG
 │   └── generate.ts        # generateCreature(values, city) → CreatureModel
@@ -212,7 +212,8 @@ Normalization rules:
 
 **feeds/species.ts**:
 ```typescript
-async function resolveSpecies(scientificName: string): Promise<SpeciesValues>;
+async function resolveSpecies(scientificName: string, nowProvider: () => string): Promise<SpeciesValues>;
+// Stamps resolvedAtUtc by calling nowProvider() at the moment its own fetch settles (Contract 1 interface rule).
 function normalizeSpecies(response: any): SpeciesValues;
 ```
 
@@ -366,7 +367,7 @@ async function executeFeed(city: CityPreset, bundle: SnapshotBundle, nowProvider
 No rescue branch is needed here: `loadSnapshot` is a total function (it never throws), so a structurally unusable bundle simply yields all-emergency slices with `manifestFetchedAtUtc: null`, which evaluate to 'emergency'.
 
 **executeFeed** (the Feed action, the ONLY live-fetch path):
-1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName)])`.
+1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName, nowProvider)])`. The species fetch is called with the same `nowProvider` passed to `executeFeed`.
 1b. Sample `nowProvider()` exactly once, immediately after the fetch settles; this instant (`sampledNow`) is used for the fallback `loadSnapshot(city, bundle, sampledNow)` call in step 2/2b and for the health evaluation in step 4 (Contract 1: applied results are evaluated at completion time).
 2. For each feed independently, resolve per Contract 1's partial-failure rule:
    - Fulfilled → build slice with `source: 'live'`, `referenceTimeUtc` from the fetch (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `values.resolvedAtUtc`, the instant that feed's own fetch completed, recorded by the feed layer when that fetch settled — not the completion time of the whole parallel batch).
@@ -576,7 +577,7 @@ The implementation must satisfy these properties (verified by the hooks and test
 
 **(a) Determinism**: Identical `(slices: FeedSlices, city: CityPreset)` inputs to `generateCreature` → byte-identical `CreatureModel` → byte-identical SVG (when rendered with the same `HealthState`). No `Math.random()` anywhere in generation.
 
-**(b) Per-part independence**: Changing one feed's values leaves the other feeds' parts byte-identical. Example: changing only `slices.weather.values` leaves `model.aura` and `model.headFamily` / `model.displayName` byte-identical. This is the Contract 3 guarantee that each part is generated ONLY from its own feed's seed.
+**(b) Per-part independence**: Changing one feed's values leaves the other feeds' parts byte-identical. Example: changing only `slices.weather.values` leaves `model.aura` and `model.headFamily` / `model.displayName` byte-identical. This is the Contract 3 guarantee that each part is generated ONLY from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3.
 
 **(c) State uniqueness**: For any `FeedSlices` and instant `nowUtc`, `evaluateHealth(slices, nowUtc)` returns exactly one state per Contract 1 (the decision table rules are exhaustive and mutually exclusive).
 
