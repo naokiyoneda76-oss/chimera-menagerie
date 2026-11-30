@@ -3,7 +3,7 @@ import { CareLoopController, type UpdateInfo } from './care/controller.ts'
 import { BUNDLED_SNAPSHOT_BUNDLE } from './care/bundled-snapshot.ts'
 import { CITIES } from './data/cities.ts'
 import { renderSpecimenLabel } from './render/label.ts'
-import { renderSvg } from './render/svg.ts'
+import { mountCreature } from './ui/creature-view.ts'
 import { computeDataAge, firstScreenCopy, type Phase } from './ui/copy.ts'
 import type { Fixture } from './ui/fixture.ts'
 import type { CityPreset, FeedResult, HealthState } from './types.ts'
@@ -73,7 +73,7 @@ function renderCopy(result: FeedResult, evaluatedAtUtc: string, phase: Phase): v
 }
 
 function render(result: FeedResult, info: UpdateInfo, phase: Phase): void {
-  el('stage').innerHTML = renderSvg(result.model, result.health)
+  void mountCreature(el('stage'), result.model, result.health)
   el('label').innerHTML = renderSpecimenLabel(result)
   const badge = el('health-badge')
   badge.textContent = HEALTH_TEXT[result.health]

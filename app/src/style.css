@@ -101,7 +101,8 @@ input {
   justify-content: center;
 }
 
-.stage svg {
+.stage svg,
+.stage canvas {
   width: 100%;
   height: 100%;
   display: block;
