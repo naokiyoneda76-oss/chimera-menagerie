@@ -105,20 +105,49 @@ export const SEAHORSE_ASSEMBLY_SCALE = 1.1;
 export const SEAHORSE_PLATE_COUNT = 6;
 export const SEAHORSE_PLATE_SPACING = 0.04; // along the neck centre line
 export const SEAHORSE_PLATE_TOP_ARC = 0.285; // arc length from P0 to the highest plate
-export const SEAHORSE_SKULL = { c: [0.12, 0.81, 0], r: [0.185, 0.128, 0.12] } as const; // centre and semi-axes (X, Y, Z)
+export const SEAHORSE_SKULL = { c: [0.12, 0.81, 0], r: [0.2, 0.128, 0.12] } as const; // centre and semi-axes (X, Y, Z); L53: X 0.185 to 0.20 so the skull itself runs toward the snout
 export const SEAHORSE_CHEEK = { c: [0.177, 0.735, 0], r: [0.1030, 0.0653, 0.0994] } as const;
-// Crown: tip sphere (X, Y, radius), support base radius and support tip radius, all in H.
-export const SEAHORSE_CROWN: readonly (readonly [number, number, number, number, number])[] = [
-  [0.152, 0.973, 0.0176, 0.03, 0.013],
-  [0.048, 0.975, 0.02, 0.036, 0.014],
-  [-0.058, 0.916, 0.0216, 0.038, 0.015],
-  [-0.1, 0.81, 0.0184, 0.028, 0.013],
+// Crown (L53, v2.14): a low crown of five bumps along the arc from the vertex to the occiput, the rearmost one the largest.
+// Each bump is (angle on the skull ellipse from the front axis in degrees, protrusion of the tip-sphere centre above the surface in H,
+// tip sphere radius, support base radius, support tip radius), all in H.
+export const SEAHORSE_CROWN_SPEC: readonly (readonly [number, number, number, number, number])[] = [
+  [55, 0.030, 0.014, 0.039, 0.011],
+  [80, 0.032, 0.015, 0.044, 0.012],
+  [105, 0.032, 0.015, 0.047, 0.012],
+  [132, 0.034, 0.016, 0.047, 0.012],
+  [160, 0.037, 0.019, 0.052, 0.014],
 ];
+const crownTips = (): readonly (readonly [number, number, number, number, number])[] => {
+  const [c, r] = [SEAHORSE_SKULL.c, SEAHORSE_SKULL.r];
+  const bt = SEAHORSE_SKULL_TILT_RAD;
+  return SEAHORSE_CROWN_SPEC.map(([deg, prot, tr, baseR, tipR]) => {
+    const q = (deg * Math.PI) / 180;
+    const lu = r[0] * Math.cos(q);
+    const lv = r[1] * Math.sin(q);
+    let nu = Math.cos(q) / r[0]; // outward normal of the ellipse, local frame
+    let nv = Math.sin(q) / r[1];
+    const nl = Math.hypot(nu, nv);
+    nu /= nl;
+    nv /= nl;
+    const U = lu + nu * prot;
+    const V = lv + nv * prot;
+    const X = c[0] + U * Math.cos(bt) + V * Math.sin(bt); // same pitch convention as the skull ellipsoid
+    const Y = c[1] - U * Math.sin(bt) + V * Math.cos(bt);
+    return [Math.round(X * 10000) / 10000, Math.round(Y * 10000) / 10000, tr, baseR, tipR] as const;
+  });
+};
+// Tip sphere (X, Y, radius), support base radius and support tip radius, all in H.
+export const SEAHORSE_CROWN: readonly (readonly [number, number, number, number, number])[] = crownTips();
+export const SEAHORSE_CROWN_SHADE = 0.92; // L53: crown lightness multiplier on top of headShade, so it blends into the skull
 export const SEAHORSE_CROWN_BURY = 0.04; // support base depth below the skull surface (L52: 0.03 to 0.04, was 0.025 in the spec)
-export const SEAHORSE_CROWN_PROTRUSION: readonly [number, number] = [0.035, 0.055]; // tip-sphere centre above the skull surface, in H (L52)
+export const SEAHORSE_CROWN_PROTRUSION: readonly [number, number] = [0.025, 0.04]; // tip-sphere centre above the skull surface, in H (L53, was 0.035 to 0.055)
 export const SEAHORSE_MOUTH_Y = 0.77; // mouth axis height at the root, in H
-export const SEAHORSE_MOUTH_EXPOSED = 0.13; // exposed length
-export const SEAHORSE_MOUTH_BURY = 0.035; // root depth inside the skull and cheek
+export const SEAHORSE_MOUTH_EXPOSED = 0.15; // exposed length beyond the muzzle front end (L53: 0.13 to 0.15)
+export const SEAHORSE_MOUTH_BURY = 0.01; // L53: the snout root sits this far inside the muzzle front end (was 0.035 inside the skull)
+// Muzzle (L53): a tapered segment between the skull front and the snout root, in the head primary colour.
+export const SEAHORSE_MUZZLE_LENGTH = 0.06;
+export const SEAHORSE_MUZZLE_BURY = 0.05; // its back end is this deep behind the skull front surface, where the skull is as wide as the muzzle
+export const SEAHORSE_MUZZLE_RADIUS_BACK = 0.08; // blends into the skull cross-section there; the front end is the snout root radius 0.06
 export const SEAHORSE_MOUTH_PROFILE: readonly (readonly [number, number])[] = [[0, 0.06], [0.25, 0.047], [0.5, 0.03], [0.75, 0.032], [1, 0.036]];
 export const SEAHORSE_MOUTH_OPENING = 0.038; // opening diameter in H (L52, was about 0.050)
 export const SEAHORSE_LIP_TUBE = 0.0035; // lip tube radius in H (L52, was 0.005)
@@ -171,6 +200,11 @@ export function headShade(primary: string): string {
   return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
 }
 const HEAD_SHADE_LIGHTNESS = 0.7;
+// L53: the crown is headShade with lightness x0.92, so it blends into the skull.
+export function crownShade(primary: string): string {
+  const [h, s, l] = rgbToHsl(headShade(primary));
+  return hslToRgb(h, s, l * SEAHORSE_CROWN_SHADE);
+}
 const HEAD_TINT_LIGHTNESS = 1.5; // octopus suckers: same hue, lighter (L47: 1.35 to 1.5)
 export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
 export const LEG_FOOT_SQUASH = 0.5; // L45: foot sphere y scale; it rests on the ground (centre at footR x squash)
@@ -387,7 +421,17 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
   const frontAt = (e: { c: readonly number[]; r: readonly number[] }, y: number): number =>
     e.c[0]! + e.r[0]! * Math.sqrt(Math.max(0, 1 - ((y - e.c[1]!) / e.r[1]!) ** 2));
   const surfaceX = Math.max(frontAt(SEAHORSE_SKULL, SEAHORSE_MOUTH_Y), frontAt(SEAHORSE_CHEEK, SEAHORSE_MOUTH_Y));
-  const root: [number, number] = [surfaceX - SEAHORSE_MOUTH_BURY, SEAHORSE_MOUTH_Y];
+  // L53 muzzle: from deep inside the skull (back radius 0.08H) to the snout root (0.06H), one smooth taper in the head primary.
+  const muzzleBack: [number, number] = [surfaceX - SEAHORSE_MUZZLE_BURY, SEAHORSE_MOUTH_Y];
+  const mzAlong = (d: number): [number, number] => [muzzleBack[0] + dir[0] * d, muzzleBack[1] + dir[1] * d];
+  const muzzleFront = mzAlong(SEAHORSE_MUZZLE_LENGTH);
+  add({
+    kind: 'tube', name: 'muzzle', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
+    params: { radius: r4(SEAHORSE_MUZZLE_RADIUS_BACK * H) },
+    radiusProfile: [{ t: 0, radius: r4(SEAHORSE_MUZZLE_RADIUS_BACK * H) }, { t: 1, radius: r4(SEAHORSE_MOUTH_PROFILE[0]![1] * H) }],
+    points: [loc(muzzleBack[0], muzzleBack[1], 0), loc(...mzAlong(SEAHORSE_MUZZLE_LENGTH / 2), 0), loc(muzzleFront[0], muzzleFront[1], 0)], ...head3,
+  });
+  const root: [number, number] = [muzzleFront[0] - dir[0] * SEAHORSE_MOUTH_BURY, muzzleFront[1] - dir[1] * SEAHORSE_MOUTH_BURY];
   const mLen = SEAHORSE_MOUTH_EXPOSED + SEAHORSE_MOUTH_BURY;
   const along = (d: number): [number, number] => [root[0] + dir[0] * d, root[1] + dir[1] * d];
   const tipPt = along(mLen);
@@ -419,7 +463,7 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     params: { radius: r4((oR + SEAHORSE_LIP_TUBE) * H), tube: r4(SEAHORSE_LIP_TUBE * H) }, ...head3,
   });
 
-  // --- Crown: four tapered supports (thick base buried in the skull) ending in tip spheres, vertex to occiput.
+  // --- Crown (L53): five low tapered supports (thick base buried in the skull) ending in tip spheres, vertex to occiput.
   const [sc, sr] = [SEAHORSE_SKULL.c, SEAHORSE_SKULL.r];
   const cs = Math.cos(bt);
   const sn = Math.sin(bt);
@@ -430,7 +474,7 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     const v = dx * sn + dy * cs;
     return (u / sr[0]) ** 2 + (v / sr[1]) ** 2 < 1;
   };
-  const shade = col(headShade(head.primary));
+  const shade = col(crownShade(head.primary));
   SEAHORSE_CROWN.forEach(([X, Y, tr, baseR, tipR], i) => {
     const dl = Math.hypot(X - sc[0], Y - sc[1]);
     const d: [number, number] = [(X - sc[0]) / dl, (Y - sc[1]) / dl]; // from the skull centre toward the tip

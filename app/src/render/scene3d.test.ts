@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_OPENING, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, SUCKER_FACING, headTint, LIGHTING, ARM_TIP_RADIUS_RATIO, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, SUCKER_TIP_ARMS, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, SUCKER_FACING, headTint, LIGHTING, ARM_TIP_RADIUS_RATIO, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, SUCKER_TIP_ARMS, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -225,15 +225,15 @@ test('L51/L52 seahorse: H is the full height, the neck root P0 is at 0.47H insid
   assert.ok(Math.abs(s.framing.height - Math.max(...tops)) / H0 < 0.01, 'framing follows the crown top');
 });
 
-test('L52 pinned constants: skull and cheek radii, cheek centre, crown burial depth and protrusion range', () => {
-  assert.deepEqual(SEAHORSE_SKULL.r, [0.185, 0.128, 0.12]);
+test('L52/L53 pinned constants: skull and cheek radii, cheek centre, crown burial depth and protrusion range (L53: skull X 0.20, protrusion 0.025 to 0.040, 5 bumps)', () => {
+  assert.deepEqual(SEAHORSE_SKULL.r, [0.2, 0.128, 0.12]);
   assert.deepEqual(SEAHORSE_SKULL.c, [0.12, 0.81, 0]);
   assert.deepEqual(SEAHORSE_CHEEK.r, [0.103, 0.0653, 0.0994]);
   assert.ok(Math.abs(SEAHORSE_CHEEK.r[0] / 0.112 - 0.92) < 0.005 && Math.abs(SEAHORSE_CHEEK.r[1] / 0.071 - 0.92) < 0.005 && Math.abs(SEAHORSE_CHEEK.r[2] / 0.108 - 0.92) < 0.005);
   assert.equal(SEAHORSE_CHEEK.c[1], 0.735);
   assert.equal(SEAHORSE_CROWN_BURY, 0.04);
-  assert.deepEqual(SEAHORSE_CROWN_PROTRUSION, [0.035, 0.055]);
-  assert.equal(SEAHORSE_CROWN.length, 4);
+  assert.deepEqual(SEAHORSE_CROWN_PROTRUSION, [0.025, 0.04]);
+  assert.equal(SEAHORSE_CROWN.length, 5);
 });
 
 test('L52 assembly scale: 1.10 about P0, neck control points P0..P3 moved forward by 0.07/0.06/0.04/0.02H, P4 unchanged', () => {
@@ -248,7 +248,7 @@ test('L52 assembly scale: 1.10 about P0, neck control points P0..P3 moved forwar
   const H = seaH();
   const H0 = seaH0();
   // Sizes are 1.10x the spec values: the skull semi-axis in plain H.
-  assert.ok(Math.abs((part(s.parts, 'head').params.radius * part(s.parts, 'head').scale[2]) / H0 - 0.185 * 1.1) < 1e-3);
+  assert.ok(Math.abs((part(s.parts, 'head').params.radius * part(s.parts, 'head').scale[2]) / H0 - 0.2 * 1.1) < 1e-3);
   // Offsets from P0 are 1.10x: the skull centre is (0.12 - 0.07) x 1.1 H ahead of P0.
   assert.ok(Math.abs(part(s.parts, 'head').position[2] / H0 - (0.12 - 0.07) * 1.1) < 1e-3);
   assert.ok(Math.abs(part(s.parts, 'head').position[1] / H0 - (0.81 - 0.47) * 1.1) < 1e-3);
@@ -376,7 +376,7 @@ test('L51 skull and cheek: two overlapping ellipsoids in the same head primary s
   assert.equal(skull.color, hp);
   assert.equal(cheek.color, skull.color, 'same colour slot, so no boundary line');
   const semi = (p: ScenePart): number[] => [p.params.radius * p.scale[2], p.params.radius * p.scale[1], p.params.radius * p.scale[0]].map((v) => v / H);
-  for (const [got, want] of [[semi(skull), [0.185, 0.128, 0.12]], [semi(cheek), [0.1030, 0.0653, 0.0994]]] as const) {
+  for (const [got, want] of [[semi(skull), [0.2, 0.128, 0.12]], [semi(cheek), [0.1030, 0.0653, 0.0994]]] as const) {
     got.forEach((v, i) => assert.ok(Math.abs(v - (want[i] as number)) < 1e-3, `${got} vs ${want}`));
   }
   const sc = spec(s, skull);
@@ -411,7 +411,7 @@ test('L51 skull and cheek: two overlapping ellipsoids in the same head primary s
   assert.ok(nearest + 0.075 >= 0.045, `neck end overlap ${nearest + 0.075}`);
 });
 
-test('L51 mouth: short variable-radius tube, nearly horizontal, 0.13H exposed, wider tip, rounded lip and a dark warm opening 0.025H deep', () => {
+test('L51/L53 mouth: short variable-radius tube, nearly horizontal, 0.15H exposed beyond the muzzle, wider tip, rounded lip and a dark warm opening 0.025H deep', () => {
   const s = SEA();
   const H = seaH(s);
   const hp = base().palettes.head.primary;
@@ -434,19 +434,17 @@ test('L51 mouth: short variable-radius tube, nearly horizontal, 0.13H exposed, w
   assert.equal(SEAHORSE_LIP_TUBE, 0.0035);
   assert.ok(Math.abs((2 * part(s.parts, 'snout-floor').params.radiusTop) / H - 0.038) < 1e-3, 'opening diameter 0.038H');
   assert.ok(part(s.parts, 'snout-lip').params.tube / H < 0.005, 'lip is thinner than before (0.005H)');
-  // Length: 0.13H exposed beyond the front surface of skull and cheek plus 0.035H buried root.
+  // L53: 0.15H exposed beyond the muzzle front end, plus 0.01H of root inside the muzzle.
+  assert.equal(SEAHORSE_MOUTH_EXPOSED, 0.15);
   const length = Math.hypot(tip[1] - root[1], tip[2] - root[2]) / H;
-  assert.ok(Math.abs(length - 0.165) < 2e-3, `length ${length}`);
-  const rootX = (SEAHORSE_NECK[0] as readonly number[])[0]! + root[2] / H; // scene z is spec X, measured from P0
-  const frontSurface = rootX + 0.035;
-  assert.ok(Math.abs((SEAHORSE_NECK[0] as readonly number[])[0]! + tip[2] / H - (frontSurface + 0.13)) < 5e-3, 'exposed length 0.13H');
-  // Root buried in the head: the root point is inside the skull or the cheek.
-  const skull = spec(s, part(s.parts, 'head'));
-  const cheek = spec(s, part(s.parts, 'cheek'));
-  const rY = root[1] / H + 0.47;
-  const inSkull = ((rootX - skull[0]) / 0.185) ** 2 + ((rY - skull[1]) / 0.128) ** 2 < 1;
-  const inCheek = ((rootX - cheek[0]) / 0.103) ** 2 + ((rY - cheek[1]) / 0.0653) ** 2 < 1;
-  assert.ok(inSkull || inCheek, 'root is inside skull or cheek');
+  assert.ok(Math.abs(length - (0.15 + SEAHORSE_MOUTH_BURY)) < 2e-3, `length ${length}`);
+  const P0x = (SEAHORSE_NECK[0] as readonly number[])[0]!;
+  const mz = part(s.parts, 'muzzle');
+  const mzPts = mz.points as Vec3[];
+  const mzFrontX = P0x + (mzPts[mzPts.length - 1] as Vec3)[2] / H;
+  assert.ok(Math.abs(P0x + tip[2] / H - (mzFrontX + 0.15)) < 5e-3, 'exposed length 0.15H beyond the muzzle front end');
+  // The root is buried inside the muzzle (between its ends).
+  assert.ok(P0x + root[2] / H < mzFrontX && P0x + root[2] / H > P0x + (mzPts[0] as Vec3)[2] / H, 'root is inside the muzzle');
   // Opening: lip torus, inner wall and floor in a dark warm colour (head shade, darker, never black), floor 0.025H below the tip.
   const lip = part(s.parts, 'snout-lip');
   assert.equal(lip.kind, 'torus');
@@ -471,14 +469,14 @@ test('L51 mouth: short variable-radius tube, nearly horizontal, 0.13H exposed, w
   assert.ok(lip.params.tube > 0 && lip.params.radius + lip.params.tube <= 0.036 * H, 'lip is rounded and does not exceed the tip radius');
 });
 
-test('L51 crown: 4 tapered supports ending in tip spheres, one at the back of the head, buried and overlapped, in head shade', () => {
+test('L53 crown: 5 low tapered supports ending in small tip spheres along the vertex-to-occiput arc, rearmost largest, buried and overlapped, in the x0.92 head shade', () => {
   const s = SEA();
   const H = seaH(s);
   const hp = base().palettes.head.primary;
   const tips = s.parts.filter((p) => /^crest-\d$/.test(p.name));
   const stems = s.parts.filter((p) => p.name.startsWith('crest-stem-'));
-  assert.equal(tips.length, 4);
-  assert.equal(stems.length, 4);
+  assert.equal(tips.length, 5);
+  assert.equal(stems.length, 5);
   assert.ok(!s.parts.some((p) => p.name.includes('crest') && p.kind === 'cone'));
   const skull = part(s.parts, 'head');
   const skullSpec = spec(s, skull);
@@ -487,8 +485,8 @@ test('L51 crown: 4 tapered supports ending in tip spheres, one at the back of th
     const c = spec(s, tip);
     assert.ok(Math.abs(c[0] - X) < 1e-3 && Math.abs(c[1] - Y) < 1e-3, `tip ${i} centre`);
     assert.ok(Math.abs(tip.params.radius / H - r) < 1e-3, `tip ${i} radius`);
-    // L52: tip sphere radius is 0.8x the v2.12 value, and the tip centre stands 0.035 to 0.055H off the skull surface.
-    assert.ok(Math.abs(r - [0.022, 0.025, 0.027, 0.023][i]! * 0.8) < 1e-4, `tip ${i} is 0.8x v2.12`);
+    // L53: the tip centre stands 0.025 to 0.040H off the skull surface.
+    assert.ok(r <= 0.02, `tip ${i} sphere is small`);
     {
       const bt0 = s.headGroup.baseTilt;
       let near = Infinity;
@@ -499,15 +497,15 @@ test('L51 crown: 4 tapered supports ending in tip spheres, one at the back of th
       }
       assert.ok(near >= SEAHORSE_CROWN_PROTRUSION[0] - 2e-3 && near <= SEAHORSE_CROWN_PROTRUSION[1] + 2e-3, `tip ${i} protrudes ${near}H`);
     }
-    assert.equal(tip.color, headShade(hp));
+    assert.equal(tip.color, crownShade(hp));
     const st = part(s.parts, `crest-stem-${i}`);
     assert.equal(st.kind, 'cylinder');
-    assert.equal(st.color, headShade(hp));
+    assert.equal(st.color, crownShade(hp));
     const rb = st.params.radiusBottom / H;
     const rt = st.params.radiusTop / H;
-    assert.ok(rb >= 0.028 - 1e-3 && rb <= 0.038 + 1e-3, `base radius ${rb}`);
-    assert.ok(rt >= 0.012 - 1e-3 && rt <= 0.016 + 1e-3, `tip radius ${rt}`);
-    assert.ok(rb > 1.4 * rt, 'tapered, not a thin rod');
+    assert.ok(rb >= 0.039 - 1e-3 && rb <= 0.052 + 1e-3, `base radius ${rb} (L53: about 1.3x the L52 0.030 to 0.038)`);
+    assert.ok(rt >= 0.011 - 1e-3 && rt <= 0.014 + 1e-3, `tip radius ${rt}`);
+    assert.ok(rb > 3 * rt, 'tapered, not a thin rod');
     // The support runs along its rotation: tip end at the sphere centre, base end buried in the skull.
     const a = st.rotation[0];
     const half = st.params.height / 2;
@@ -516,7 +514,7 @@ test('L51 crown: 4 tapered supports ending in tip spheres, one at the back of th
     assert.ok(Math.hypot(tipEnd[0]! - tip.position[1], tipEnd[1]! - tip.position[2]) < 2e-3 * H, 'support ends at the sphere centre');
     assert.ok(tip.params.radius / H >= rt + 0.002, 'sphere is larger than the support tip');
     // Sphere and support overlap at least 0.015H (the support end is at the sphere centre, so the overlap is the sphere radius).
-    assert.ok(tip.params.radius / H >= 0.015);
+    assert.ok(tip.params.radius / H >= 0.013); // L53: smaller spheres (was 0.015)
     // Burial: the base end is at least 0.025H below the skull surface.
     const bx = (SEAHORSE_NECK[0] as readonly number[])[0]! + baseEnd[1]! / H;
     const by = baseEnd[0]! / H + 0.47;
@@ -525,17 +523,22 @@ test('L51 crown: 4 tapered supports ending in tip spheres, one at the back of th
     const v = (bx - skullSpec[0]) * Math.sin(bt) + (by - skullSpec[1]) * Math.cos(bt);
     let nearest = Infinity;
     for (let q = 0; q < 2 * Math.PI; q += 0.001) {
-      const lu = 0.185 * Math.cos(q);
+      const lu = 0.2 * Math.cos(q);
       const lv = 0.128 * Math.sin(q);
       nearest = Math.min(nearest, Math.hypot(lu - u, lv - v));
     }
-    assert.ok((u / 0.185) ** 2 + (v / 0.128) ** 2 < 1, `support ${i} base is inside the skull`);
-    assert.ok(nearest >= 0.037, `support ${i} buried ${nearest}`); // L52: 0.04H along the support axis, slightly less to the nearest skull point
+    assert.ok((u / 0.2) ** 2 + (v / 0.128) ** 2 < 1, `support ${i} base is inside the skull`);
+    assert.ok(nearest >= 0.035, `support ${i} buried ${nearest}`); // L52: 0.04H along the support axis, slightly less to the nearest skull point
   });
-  // One of the four sits at the back of the head (occiput): behind the skull centre and at or below mid height.
-  const occiput = tips.filter((t) => spec(s, t)[0] < skullSpec[0] - 0.15 && spec(s, t)[1] <= skullSpec[1] + 0.01);
-  assert.equal(occiput.length, 1);
-  assert.ok(tips.filter((t) => spec(s, t)[1] > 0.9).length >= 3, 'the others run over the top of the head');
+  // Along the arc from the vertex to the occiput: X decreases from tip to tip, the last (rearmost) is the largest and sits behind the skull centre.
+  const xs = tips.map((t) => spec(s, t)[0]);
+  xs.slice(1).forEach((x, i) => assert.ok(x < xs[i]!, 'arc runs front to back'));
+  assert.ok(xs[4]! < skullSpec[0] - 0.15, 'last bump is at the back of the head');
+  const radii = tips.map((t) => t.params.radius);
+  assert.equal(Math.max(...radii), radii[4], 'rearmost tip sphere is the largest');
+  const bases = stems.map((t) => t.params.radiusBottom);
+  assert.equal(Math.max(...bases), bases[4], 'rearmost support is the widest');
+  assert.ok(tips.filter((t) => spec(s, t)[1] > 0.9).length >= 3, 'the first bumps run over the top of the head');
 });
 
 test('L51 eyes: layered eyeball, iris, pupil and highlight; diameter 0.100 to 0.110H; turned 15 to 20 degrees toward the front', () => {
@@ -661,7 +664,7 @@ test('L51 schema: radiusProfile is the only new ScenePart field, the renderer in
   const allowed = new Set(['kind', 'name', 'position', 'scale', 'rotation', 'color', 'opacity', 'params', 'group', 'points', 'radiusProfile']);
   for (const h of HEALTHS) for (const p of SEA(h).parts) for (const k of Object.keys(p)) assert.ok(allowed.has(k), `${p.name} has field ${k}`);
   const withProfile = SEA().parts.filter((p) => p.radiusProfile !== undefined).map((p) => p.name).sort();
-  assert.deepEqual(withProfile, ['neck', 'snout', 'snout-inner']);
+  assert.deepEqual(withProfile, ['muzzle', 'neck', 'snout', 'snout-inner']);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('radiusProfile') && src.includes('radiusAt('), 'renderer reads radiusProfile');
   for (const gone of ['snout-tip', 'neck-band', 'neck-ring']) assert.ok(!SEA().parts.some((p) => p.name.includes(gone)), gone);
@@ -741,8 +744,9 @@ test('palette: snout and crest are drawn with the head palette, not the body pal
   const { primary, secondary } = m.palettes.head;
   assert.equal(part(s.parts, 'head').color, primary);
   assert.equal(part(s.parts, 'snout').color, primary);
-  for (const n of ['crest-0', 'crest-1', 'crest-2']) assert.equal(part(s.parts, n).color, headShade(primary));
+  for (const n of ['crest-0', 'crest-1', 'crest-2', 'crest-3', 'crest-4']) assert.equal(part(s.parts, n).color, crownShade(primary));
   assert.notEqual(secondary, headShade(primary));
+  assert.equal(part(s.parts, 'muzzle').color, primary);
   // The shade is a primary-derived colour: same hue, lower lightness.
   const [h0, , l0] = hsl(primary);
   const [h1, , l1] = hsl(headShade(primary));
@@ -1185,4 +1189,34 @@ test('L47 octopus pose: front arms split left/right, side arms flare wide and cu
       });
     }
   }
+});
+
+test('L53 muzzle: one tapered segment 0.06H long between skull and snout root, head primary, root radius > tip radius, ends meet the skull and the snout without a step', () => {
+  const s = SEA();
+  const H = seaH(s);
+  const hp = base().palettes.head.primary;
+  const mz = part(s.parts, 'muzzle');
+  assert.equal(s.parts.filter((p) => p.name === 'muzzle').length, 1);
+  assert.equal(mz.kind, 'tube');
+  assert.equal(mz.color, hp);
+  assert.equal(SEAHORSE_MUZZLE_LENGTH, 0.06);
+  const pts = mz.points as Vec3[];
+  const len = Math.hypot((pts[2] as Vec3)[1] - (pts[0] as Vec3)[1], (pts[2] as Vec3)[2] - (pts[0] as Vec3)[2]) / H;
+  assert.ok(Math.abs(len - 0.06) < 2e-3, `muzzle length ${len}`);
+  const prof = mz.radiusProfile as { t: number; radius: number }[];
+  assert.ok(prof[0]!.radius > prof[prof.length - 1]!.radius, 'tapers toward the snout');
+  assert.ok(Math.abs(prof[0]!.radius / H - SEAHORSE_MUZZLE_RADIUS_BACK) < 1e-3);
+  const snout = part(s.parts, 'snout');
+  const snoutProf = snout.radiusProfile as { t: number; radius: number }[];
+  assert.ok(Math.abs(prof[prof.length - 1]!.radius - snoutProf[0]!.radius) < 1e-3 * H, 'muzzle front radius equals the snout root radius (0.060H)');
+  assert.ok(Math.abs(snoutProf[0]!.radius / H - 0.06) < 1e-3);
+  // The muzzle front end is the snout root (up to the 0.01H overlap) and the back end lies inside the skull.
+  const skull = spec(s, part(s.parts, 'head'));
+  const backX = (SEAHORSE_NECK[0] as readonly number[])[0]! + (pts[0] as Vec3)[2] / H;
+  const backY = (pts[0] as Vec3)[1] / H + SEAHORSE_NECK_ROOT_Y;
+  assert.ok(((backX - skull[0]) / 0.2) ** 2 + ((backY - skull[1]) / 0.128) ** 2 < 1, 'muzzle back end is inside the skull');
+  const sp = snout.points as Vec3[];
+  assert.ok(Math.abs((sp[0] as Vec3)[2] - (pts[2] as Vec3)[2]) / H < SEAHORSE_MOUTH_BURY + 2e-3);
+  // Wilt keeps the colour rule.
+  assert.equal(part(SEA('wilted').parts, 'muzzle').color, wiltColor(hp));
 });
