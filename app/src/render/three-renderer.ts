@@ -14,7 +14,7 @@ import {
   Mesh,
   MeshStandardMaterial,
   OrthographicCamera,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PlaneGeometry,
   RingGeometry,
   Scene,
@@ -148,7 +148,7 @@ function buildCreature(
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio ?? 1, 2));
   renderer.setSize(size, size, false);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap; // L65: PCFSoft ignores shadow.radius on directional lights in three 0.180
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = SRGBColorSpace;
@@ -224,8 +224,8 @@ function buildCreature(
   key.position.set(...L.key.position).multiplyScalar(unit / 3).add(target);
   key.target.position.copy(target);
   key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
-  key.shadow.radius = L.key.shadowRadius; // L45: 4 to 10, softer penumbra
+  key.shadow.mapSize.set(L.key.shadowMapSize, L.key.shadowMapSize);
+  key.shadow.radius = L.key.shadowRadius; // L45/L65: PCFShadowMap honours the radius
   key.shadow.intensity = L.key.shadowIntensity; // L47: weaker shadow (three 0.180 LightShadow.intensity)
   const reach = unit * 2;
   key.shadow.camera.left = -reach;
