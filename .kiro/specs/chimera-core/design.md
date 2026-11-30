@@ -284,13 +284,13 @@ function renderSvg(model: CreatureModel, health: HealthState): string;
 Wilt rendering responsibility (Contract 3): The SVG renderer owns the wilt shape changes, driven by `health`:
 - If `health === 'stale'` or `health === 'emergency'`:
   - Desaturate palette (blend with grayscale, factor 0.6)
-  - Apply droop as shape changes (drooped limb/ear shapes, slightly shrunk body)
+  - Apply droop as shape changes (drooped limb/ear shapes, slightly shrunk body), applied ON TOP of the natural posture from `model.posture`
   - Remove aura (do not render `model.aura`)
   - Set tremor amplitude to 0
   - Stop idle animation (no breathing transform)
 - If `health === 'fresh'`:
   - Full color palette
-  - Upright posture and limb positions
+  - Natural posture from `model.posture` rendered as-is, and limb positions
   - Render aura if `model.aura` is non-null
   - Apply tremor and idle breathing animations
 
@@ -303,12 +303,13 @@ The function reads `result.manifestFetchedAtUtc`; there is no separate date para
 
 Displays:
 - Creature stitched name: `model.displayName`
+- Escaping rule: every externally sourced string (from GBIF, Open-Meteo or USGS responses or snapshot files, including `scientificName`, `canonicalName`, `genus`, `family` and any `displayName` derived from them) is HTML-escaped before insertion into HTML or SVG markup, OR inserted via `textContent` / DOM text nodes only. This applies to `render/label.ts` and `render/svg.ts`.
 - Feed provenance (per Contract 1 reference time kinds):
   - **Weather**: "model valid time" (observedAtUtc)
   - **Seismic**: "feed generated" (generatedAtUtc)
   - **Species**: for `live` and `snapshot` slices, show the record's `resolvedAtUtc` as the resolution time (phrased as "time since resolution"). For an `emergency` species slice, show NO resolution time and label it "built-in placeholder data"; the slice's `referenceTimeUtc` is never presented as a resolution time.
 - Source state per slice: `live`, `snapshot`, `emergency`. For an emergency slice, the label shows the source state 'emergency' and does NOT present the slice's `referenceTimeUtc` under a reference-time-kind label ("model valid time", "feed generated"): it is a substitution instant, not a model valid time or feed generation time.
-- Guard note: when the displayed health is worse than the slices' ages alone would imply (the monotonic guard is holding the state), the label or indicator adds a short note that the creature stays wilted until the next Feed. This is the fourth explanation branch of REQ-14.2: when the health is stale ONLY because the guard is holding a demotion (e.g. the clock was corrected back and has since returned to normal, so no slice is old, failed, or currently in the future), the copy states that the creature stays wilted until the next successful Feed, and it does NOT blame old data, a failure, or the clock.
+- Guard note: when the displayed health is worse than the slices' ages alone would imply (the monotonic guard is holding the state), the label or indicator adds a short note that the creature stays wilted until the next Feed. This is the fourth explanation branch of REQ-14.2: when the health is stale ONLY because the guard is holding a demotion (e.g. the clock was corrected back and has since returned to normal, so no slice is old, failed, or more than 5 minutes in the future (an INVALID future time); branch (d) is selected whenever the candidate health computed from the current slices is fresh but the displayed health is stale, i.e. the demotion is held only by the monotonic guard, regardless of which earlier event caused the demotion), the copy states that the creature stays wilted until the next successful Feed, and it does NOT blame old data, a failure, or the clock.
 - For snapshot: show recording date (`result.manifestFetchedAtUtc`). When `manifestFetchedAtUtc` is null, the label states that the recording date is unavailable and shows no date.
 - For emergency: label as "built-in placeholder data"
 
@@ -517,14 +518,14 @@ The quantized values are combined using FNV-1a hash to produce a single u32 seed
 
 WHEN `health === 'stale'` OR `health === 'emergency'`:
 - Desaturate palette (blend with grayscale, factor ~0.6).
-- Apply droop: drooped ears and limbs (shape changes: ear tips angled down, limb joints bent), body scale reduced to 0.9.
+- Apply droop: drooped ears and limbs (shape changes: ear tips angled down, limb joints bent), body scale reduced to 0.9, applied ON TOP of the natural posture from `model.posture`.
 - Remove aura (do not render `model.aura` even if non-null).
 - Set tremor amplitude to 0 (no seismic-driven motion).
 - Stop idle animation (no breathing transform).
 
 WHEN `health === 'fresh'`:
 - Full color palettes from `model.palettes` (per part).
-- Upright posture and limb positions from `model.posture`.
+- Natural posture from `model.posture` rendered as-is, with limb positions. Posture rule: the CreatureModel determines the creature's NATURAL posture from its data inputs (including temperature, e.g. hunched when cold). Health modifies it: fresh renders the natural posture as-is; stale or emergency applies the wilt deformation ON TOP of the natural posture.
 - Render aura if `model.aura` is non-null (size, colorHeat, halo ring if `hasHalo`).
 - Apply tremor animation with amplitude from `model.aura.tremorAmplitude` (seismic-driven, distinct from idle breathing).
 - Apply idle breathing animation (mood-driven, slow expansion/contraction).

@@ -14,7 +14,7 @@ One line: "This creature is alive because the planet is."
    - Species (GBIF taxonomy lookup): head silhouette, name seed. Each city is assigned a fixed scientific name resolved via `species/match` — a taxonomy lookup, not a live feed of the city's current wildlife.
    - Wind (part of the weather feed): limbs, wings
 
-2. **Care loop**: The creature is born from the recorded snapshot bundle that ships inside the built app: stitched together from real recorded data and already wilted, with the label showing the recording date. Feed is the one action: it re-fetches the live feeds, and fresh data visibly revives the creature — color, posture and aura return. Like Frankenstein's creature, it starts lifeless and is brought back by what it is fed. The snapshot is bundled into the build itself (no runtime download), so the demo survives external API outages and fully offline viewing after the page has loaded; if the page itself cannot load, no web app can render, and that case is outside the promise. The first screen explains this by itself, with no video or external instructions: the specimen label and the copy next to the Feed button state that the creature was born from a recorded snapshot (with its recording date) and that feeding it live data revives it.
+2. **Care loop**: The creature is born from the recorded snapshot bundle that ships inside the built app: stitched together from real recorded data and already wilted, with the label showing the recording date. Feed is the one action: it re-fetches the live feeds, and a (re-)Feed that returns all-live data with all reference times within 30 minutes and no invalid future times visibly revives the creature (color, posture and aura return); otherwise it stays wilted per the applicable case. Like Frankenstein's creature, it starts lifeless and is brought back by what it is fed. The snapshot is bundled into the build itself (no runtime download), so the demo survives external API outages and fully offline viewing after the page has loaded; if the page itself cannot load, no web app can render, and that case is outside the promise. The first screen explains this by itself, with no video or external instructions: the specimen label and the copy next to the Feed button state that the creature was born from a recorded snapshot (with its recording date) and that feeding it revives it only when all three feeds return live data with every reference time within 30 minutes (otherwise it stays wilted).
 
 3. **One creature on screen**: No collection, no multi-creature care.
 
@@ -33,9 +33,9 @@ The intended user is anyone who glances at the planet's state once a day. The cr
 The intended first-run experience, using only the mechanics described above:
 1. The first screen shows the wilted creature with its recording date and provenance labels, understandable without instructions.
 2. One press of Feed.
-3. The creature revives in color, posture and motion as fresh live data arrives.
+3. When the Feed returns all-live data with all reference times within 30 minutes and no invalid future times, the creature revives in color, posture and motion; otherwise it stays wilted.
 4. The source/freshness display shows where each part came from.
-5. The test clock (in the demo build) fast-forwards 31 minutes (past the 30-minute boundary) to show the wilt, and a second Feed revives it again. The demo build uses stubbed feed responses and the test clock for this walkthrough.
+5. The test clock (in the demo build) fast-forwards 31 minutes (past the 30-minute boundary) to show the wilt, and a second Feed revives it again (the stubbed re-Feed returns all-live data within 30 minutes). The demo build uses stubbed feed responses and the test clock for this walkthrough.
 
 ## Out of scope
 These are explicitly cut for the 3-day plan:
