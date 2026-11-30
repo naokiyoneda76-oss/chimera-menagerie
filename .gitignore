@@ -6,3 +6,6 @@ dist/
 
 # NOTE: /.kiro must NEVER be ignored — the Kiroween rules require the
 # /.kiro folder (specs, hooks, steering) to be visible in the public repo.
+
+# Refresh pipeline staging (candidates, previous/ backup, in-progress marker)
+scripts/staging/
