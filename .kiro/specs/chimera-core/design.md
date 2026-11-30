@@ -36,10 +36,12 @@ app/src/
     ├── snapshot.ts        # loadSnapshot(city) → FeedSlices from bundled JSON + emergency constants
     ├── feed.ts            # displayFromSnapshot(city), executeFeed(city) → FeedResult
     ├── state.ts           # evaluateHealth(slices, now) → HealthState, reevaluate(current, now)
+    ├── controller.ts        # CareLoopController: owns the displayed FeedResult, the operation sequence counter,
+    │                          # the 60-second timer, visibility re-evaluation, and the loading flag; emits updates via callback
     └── constants.ts       # EMERGENCY_FEED_VALUES constant per Contract 1
 ```
 
-**Dependency Direction**: `types.ts` ← `feeds/`, `creature/`, `care/`; `render/` depends on creature output only; `care/` orchestrates feeds + creature + render inputs. No module imports 'upwards'. `main.ts` owns the UI (city picker, Feed button, re-evaluation timer, DOM updates).
+**Dependency Direction**: `types.ts` ← `feeds/`, `creature/`, `care/`; `render/` depends on creature output only; `care/` orchestrates feeds + creature + render inputs. No module imports 'upwards'. `main.ts` assembles the UI (city picker, Feed button, DOM rendering) and subscribes to the care controller's update callback; the re-evaluation timer, the operation sequence, and the loading state live in `care/controller.ts`, NOT in `main.ts`.
 
 ---
 
@@ -374,7 +376,7 @@ Malformed payload = failure: the normalizers validate required fields and throw 
 - `main.ts` injects SVG and label into DOM, updates data-age indicator
 
 **Re-evaluation (periodic, no network)**:
-- `reevaluate(current, now)` recomputes health from displayed slices' reference times. If health changes (fresh → stale), regenerates creature with wilt and returns new `FeedResult`. If unchanged, returns `current` (data-age indicator text still refreshes).
+- `reevaluate(current, now)` recomputes health from displayed slices' reference times. If health changes (fresh → stale), regenerates creature with wilt and returns new `FeedResult`. If unchanged, returns `current` (data-age indicator text still refreshes). The timer and the visibility handler live in the care controller, and both are suspended while a Feed is in progress (Contract 1).
 
 ---
 
@@ -387,15 +389,16 @@ Malformed payload = failure: the normalizers validate required fields and throw 
 const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 60000;
 ```
 
-Exactly 30 minutes → fresh. Strictly greater than 30 minutes → stale.
+(Boundary behavior — including the exactly-30-minutes case — is defined by Contract 1 and is not restated here.)
 
 **Re-evaluation**:
-- A 60-second timer in `main.ts` calls `reevaluate(current, nowUtc)`.
+- A 60-second timer in the care controller (`care/controller.ts`) calls `reevaluate(current, nowUtc)`.
 - Also re-evaluate when the tab becomes visible again (`visibilitychange` event).
 - `reevaluate` calls `evaluateHealth(current.slices, nowUtc)` with the new time.
 - Only the all-live case can change state this way (fresh → stale when a reference time crosses 30 minutes).
 - Snapshot and emergency slices keep their sources, so a stale or emergency display never becomes fresh without a Feed.
 - Recovery to fresh happens only through a Feed whose result is all-live and within the threshold.
+- Suspension during a Feed (Contract 1): while a Feed is in progress, neither the timer nor the visibility handler runs re-evaluation, so the displayed state cannot change mid-Feed even if a reference time crosses the 30-minute boundary during the fetch. When the Feed completes, the controller evaluates the new slices at completion time and the 60-second schedule resumes.
 
 ---
 
