@@ -1,0 +1,10 @@
+{
+  "name": "species-mcp",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Dependency-free MCP stdio server (species). Staging only; never writes the production bundle.",
+  "scripts": {
+    "start": "node src/index.ts"
+  }
+}

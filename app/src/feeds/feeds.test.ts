@@ -9,7 +9,7 @@ import { normalizeSeismic, fetchSeismic } from './seismic.ts';
 import { normalizeSpecies, resolveSpecies } from './species.ts';
 import { validateNormalized, WEATHER_CODE_CLASS } from './validate.ts';
 
-const snap = (n: string): any => JSON.parse(readFileSync(new URL(`../data/snapshots/${n}`, import.meta.url), 'utf8'));
+const snap = (n: string): any => JSON.parse(readFileSync(new URL(`../data/snapshots-previous-raw/${n}`, import.meta.url), 'utf8'));
 const rawWeather = snap('weather.json');
 const rawSeismic = snap('seismic.json');
 const rawSpecies = snap('species.json') as any[];

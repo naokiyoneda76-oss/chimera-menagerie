@@ -6,7 +6,7 @@ import { SPECIES_SEED_LIST } from './data/species-seed-list.ts';
 import type { EmergencySpeciesValues, SpeciesDraft, SpeciesValues } from './types.ts';
 
 const snapshot = (name: string): unknown =>
-  JSON.parse(readFileSync(new URL(`./data/snapshots/${name}`, import.meta.url), 'utf8'));
+  JSON.parse(readFileSync(new URL(`./data/snapshots-previous-raw/${name}`, import.meta.url), 'utf8'));
 
 const rawSpecies = snapshot('species.json') as { canonicalName: string }[];
 const rawWeather = snapshot('weather.json') as Record<string, unknown>;

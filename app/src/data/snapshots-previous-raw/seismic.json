@@ -1,0 +1,421 @@
+{
+ "type": "FeatureCollection",
+ "metadata": {
+  "generated": 1795878446000,
+  "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson",
+  "title": "USGS Magnitude 4.5+ Earthquakes, Past Day",
+  "status": 200,
+  "api": "2.8.2",
+  "count": 10
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 6.7,
+    "place": "62 km NNW of Yelizovo, Russia",
+    "time": 1795871706781,
+    "updated": 1795873079040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue3p",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue3p.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": 4.492,
+    "alert": "green",
+    "status": "reviewed",
+    "tsunami": 1,
+    "sig": 691,
+    "net": "us",
+    "code": "6000ue3p",
+    "ids": ",us6000ue3p,attp7rh7,aka2026xojvzn,",
+    "sources": ",us,at,ak,",
+    "types": ",ground-failure,impact-link,losspager,moment-tensor,origin,phase-data,shakemap,",
+    "nst": 66,
+    "dmin": 0.653,
+    "rms": 1.44,
+    "gap": 80,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 6.7 - 62 km NNW of Yelizovo, Russia"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     158.0792,
+     53.7187,
+     188.422
+    ]
+   },
+   "id": "us6000ue3p"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.7,
+    "place": "46 km S of Tobelo, Indonesia",
+    "time": 1795864041794,
+    "updated": 1795865170040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue3f",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue3f.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 340,
+    "net": "us",
+    "code": "6000ue3f",
+    "ids": ",us6000ue3f,",
+    "sources": ",us,",
+    "types": ",origin,phase-data,",
+    "nst": 42,
+    "dmin": 6.187,
+    "rms": 0.5,
+    "gap": 102,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.7 - 46 km S of Tobelo, Indonesia"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     127.9534,
+     1.3146,
+     161.068
+    ]
+   },
+   "id": "us6000ue3f"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.6,
+    "place": "132 km E of Neiafu, Tonga",
+    "time": 1795857400051,
+    "updated": 1795860442040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue32",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue32.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 326,
+    "net": "us",
+    "code": "6000ue32",
+    "ids": ",us6000ue32,",
+    "sources": ",us,",
+    "types": ",origin,phase-data,",
+    "nst": 14,
+    "dmin": 2.712,
+    "rms": 0.38,
+    "gap": 110,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.6 - 132 km E of Neiafu, Tonga"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -172.7339,
+     -18.5231,
+     10
+    ]
+   },
+   "id": "us6000ue32"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.5,
+    "place": "154 km WSW of Banda Aceh, Indonesia",
+    "time": 1795854638530,
+    "updated": 1795857874040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue2z",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue2z.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 312,
+    "net": "us",
+    "code": "6000ue2z",
+    "ids": ",us6000ue2z,",
+    "sources": ",us,",
+    "types": ",origin,phase-data,",
+    "nst": 31,
+    "dmin": 9.443,
+    "rms": 0.72,
+    "gap": 174,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.5 - 154 km WSW of Banda Aceh, Indonesia"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     94.1555,
+     4.7979,
+     33.891
+    ]
+   },
+   "id": "us6000ue2z"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.6,
+    "place": "26 km NNW of Cuya, Chile",
+    "time": 1795834535595,
+    "updated": 1795836834152,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue1k",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue1k.geojson",
+    "felt": 1,
+    "cdi": 2,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 326,
+    "net": "us",
+    "code": "6000ue1k",
+    "ids": ",us6000ue1k,",
+    "sources": ",us,",
+    "types": ",dyfi,origin,phase-data,",
+    "nst": 34,
+    "dmin": 0.573,
+    "rms": 1.09,
+    "gap": 106,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.6 - 26 km NNW of Cuya, Chile"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -70.2869,
+     -18.945,
+     78.805
+    ]
+   },
+   "id": "us6000ue1k"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 5.2,
+    "place": "93 km W of San Antonio de los Cobres, Argentina",
+    "time": 1795832705520,
+    "updated": 1795833447040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue1h",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue1h.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 416,
+    "net": "us",
+    "code": "6000ue1h",
+    "ids": ",us6000ue1h,",
+    "sources": ",us,",
+    "types": ",moment-tensor,origin,phase-data,",
+    "nst": 59,
+    "dmin": 1.595,
+    "rms": 1.28,
+    "gap": 60,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 5.2 - 93 km W of San Antonio de los Cobres, Argentina"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -67.2363,
+     -24.299,
+     174.617
+    ]
+   },
+   "id": "us6000ue1h"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.7,
+    "place": "130 km NE of Bitung, Indonesia",
+    "time": 1795829806461,
+    "updated": 1795830917040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue1d",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue1d.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 340,
+    "net": "us",
+    "code": "6000ue1d",
+    "ids": ",us6000ue1d,",
+    "sources": ",us,",
+    "types": ",origin,phase-data,",
+    "nst": 30,
+    "dmin": 9.533,
+    "rms": 0.77,
+    "gap": 106,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.7 - 130 km NE of Bitung, Indonesia"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     125.9667,
+     2.2665,
+     55.237
+    ]
+   },
+   "id": "us6000ue1d"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 5.1,
+    "place": "73 km NNW of Phôngsali, Laos",
+    "time": 1795828662722,
+    "updated": 1795831084066,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue1b",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue1b.geojson",
+    "felt": 2,
+    "cdi": 2.8,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 401,
+    "net": "us",
+    "code": "6000ue1b",
+    "ids": ",us6000ue1b,",
+    "sources": ",us,",
+    "types": ",dyfi,origin,phase-data,",
+    "nst": 43,
+    "dmin": 2.39,
+    "rms": 0.65,
+    "gap": 80,
+    "magType": "mww",
+    "type": "earthquake",
+    "title": "M 5.1 - 73 km NNW of Phôngsali, Laos"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     101.7463,
+     22.2546,
+     10
+    ]
+   },
+   "id": "us6000ue1b"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.8,
+    "place": "167 km N of Hicks Bay, New Zealand",
+    "time": 1795828125950,
+    "updated": 1795829743040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue1a",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue1a.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 354,
+    "net": "us",
+    "code": "6000ue1a",
+    "ids": ",us6000ue1a,",
+    "sources": ",us,",
+    "types": ",origin,phase-data,",
+    "nst": 31,
+    "dmin": 1.467,
+    "rms": 0.82,
+    "gap": 129,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.8 - 167 km N of Hicks Bay, New Zealand"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     178.3785,
+     -36.0927,
+     10
+    ]
+   },
+   "id": "us6000ue1a"
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "mag": 4.5,
+    "place": "Izu Islands, Japan region",
+    "time": 1795816048211,
+    "updated": 1795820215040,
+    "tz": null,
+    "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000ue0a",
+    "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us6000ue0a.geojson",
+    "felt": null,
+    "cdi": null,
+    "mmi": null,
+    "alert": null,
+    "status": "reviewed",
+    "tsunami": 0,
+    "sig": 312,
+    "net": "us",
+    "code": "6000ue0a",
+    "ids": ",us6000ue0a,",
+    "sources": ",us,",
+    "types": ",origin,phase-data,",
+    "nst": 27,
+    "dmin": 5.017,
+    "rms": 0.83,
+    "gap": 154,
+    "magType": "mb",
+    "type": "earthquake",
+    "title": "M 4.5 - Izu Islands, Japan region"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     140.3307,
+     31.1518,
+     10
+    ]
+   },
+   "id": "us6000ue0a"
+  }
+ ],
+ "bbox": [
+  -172.7339,
+  -36.0927,
+  10,
+  178.3785,
+  53.7187,
+  188.422
+ ]
+}
