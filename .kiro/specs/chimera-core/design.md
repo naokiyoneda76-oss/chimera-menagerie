@@ -213,7 +213,7 @@ Normalization rules:
 **feeds/species.ts**:
 ```typescript
 async function resolveSpecies(scientificName: string, nowProvider: () => string): Promise<SpeciesValues>;
-// Stamps resolvedAtUtc by calling nowProvider() at the moment its own fetch settles (Contract 1 interface rule).
+// Replaces the normalized record's resolvedAtUtc (null) with nowProvider() called at the moment its own fetch settles, before returning (Contract 1 interface rule).
 function normalizeSpecies(response: any): SpeciesValues;
 ```
 
@@ -221,7 +221,7 @@ Normalization rules:
 - Use `species/match` endpoint (NOT `species/search`).
 - Missing `class` rank: normalize as `klass: null`; selection falls back to `family` → `phylum` → generic.
 - Extract: `usageKey`, `scientificName`, `canonicalName`, `matchType`, `klass`, `family`, `phylum`, `genus`.
-- `normalizeSpecies` records `resolvedAtUtc` as the instant the match response is received — that feed's own completion time, captured per feed, never the completion time of a parallel batch.
+- `normalizeSpecies` NEVER reads a clock: it returns the record with `resolvedAtUtc: null`. `resolveSpecies` replaces it by calling its `nowProvider` at the moment its own fetch settles, before returning — that feed's own completion time, captured per feed, never the completion time of a parallel batch.
 
 ### creature/ (Seed and Generation)
 
@@ -348,9 +348,9 @@ function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
 **care/controller.ts** (`CareLoopController`):
 
 - The controller is constructed with `{ bundle: SnapshotBundle, nowUtc: () => string }` and passes the bundle into `displayFromSnapshot` / `executeFeed`. For a Feed, the controller passes its now-provider ITSELF into `executeFeed` (not a sampled string); `executeFeed` samples it once after the fetch settles (Contract 1: applied results are evaluated at completion time, never at click/start time), and that instant becomes the update's `evaluatedAtUtc`. For `displayFromSnapshot` (synchronous), the controller samples the provider and passes the instant.
-- The update callback signature is `onUpdate(result, { loading, evaluatedAtUtc })`, where `evaluatedAtUtc` is the exact instant used for that update's health evaluation. The UI computes all data ages from `evaluatedAtUtc`.
+- The update callback signature is `onUpdate(result, { loading, evaluatedAtUtc, errorNote })`, where `evaluatedAtUtc` is the exact instant used for that update's health evaluation and `errorNote: string | null` is null on normal updates and carries a short error note when a Feed ended abnormally. The UI computes all data ages from `evaluatedAtUtc`.
 - When a Feed settles (applied, superseded, or ended abnormally), the controller always clears that operation's loading flag.
-- If the latest Feed ends abnormally (an unexpected exception, not an ordinary per-feed failure), the controller keeps the previously displayed result, clears the loading flag, resumes the re-evaluation schedule from the settle moment, and emits an update carrying an error note so the UI can show that the Feed failed while the previous creature remains.
+- If the latest Feed ends abnormally (an unexpected exception, not an ordinary per-feed failure), the controller keeps the previously displayed result, clears the loading flag, resumes the re-evaluation schedule from the settle moment, and emits an update whose `errorNote` carries a short error note so the UI can show that the Feed failed while the previous creature remains.
 
 **care/feed.ts**:
 ```typescript
