@@ -236,7 +236,7 @@ inputs twice → byte-identical SVG), empty seismic → no aura and tremor 0,
 **check-care-loop-recovery** (after the care-loop tasks of the chimera-core spec complete):
 cold start with the three external feeds blocked renders the wilted snapshot
 creature for every city in the fixture bundle (verification against the production bundle for all 7 cities is Phase 9's job); one-feed failure behaves per Contract 1 (per-feed fallback to the snapshot slice, then the emergency constant); a
-successful Feed restores the fresh creature.
+successful all-live Feed (all reference times within 30 minutes, no invalid future times) restores the fresh creature; otherwise the creature stays wilted per the applicable case.
 
 **Failure handling for every hook**: the check exits non-zero and prints the
 offending file and field; the failure is a defect to fix before the work
