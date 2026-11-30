@@ -349,3 +349,13 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Interpretations**: (a) H is the full height, so H = body height / 0.685 (the weather body is shared and not shrunk, as for the octopus). (b) Muzzle, nose, ear and eye sizes are read as full dimensions (width x height x depth), not semi-axes; as semi-axes the muzzle would be 0.54H wide on a 0.60H head. (c) Depth values the brief did not give are chosen here: ear thickness 0.10H, inner ear 0.028H, skull height 0.48H and depth 0.52H. (d) The measured head and body overlap is about 0.20H because the posture tilt moves the neck pivot; it stays inside 0.175 to 0.215H.
 
 **Verification status**: `npm test` passes in the sandbox (210 of 210, 0 failed). Build, full `tsc` and the real render were not run, so the look is unverified and merge-side.
+
+## L57b: bear muzzle emphasis (design v2.19)
+
+**Why**: in the L57 blind read the bear was recognised, but only from the ears; the muzzle was barely visible and a hamster or mouse reading remained possible. Branch `feat/l57b-bear-muzzle-v2-19`, from `main`. Ursus only.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.19, tasks.md 9.34, README counts): muzzle size kept at 0.27 x 0.21 x 0.18H, centre moved 0.06H forward and 0.02H down (front at 0.35H vs skull front 0.26H), colour `headTint(head.primary)` instead of head secondary; nose 0.13 x 0.09 x 0.08H at y -0.04H, z 0.325H (front 0.365H, ahead of the muzzle front), colour unchanged. No mouth line. Tests 210 to 211.
+
+**Interpretations**: (a) "skull front" is the skull's frontmost point (0.26H at its centre height), the strictest reading; at the muzzle's lower height the skull surface is further back, so the real gap is larger. (b) The nose keeps its previous offset of 0.05H above the muzzle centre; its z was chosen so its front clears the muzzle's maximum front.
+
+**Verification status**: `npm test` passes in the sandbox (211 of 211, 0 failed). Build, full `tsc` and the real render were not run, so the look is unverified and merge-side.

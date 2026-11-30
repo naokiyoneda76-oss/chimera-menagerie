@@ -894,8 +894,8 @@ export const BEAR_SKULL = { semi: [0.3, 0.24, 0.26] } as const; // width 0.60H
 export const BEAR_HEAD_OVERLAP = 0.195; // head bottom sinks this deep below the body top (allowed 0.175 to 0.215)
 export const BEAR_EAR = { size: [0.2, 0.21, 0.1], x: 0.21, y: 0.165, z: -0.02 } as const; // ellipsoid width x height x thickness; centre on the skull surface, lower half buried
 export const BEAR_INNER_EAR = { diameter: 0.12, thickness: 0.028, lift: 0.025, forward: 0.0 } as const; // flat ellipsoid on the ear front, head tint
-export const BEAR_MUZZLE = { size: [0.27, 0.21, 0.18], y: -0.07, z: 0.2 } as const;
-export const BEAR_NOSE = { size: [0.11, 0.078, 0.07], y: -0.02, z: 0.275 } as const; // separate part on the front of the upper half of the muzzle
+export const BEAR_MUZZLE = { size: [0.27, 0.21, 0.18], y: -0.09, z: 0.26 } as const; // L57b (v2.19): centre moved 0.06H forward and 0.02H down; front at 0.35H vs skull front 0.26H
+export const BEAR_NOSE = { size: [0.13, 0.09, 0.08], y: -0.04, z: 0.325 } as const; // L57b: separate part on the front of the upper half of the muzzle; front at 0.365H, ahead of the muzzle front 0.35H
 export const BEAR_NOSE_LIGHTNESS = 0.3; // nose = darkest shade: head primary lightness x0.3 (cap 0.14)
 export const BEAR_EYE = { x: 0.112, y: 0.06, ball: [0.085, 0.075, 0.04], iris: [0.056, 0.056, 0.016], pupil: [0.036, 0.036, 0.012], highlight: 0.012 } as const; // full sizes
 export const BEAR_TAIL = { diameter: 0.11, y: -0.45 } as const; // sphere centred on the lower back surface (half buried); y = fraction of the body half-height from its centre
@@ -935,7 +935,7 @@ function buildBearHead(add: AddPart, col: (hex: string) => string, head: Creatur
 
   // Muzzle (about twice the old size) with a separate dark nose on the front of its upper half.
   const Z = BEAR_MUZZLE;
-  ell('muzzle', loc(0, Z.y, Z.z), Z.size, col(head.secondary));
+  ell('muzzle', loc(0, Z.y, Z.z), Z.size, col(headTint(head.primary)));
   const N = BEAR_NOSE;
   ell('nose', loc(0, N.y, N.z), N.size, col(bearNoseShade(head.primary)));
 

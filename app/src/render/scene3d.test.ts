@@ -1530,15 +1530,32 @@ test('L57 bear: muzzle is 0.27 x 0.21 x 0.18 H; the nose is a separate, darkest-
   const nose = part(s.parts, 'nose');
   assert.notEqual(nose, mz);
   const nf = full(s, nose);
-  near(nf[0], 0.11, 0.002); near(nf[1], 0.078, 0.002); near(nf[2], 0.07, 0.002);
+  near(nf[0], 0.13, 0.002); near(nf[1], 0.09, 0.002); near(nf[2], 0.08, 0.002);
   assert.ok(nose.position[1] > mz.position[1], 'upper half of the muzzle');
   assert.ok(nose.position[2] > mz.position[2], 'in front');
   assert.equal(nose.color, bearNoseShade(m.palettes.head.primary));
   assert.ok(hsl(nose.color)[2] < hsl(headShade(m.palettes.head.primary))[2], 'darker than the head shade');
   assert.ok(hsl(nose.color)[2] <= 0.14 + 0.01, String(hsl(nose.color)));
   assert.notEqual(nose.color, mz.color);
+  // L57b (v2.19): the muzzle is a light tint of the head primary, brighter than the skull.
+  assert.equal(mz.color, headTint(m.palettes.head.primary));
+  assert.ok(hsl(mz.color)[2] > hsl(part(s.parts, 'head').color)[2]);
   // Koala and generic Mammalia muzzle size is unchanged (radius 0.4 head radii).
   assert.equal(part(buildScene(koala(), 'fresh').parts, 'muzzle').scale[0], 1);
+});
+
+test('L57b bear: muzzle front is at least 0.08H ahead of the skull front; the nose front is ahead of the muzzle front', () => {
+  const s = BEAR();
+  const H = bearH(s);
+  const front = (p: ScenePart): number => (p.position[2] + p.params.radius * p.scale[2]) / H;
+  const sk = part(s.parts, 'head');
+  const mz = part(s.parts, 'muzzle');
+  const nose = part(s.parts, 'nose');
+  assert.ok(front(mz) - front(sk) >= 0.08, String(front(mz) - front(sk)));
+  assert.ok(front(nose) > front(mz), 'nose in front of the muzzle');
+  // centre offsets from the old v2.18 position: 0.06H forward, 0.02H down
+  near((mz.position[2] - sk.position[2]) / H, 0.26, 0.002);
+  near((mz.position[1] - sk.position[1]) / H, -0.09, 0.002);
 });
 
 test('L57 bear: eyes are 0.224H apart, about 0.085H across, with white, iris, pupil and highlight layers', () => {
