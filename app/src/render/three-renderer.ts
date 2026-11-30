@@ -39,7 +39,7 @@ const BACKGROUND = '#14261b';
 const GROUND = '#1a3020';
 const AZIMUTH = (37 * Math.PI) / 180;
 const ELEVATION = (10 * Math.PI) / 180;
-const CREATURE_STAGE_FRACTION = 0.78; // creature height / stage height
+const CREATURE_STAGE_FRACTION = 0.8; // creature height / stage height
 
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
@@ -164,7 +164,7 @@ function buildCreature(
   }
 
   // Fixed framing from the description's nominal height: the same for every
-  // health and with or without ripples. The creature fills about 78% of the stage.
+  // health and with or without ripples. The creature fills about 77 to 80% of the stage.
   const height = description.framing.height;
   const target = new Vector3(0, height / 2, 0);
   const unit = Math.max(height, 0.1);
