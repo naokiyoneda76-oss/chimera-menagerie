@@ -507,3 +507,10 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Replacement pair, captured on the final deployed build (with the L64 save button) at https://naokiyoneda76-oss.github.io/chimera-menagerie/ on 2026-12-01 01:35–01:36 JST using the app's own "Save specimen PNG" export: docs/evidence/revival-fukuoka-wilted.png and docs/evidence/revival-fukuoka-fresh.png. The creature is visible in both (wilted: drooped head, half-closed eyes, no ground ripples; fresh: head up, eyes open, ripples present).
 - Run record: before — Wilted (stale data), "Data as of 545 min ago", all three feeds snapshot (recorded 2026-11-30T07:36:02.762Z), Specimen ID 208d734c. After one Feed — Fresh, "Data as of 6 min ago", all three feeds live (weather model valid 2026-11-30T16:30:00.000Z; USGS feed generated 2026-11-30T16:35:47.000Z; GBIF resolved 2026-11-30T16:36:08.878Z), "Revived: all three feeds returned live data with every reference time within 30 minutes.", Specimen ID c4daa83b.
 - The partial-failure observation in the final verification record above (weather fell back on the first three Feed attempts, UI reported it) was made at 01:03–01:05 JST on the immediately preceding deployed build; the care-loop code (app/src/care, app/src/feeds) is unchanged between that build and the final build.
+
+## Final verification record (2026-12-01, director-run, local)
+
+- Code state: main at commit ff2660b846e4d54c559667f7274821323c023b94 (design v2.28, includes PRs #75/#77/#78).
+- Commands run locally by the director: `npm test` (node --test) — **256 passed, 0 failed**; `npm run build` (tsc + vite) — succeeded; production dist contains no "fixture" string.
+- Deployment: the same build was published to GitHub Pages (gh-pages commit 0d08adc) and the served index asset hash was asserted equal to the dist hash before use.
+- Live revival evidence for this build family is recorded in the L66 entry above (2026-12-01 01:35–01:36 JST run on the deployed save-button build; the care-loop code is unchanged in ff2660b).
