@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -90,22 +90,22 @@ test('ripple count follows strength bands (0 to 3) and radius, opacity, brass co
   assert.ok(h > 35 && h < 55, `brass hue ${h}`);
 });
 
-test('wilted: droop 0.49 rad about the neck base, no sink param, body squash, eyes closed, no aura', () => {
+test('wilted: species droop (seahorse 7 deg) about the neck base, no sink param, body squash, eyes closed, no aura', () => {
   const m = { ...base(), aura: aura(true) };
   const fresh = buildScene(m, 'fresh');
   const fb = part(fresh.parts, 'body').scale;
   for (const h of ['stale', 'emergency'] as HealthState[]) {
     const w = buildScene(m, h);
     assert.equal(w.wilted, true);
-    assert.ok(Math.abs(w.headGroup.tilt - 0.49) < 1e-9);
-    assert.equal(w.wilt?.headTilt, 0.49);
-    assert.deepEqual(w.wilt && [w.wilt.saturationMult, w.wilt.lightnessDelta, w.wilt.lightnessFloor], [0.45, 0.1, 0.45]);
+    assert.ok(Math.abs(w.headGroup.tilt - (7 * Math.PI) / 180) < 1e-9);
+    assert.equal(w.wilt?.headTilt, w.headGroup.tilt);
+    assert.deepEqual(w.wilt && [w.wilt.saturationMult, w.wilt.lightnessDelta, w.wilt.lightnessFloor], [0.78, 0.04, 0.45]);
     assert.ok(!JSON.stringify(w).toLowerCase().includes('sink'));
     // The head keeps its own rotation; the droop lives on the group.
     assert.deepEqual(part(w.parts, 'head').rotation, [w.headGroup.baseTilt, 0, 0]);
     for (const e of ['eye-left', 'eye-right']) assert.equal(part(w.parts, e).scale[1], WILT_EYE_SCALE_Y);
     const wb = part(w.parts, 'body').scale;
-    assert.ok(Math.abs(wb[0] / fb[0] - 1.06) < 1e-3 && Math.abs(wb[1] / fb[1] - 0.84) < 1e-3 && Math.abs(wb[2] / fb[2] - 1.04) < 1e-3);
+    assert.ok(Math.abs(wb[0] / fb[0] - 1.02) < 1e-3 && Math.abs(wb[1] / fb[1] - 0.95) < 1e-3 && Math.abs(wb[2] / fb[2] - 1.02) < 1e-3);
     assert.equal(ripples(w.parts).length, 0);
     assert.equal(w.tremorAmplitude, 0);
     assert.equal(w.framing.height, fresh.framing.height); // fixed framing
@@ -124,15 +124,15 @@ test('wilted: eyes and snout stay visible for every health', () => {
   }
 });
 
-test('wilt colours: saturation x0.45, lightness down but floored, hue kept, never browner', () => {
+test('wilt colours: saturation x0.78, lightness -4 points but floored, hue kept, never browner', () => {
   const colours = ['#ff2000', '#00ff40', '#2040ff', '#e0b030', '#c06020', '#a0d040', '#f0f0a0', '#802020'];
   for (const c of colours) {
     const m = { ...base(), palettes: { ...base().palettes, body: { primary: c, secondary: c, accent: c } } };
     const f = hsl(part(buildScene(m, 'fresh').parts, 'body').color);
     const w = hsl(part(buildScene(m, 'stale').parts, 'body').color);
-    assert.ok(Math.abs(w[1] - f[1] * WILT_SATURATION_MULT) < 0.03, `${c} saturation ${w[1]} vs ${f[1] * 0.45}`);
+    assert.ok(Math.abs(w[1] - f[1] * WILT_SATURATION_MULT) < 0.03, `${c} saturation ${w[1]} vs ${f[1] * 0.78}`);
     assert.ok(w[2] <= f[2] + 0.01, `${c} never brighter`);
-    assert.ok(Math.abs(w[2] - Math.max(f[2] - 0.1, Math.min(f[2], 0.45))) < 0.02, `${c} lightness ${w[2]}`);
+    assert.ok(Math.abs(w[2] - Math.max(f[2] - 0.04, Math.min(f[2], 0.45))) < 0.02, `${c} lightness ${w[2]}`);
     const dh = ((w[0] - f[0] + 540) % 360) - 180;
     const warm = f[0] >= 345 || f[0] < 60;
     if (warm) assert.ok(dh >= -3 && dh <= 15 + 3, `${c} warm hue shift ${dh}`); // toward yellow-green only
@@ -160,11 +160,11 @@ test('head: 0.4335x body width (0.51 x 0.85), clear of the body, only the neck r
   assert.ok(body.params.topTaper > 0 && body.params.bottomFull > 0);
 });
 
-test('breathing: fresh 2.5 s / 2%, wilted 4.5 s / 0.5%, regardless of mood', () => {
+test('breathing: fresh 2.5 s / 2% (all axes), wilted 4.2 s / 1.3% (horizontal axes only), regardless of mood', () => {
   const m = base();
   for (const mood of ['bright', 'gloomy', 'electric'] as const) {
-    assert.deepEqual(buildScene({ ...m, mood }, 'fresh').breathe, { periodSeconds: 2.5, amplitude: 0.02 });
-    assert.deepEqual(buildScene({ ...m, mood }, 'stale').breathe, { periodSeconds: 4.5, amplitude: 0.005 });
+    assert.deepEqual(buildScene({ ...m, mood }, 'fresh').breathe, { periodSeconds: 2.5, amplitude: 0.02, axes: 'xyz' });
+    assert.deepEqual(buildScene({ ...m, mood }, 'stale').breathe, { periodSeconds: 4.2, amplitude: 0.013, axes: 'xz' });
   }
 });
 
@@ -641,7 +641,7 @@ test('L51 wilt: the whole new assembly hangs from the neck root and droops with 
   const w = SEA('stale');
   const H = seaH(f);
   assert.equal(f.headGroup.tilt, 0);
-  assert.ok(Math.abs(w.headGroup.tilt - WILT_HEAD_TILT_RAD) < 1e-9);
+  assert.ok(Math.abs(w.headGroup.tilt - (7 * Math.PI) / 180) < 1e-9, 'L68: seahorse droop 7 degrees');
   assert.equal(w.headGroup.baseTilt, f.headGroup.baseTilt);
   // Pivot is the neck root P0: neck point 0 sits at the pivot and it follows the sinking body top.
   assert.deepEqual((part(w.parts, 'neck').points as Vec3[])[0], [0, 0, 0]);
@@ -651,7 +651,7 @@ test('L51 wilt: the whole new assembly hangs from the neck root and droops with 
   // Every seahorse head part is in the head group (so the renderer's droop rotation moves all of it) and head-local positions are unchanged by wilt.
   const names = f.parts.filter((p) => p.group === 'head').map((p) => p.name);
   assert.ok(names.length > 20);
-  for (const n of names.filter((q) => !q.startsWith('eye-highlight'))) { // the wilted highlight moves to the uncovered lower part of the eye
+  for (const n of names.filter((q) => !q.startsWith('eye-highlight') && !q.startsWith('eye-iris') && !q.startsWith('eye-pupil'))) { // the wilted highlight moves to the uncovered lower part of the eye; L68: iris and pupil move up (gaze correction)
     assert.deepEqual(part(w.parts, n).position, part(f.parts, n).position, n);
     assert.equal(part(w.parts, n).group, 'head');
   }
@@ -684,7 +684,7 @@ test('base tilt composes with the wilt droop for every family without breaking t
     const fresh = withFamily(f, 'fresh');
     const wilted = withFamily(f, 'stale');
     assert.equal(wilted.headGroup.baseTilt, fresh.headGroup.baseTilt);
-    assert.ok(Math.abs(wilted.headGroup.tilt - 0.49) < 1e-9);
+    assert.ok(Math.abs(wilted.headGroup.tilt - (((f === 'Syngnathidae' ? 7 : 9) * Math.PI) / 180)) < 1e-9, `${f} droop`); // L68: seahorse 7, the default 9 degrees
     assert.ok(wilted.headGroup.baseTilt + wilted.headGroup.tilt < Math.PI / 2);
     assert.equal(wilted.parts.length, fresh.parts.filter((p) => !p.name.startsWith('ripple-')).length + 2, 'wilted adds exactly the two lids'); // L47
     assert.ok(JSON.stringify(wilted).indexOf('null') === -1 || wilted.wilt !== null);
@@ -868,14 +868,14 @@ test('L43 lighting: fill and ambient are strong, key stays the shadow caster, th
   assert.deepEqual(buildScene(base(), 'stale').lighting, s.lighting);
 });
 
-test('L47 lighting: neutral colours, shadow intensity 0.40, higher key, intensities unchanged', () => {
+test('L47 lighting (values updated by L68): fill colour, shadow intensity 0.40 and positions unchanged', () => {
   const L = buildScene(base(), 'fresh').lighting;
-  assert.equal(L.key.color, '#ffedd2');
+  assert.equal(L.key.color, '#fff1dc'); // L68
   assert.equal(L.fill.color, '#e9e4d8');
   assert.equal(L.rim.color, '#d9e4d2');
-  assert.equal(L.ambient.sky, '#e6e9e2');
-  assert.equal(L.ambient.ground, '#46513f');
-  assert.deepEqual([L.key.intensity, L.fill.intensity, L.rim.intensity, L.ambient.intensity], [1.85, 1.25, 0.9, 1.3]);
+  assert.equal(L.ambient.sky, '#f4fbff'); // L68
+  assert.equal(L.ambient.ground, '#a5c0ac'); // L68
+  assert.deepEqual([L.key.intensity, L.fill.intensity, L.rim.intensity, L.ambient.intensity], [2.0, 1.25, 0.5, 1.1]); // L68
   assert.equal(L.key.shadowIntensity, 0.40);
   assert.equal(L.key.shadowRadius, 10);
   assert.deepEqual(L.key.position, [-2.5, 6.5, 3.5]);
@@ -886,11 +886,11 @@ test('L47 lighting: neutral colours, shadow intensity 0.40, higher key, intensit
   assert.ok(src.includes('key.shadow.intensity = L.key.shadowIntensity'), 'renderer applies the shadow intensity');
 });
 
-test('L63/L65 lighting: shadow radius 10, intensity 0.40, key 1.85, ambient 1.3', () => {
+test('L63/L65 lighting (values updated by L68): shadow radius 10, key 2.0, ambient 1.1', () => {
   const s = buildScene(base(), 'fresh');
   assert.equal(s.lighting.key.shadowRadius, 10);
-  assert.equal(s.lighting.key.intensity, 1.85);
-  assert.equal(s.lighting.ambient.intensity, 1.3);
+  assert.equal(s.lighting.key.intensity, 2.0);
+  assert.equal(s.lighting.ambient.intensity, 1.1);
   assert.equal(s.lighting.key.shadow, 'PCF');
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('key.shadow.radius = L.key.shadowRadius'), 'renderer applies the description value');
@@ -951,12 +951,12 @@ test('L43 badge colour: --ok is #2b7043 and gives at least 4.5:1 against white',
   assert.ok(1.05 / (L + 0.05) >= 4.5);
 });
 
-test('L47 wilt saturation multiplier is 0.45; lightness behaviour is unchanged', () => {
-  assert.equal(WILT_SATURATION_MULT, 0.45);
+test('L47 wilt saturation multiplier (L68: now 0.78) and lightness delta (now -4 points)', () => {
+  assert.equal(WILT_SATURATION_MULT, 0.78);
   const [, s0, l0] = hsl('#6fd08a');
   const [h1, s1, l1] = hsl(wiltColor('#6fd08a'));
-  assert.ok(Math.abs(s1 / s0 - 0.45) < 0.05, `saturation ratio ${s1 / s0}`);
-  assert.ok(Math.abs(l1 - (l0 - 0.1)) < 0.01);
+  assert.ok(Math.abs(s1 / s0 - 0.78) < 0.05, `saturation ratio ${s1 / s0}`);
+  assert.ok(Math.abs(l1 - (l0 - 0.04)) < 0.01);
   assert.ok(Math.abs(h1 - hsl('#6fd08a')[0]) < 3);
 });
 
@@ -1382,14 +1382,14 @@ test('L55 octopus eyelids: fresh covers the top 10 to 15% of the eye, wilted kee
       assert.equal(part(w.parts, `eye-pupil-${nm}`).scale[1] / part(fresh.parts, `eye-pupil-${nm}`).scale[1] > 0.69, true);
     }
   }
-  assert.ok(OCTOPUS_LID.liftWilted < OCTOPUS_LID.liftFresh);
+  assert.equal(OCTOPUS_LID.liftFresh, 0.0625); // L68: the wilted lift is solved from the closure target (see the L68 lid test)
 });
 
 test('L55 octopus wilt: the whole new assembly hangs from the neck base and droops with the group, colours go through the wilt correction', () => {
   const f = OCT('fresh');
   const w = OCT('stale');
   assert.equal(f.headGroup.tilt, 0);
-  assert.equal(w.headGroup.tilt, WILT_HEAD_TILT_RAD);
+  assert.ok(Math.abs(w.headGroup.tilt - (8 * Math.PI) / 180) < 1e-9, 'L68: species droop 8 degrees');
   assert.ok(w.headGroup.baseTilt > 0 && w.headGroup.baseTilt === f.headGroup.baseTilt, 'resting pitch is kept under the droop');
   const headNames = ['head', 'head-lower', 'siphon', 'eye-left', 'eye-right', 'lid-left', 'lid-right', ...Array.from({ length: 8 }, (_, i) => `arm-${i}`), ...Array.from({ length: 8 }, (_, i) => `arm-strip-${i}`)];
   for (const n of headNames) assert.equal(part(w.parts, n).group, 'head', n);
@@ -1613,7 +1613,7 @@ test('L57 bear: wilt composes (colours, droop, eye scale and lids), deterministi
   assert.deepEqual(BEAR('fresh'), f);
   assert.equal(f.framing.height, w.framing.height);
   assert.equal(w.wilted, true);
-  assert.equal(w.headGroup.tilt, WILT_HEAD_TILT_RAD);
+  assert.ok(Math.abs(w.headGroup.tilt - (10 * Math.PI) / 180) < 1e-9, 'L68: species droop 10 degrees');
   assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
   for (const nm of ['left', 'right']) {
     assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
@@ -1808,7 +1808,7 @@ test('L58 owl: wilt composes (colours, droop, eye scale and lids), deterministic
   const w = OWL('stale');
   assert.deepEqual(OWL('fresh'), f);
   assert.equal(f.framing.height, w.framing.height);
-  assert.equal(w.headGroup.tilt, WILT_HEAD_TILT_RAD);
+  assert.ok(Math.abs(w.headGroup.tilt - (5 * Math.PI) / 180) < 1e-9, 'L68: species droop 5 degrees');
   assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
   for (const nm of ['left', 'right']) {
     assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
@@ -2015,7 +2015,7 @@ test('L59 raven: wilt composes (colours, droop, eye scale and lids), determinist
   const f = RAVEN('fresh');
   const w = RAVEN('stale');
   assert.equal(f.framing.height, w.framing.height);
-  assert.equal(w.headGroup.tilt, WILT_HEAD_TILT_RAD);
+  assert.ok(Math.abs(w.headGroup.tilt - (8 * Math.PI) / 180) < 1e-9, 'L68: species droop 8 degrees');
   assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
   for (const nm of ['left', 'right']) {
     assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
@@ -2390,16 +2390,16 @@ test('L63 owl tufts stay in the head shade (not tint or pattern colour)', () => 
 test('L63 lighting pinned in the scene description: softer shadow, lifted underside, wilt mood kept', () => {
   assert.deepEqual(
     [LIGHTING.key.shadowRadius, LIGHTING.key.shadowIntensity, LIGHTING.ambient.intensity, LIGHTING.ambient.ground],
-    [10, 0.4, 1.3, '#46513f'],
+    [10, 0.4, 1.1, '#a5c0ac'], // L68: ambient 1.1, ground colour #a5c0ac
   );
   assert.ok(LIGHTING.ambient.intensity <= 1.3 && LIGHTING.key.shadowIntensity >= 0.3, 'not over-brightened, shadow not removed');
 });
 
-test('L65 lighting: PCF shadow map (radius is honoured), 2048 map, radius 10, ambient 1.3 not over-brightened', () => {
+test('L65 lighting: PCF shadow map (radius is honoured), 2048 map, radius 10, ambient not over-brightened', () => {
   assert.equal(LIGHTING.key.shadow, 'PCF');
   assert.equal(LIGHTING.key.shadowMapSize, 2048);
   assert.equal(LIGHTING.key.shadowRadius, 10);
-  assert.equal(LIGHTING.ambient.intensity, 1.3);
+  assert.equal(LIGHTING.ambient.intensity, 1.1); // L68
   assert.ok(LIGHTING.ambient.intensity <= 1.3);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('shadowMap.type = PCFShadowMap') && !src.includes('PCFSoftShadowMap;'), 'renderer uses PCFShadowMap');
@@ -2440,11 +2440,9 @@ test('L65 seahorse crown: burial 0.048 (x1.2), five bumps and their angles uncha
   assert.equal(SEAHORSE_CROWN.length, 5);
 });
 
-test('L67 lighting: hemisphere light 1.3 (+0.15), shadow intensity 0.40, other lights and colours unchanged', () => {
-  assert.equal(LIGHTING.ambient.intensity, 1.3);
+test('L67 lighting (hemisphere, key, rim values superseded by L68): shadow intensity 0.40 and fill 1.25 unchanged', () => {
   assert.equal(LIGHTING.key.shadowIntensity, 0.4);
-  assert.deepEqual([LIGHTING.key.intensity, LIGHTING.fill.intensity, LIGHTING.rim.intensity], [1.85, 1.25, 0.9]);
-  assert.equal(LIGHTING.ambient.ground, '#46513f');
+  assert.equal(LIGHTING.fill.intensity, 1.25);
 });
 
 test('L67 lids: 30% of the lid thickness is embedded, the lid radius stays 1.25 x the eye radius, the vertical position is unchanged', () => {
@@ -2477,4 +2475,164 @@ test('L67 owl ear tufts: width x1.25 over OWL_TUFT_SPEC, count, angle and length
       near((Math.abs(t.rotation[2]) * 180) / Math.PI, deg, 0.5);
     });
   }
+});
+
+// ---- L68 (design v2.29, Stage 1): wilted look and stage lighting ----
+const octopusModel = (): CreatureModel => ({ ...base(), bulk: 1, posture: 'neutral', postureTiltDeg: 0, headFamily: 'Octopodidae' });
+const SPECIES68: [string, () => CreatureModel][] = [
+  ['seahorse', base], ['octopus', octopusModel], ['owl', bubo], ['raven', corvus], ['koala', koala], ['butterfly', () => butterflies()[0]!], ['bear', ursus],
+];
+const rad = (d: number): number => (d * Math.PI) / 180;
+
+test('L68 droop: per species 7/8/5/8/10/6/10 degrees, default 9, description and wilt block agree, fresh is 0', () => {
+  assert.deepEqual(WILT_DROOP_DEG, { seahorse: 7, octopus: 8, owl: 5, raven: 8, koala: 10, butterfly: 6, bear: 10 });
+  assert.equal(WILT_DROOP_DEFAULT_DEG, 9);
+  assert.ok(Math.abs(WILT_HEAD_TILT_RAD - rad(9)) < 1e-12);
+  for (const [k, make] of SPECIES68) {
+    const m = make();
+    assert.equal(wiltSpecies(m), k, k);
+    for (const h of ['stale', 'emergency'] as HealthState[]) {
+      const w = buildScene(m, h);
+      assert.ok(Math.abs(w.headGroup.tilt - rad(WILT_DROOP_DEG[k as keyof typeof WILT_DROOP_DEG])) < 1e-9, `${k} ${h}`);
+      assert.equal(w.wilt?.headTilt, w.headGroup.tilt);
+    }
+    assert.equal(buildScene(m, 'fresh').headGroup.tilt, 0);
+  }
+  for (const f of ['Mammalia', 'Aves', 'Zzz']) assert.ok(Math.abs(withFamily(f, 'stale').headGroup.tilt - rad(9)) < 1e-9, f);
+});
+
+// Share of the eye height covered by the lid along the eye's centre line, accounting for the lid's depth offset (same model as lidSolve).
+const lidClosure = (s: ReturnType<typeof buildScene>, nm: string): number => {
+  const side = nm === 'left' ? -1 : 1;
+  const eye = part(s.parts, `eye-${nm}`);
+  const lid = part(s.parts, `lid-${nm}`);
+  const [rx, ry] = [eye.rotation[0], eye.rotation[1]];
+  const d = [0, 1, 2].map((i) => lid.position[i]! - eye.position[i]!) as [number, number, number];
+  const [cx, sx, cy, sy] = [Math.cos(rx), Math.sin(rx), Math.cos(ry), Math.sin(ry)];
+  const a = [d[0], d[1] * cx + d[2] * sx, -d[1] * sx + d[2] * cx] as const; // inverse of Rx
+  const loc = [a[0] * cy - a[2] * sy, a[1], a[0] * sy + a[2] * cy] as const; // inverse of Ry
+  const eS = eye.scale.map((k) => k * eye.params.radius!) as Vec3;
+  const lS = lid.scale.map((k) => k * lid.params.radius!) as Vec3;
+  const ax = eS[0] < eS[2] ? 0 : 2; // the thin axis of the eyeball is its depth axis (x for the seahorse, z for the rest)
+  const [hb, tb, hl, tl, yc] = [eS[1], eS[ax], lS[1], lS[ax], loc[1]];
+  const dz = ax === 0 ? loc[0] * side : loc[2];
+  let ystar = hb;
+  for (let y = hb; y >= -hb; y -= hb / 4000) {
+    const zb = tb * Math.sqrt(Math.max(0, 1 - (y / hb) ** 2));
+    const q = (y - yc) / hl;
+    const zl = Math.abs(q) <= 1 ? dz + tl * Math.sqrt(1 - q * q) : -Infinity;
+    if (zl >= zb) ystar = y;
+    else break;
+  }
+  return (hb - ystar) / (2 * hb);
+};
+
+test('L68 eyelid closure: butterfly 25%, seahorse and raven 30%, octopus, owl, koala and bear 35%, default 32%; the lid is in front of the eyeball', () => {
+  assert.equal(WILT_LID_CLOSE_DEFAULT, 0.32);
+  assert.deepEqual(WILT_LID_CLOSE, { butterfly: 0.25, seahorse: 0.3, raven: 0.3, octopus: 0.35, owl: 0.35, koala: 0.35, bear: 0.35 });
+  for (const [k, make] of SPECIES68) {
+    const w = buildScene(make(), 'stale');
+    for (const nm of ['left', 'right']) {
+      near(lidClosure(w, nm), WILT_LID_CLOSE[k as keyof typeof WILT_LID_CLOSE], 0.01, `${k} ${nm} closure`);
+      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' ? part(w.parts, `lid-${nm}`).scale[1] : WILT_LID_SCALE_Y);
+      assert.ok(part(w.parts, `lid-${nm}`).position[1] > part(w.parts, `eye-${nm}`).position[1], `${k} lid above the eye centre`);
+    }
+  }
+  // generic head: lid height solved for the default 32% (centre-line model with the head z axis as depth)
+  const g = withFamily('Mammalia', 'stale');
+  assert.ok(part(g.parts, 'lid-left').position[1] > part(g.parts, 'eye-left').position[1]);
+  assert.equal(octopusModel().headFamily, 'Octopodidae');
+});
+
+test('L68 lidSolve: the solved edge sits at the requested share and a thin lid is thickened until it meets the eyeball', () => {
+  const r = lidSolve(0.32, 1, 1, 0.5, 2, -0.3);
+  assert.equal(r.depth, 2, 'a deep enough lid keeps its depth');
+  // edge check: lid front surface equals eyeball front at y* = 1 - 2 x 0.32
+  const yStar = 1 - 0.64;
+  const zb = Math.sqrt(1 - yStar * yStar);
+  near(-0.3 + r.depth * Math.sqrt(1 - ((yStar - r.lift) / 0.5) ** 2), zb, 1e-9);
+  const thin = lidSolve(0.35, 1, 1, 0.5, 0.2, -0.1);
+  assert.ok(thin.depth > 0.2, 'thickened');
+  const y2 = 1 - 0.7;
+  near(-0.1 + thin.depth * Math.sqrt(1 - ((y2 - thin.lift) / 0.5) ** 2), Math.sqrt(1 - y2 * y2), 1e-9);
+});
+
+test('L68 wilt colour: saturation 0.78, lightness -4 points, uniform; dark parts keep their lightness (floor), pupils are not darkened', () => {
+  assert.equal(WILT_SATURATION_MULT, 0.78);
+  assert.equal(WILT_LIGHTNESS_DELTA, 0.04);
+  const [, s0, l0] = hsl('#6fd08a');
+  const [, s1, l1] = hsl(wiltColor('#6fd08a'));
+  near(s1 / s0, 0.78, 0.03);
+  near(l1, l0 - 0.04, 0.01);
+  for (const [k, make] of SPECIES68) {
+    const f = buildScene(make(), 'fresh');
+    const w = buildScene(make(), 'stale');
+    for (const n of ['eye-pupil-left', 'nose', 'beak-left', 'beak']) {
+      const pf = f.parts.find((p) => p.name === n);
+      const pw = w.parts.find((p) => p.name === n);
+      if (pf === undefined || pw === undefined) continue;
+      assert.ok(Math.abs(hsl(pw.color)[2] - hsl(pf.color)[2]) < 0.01, `${k} ${n} lightness kept`);
+    }
+  }
+});
+
+test('L68 wilted body: scale [1.02, 0.95, 1.02] of the fresh body, breath 4.2 s / 1.3% on x and z only', () => {
+  for (const [k, make] of SPECIES68) {
+    const f = part(buildScene(make(), 'fresh').parts, 'body').scale;
+    const w = part(buildScene(make(), 'stale').parts, 'body').scale;
+    near(w[0] / f[0], 1.02, 1e-3, k);
+    near(w[1] / f[1], 0.95, 1e-3, k);
+    near(w[2] / f[2], 1.02, 1e-3, k);
+    assert.deepEqual(buildScene(make(), 'stale').breathe, { periodSeconds: 4.2, amplitude: 0.013, axes: 'xz' });
+  }
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes("description.breathe.axes === 'xz'"), 'renderer keeps the height still for the lateral breath');
+});
+
+test('L68 gaze and highlight: wilted iris and pupil sit 3 to 6 degrees up on the eyeball; the highlight keeps 75 to 85% of the fresh contrast', () => {
+  assert.deepEqual([wiltGazeDeg(5), wiltGazeDeg(7), wiltGazeDeg(8), wiltGazeDeg(9), wiltGazeDeg(10), wiltGazeDeg(40)], [3, 3.5, 4, 4.5, 5, 6]);
+  assert.ok(WILT_HIGHLIGHT_STRENGTH >= 0.75 && WILT_HIGHLIGHT_STRENGTH <= 0.85);
+  for (const [k, make] of SPECIES68) {
+    const f = buildScene(make(), 'fresh');
+    const w = buildScene(make(), 'stale');
+    for (const nm of ['left', 'right']) {
+      const ball = part(w.parts, `eye-${nm}`);
+      const R = ball.params.radius! * (ball.scale[1] / WILT_EYE_SCALE_Y);
+      for (const layer of ['eye-iris', 'eye-pupil']) {
+        const pw = part(w.parts, `${layer}-${nm}`);
+        const pf = part(f.parts, `${layer}-${nm}`);
+        // offset of the layer relative to the eye centre along the eye's up axis, wilted minus fresh
+        const a = ball.rotation[0];
+        const up = [0, Math.cos(a), Math.sin(a)];
+        const dUp = [0, 1, 2].reduce((acc, i) => acc + ((pw.position[i]! - ball.position[i]!) - (pf.position[i]! - part(f.parts, `eye-${nm}`).position[i]!)) * up[i]!, 0);
+        const angle = deg(Math.asin(dUp / R));
+        assert.ok(angle >= 3 - 0.3 && angle <= 6 + 0.3, `${k} ${nm} ${layer} gaze ${angle.toFixed(2)} deg`);
+      }
+      const base = part(w.parts, `eye-pupil-${nm}`).color;
+      const hw = part(w.parts, `eye-highlight-${nm}`).color;
+      const hf = part(f.parts, `eye-highlight-${nm}`).color;
+      const contrastW = lum(hw) - lum(base);
+      const contrastF = lum(hf) - lum(part(f.parts, `eye-pupil-${nm}`).color);
+      const ratio = contrastW / contrastF;
+      assert.ok(ratio >= 0.75 && ratio <= 0.85, `${k} highlight strength ${ratio.toFixed(3)}`);
+    }
+  }
+});
+
+test('L68 lighting: key #fff1dc 2.0, hemisphere #f4fbff / #a5c0ac 1.1, rim 0.5, exposure 1.0, all inside the requested ranges; identical for every health', () => {
+  assert.equal(LIGHTING.key.color, '#fff1dc');
+  assert.ok(LIGHTING.key.intensity >= 2.0 && LIGHTING.key.intensity <= 2.5);
+  assert.equal(LIGHTING.ambient.sky, '#f4fbff');
+  assert.equal(LIGHTING.ambient.ground, '#a5c0ac');
+  assert.ok(LIGHTING.ambient.intensity >= 1.0 && LIGHTING.ambient.intensity <= 1.4);
+  assert.ok(LIGHTING.rim.intensity >= 0.4 && LIGHTING.rim.intensity <= 0.6);
+  assert.ok(LIGHTING.exposure >= 1.0 && LIGHTING.exposure <= 1.1);
+  assert.deepEqual([LIGHTING.key.intensity, LIGHTING.ambient.intensity, LIGHTING.rim.intensity, LIGHTING.exposure], [2.0, 1.1, 0.5, 1.0]);
+  for (const [, make] of SPECIES68) {
+    const m = make();
+    const fresh = buildScene(m, 'fresh').lighting;
+    for (const h of ['stale', 'emergency'] as HealthState[]) assert.deepEqual(buildScene(m, h).lighting, fresh, 'a wilted creature is not lit darker');
+  }
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('toneMappingExposure = description.lighting.exposure'), 'renderer applies the exposure');
 });

@@ -1,22 +1,26 @@
-/* Haunted-botanical-lab tone (creature-design.md rule d): deep green/ink
-   background, parchment specimen label. Same look in every health state. */
+/* Pale-mint stage tone (L68, design v2.29): the page and the creature stage share one vertical gradient (--stage-top to --stage-bottom,
+   the same colours as the three.js scene and the SVG fallback), with dark text on it and the parchment specimen label.
+   Same look in every health state. Text contrast on the gradient is at least 4.5:1 (see design.md v2.29). */
 :root {
+  --stage-top: #e1f0e8;
+  --stage-bottom: #a6cbbf;
+  --text: #14281f; /* 8.8:1 on the darkest gradient colour */
+  --text-muted: #2b4338; /* 6.1:1 on the darkest gradient colour */
   --ink: #0d1a14;
   --ink-2: #14281f;
   --moss: #2f5a45;
   --parchment: #efe6cc;
   --parchment-edge: #c9b98a;
   --parchment-text: #2b2417;
-  --muted: #a9b8ad;
   --warn: #b3452f;
   --ok: #2b7043;
   --serif: Georgia, 'Times New Roman', serif;
   --mono: ui-monospace, Consolas, monospace;
 
   font: 16px/1.5 var(--serif);
-  color: var(--parchment);
-  background: var(--ink);
-  color-scheme: dark;
+  color: var(--text);
+  background: var(--stage-bottom);
+  color-scheme: light;
 }
 
 * {
@@ -26,7 +30,8 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(ellipse at top, var(--ink-2), var(--ink) 70%);
+  background: linear-gradient(180deg, var(--stage-top), var(--stage-bottom));
+  background-attachment: fixed;
 }
 
 .visually-hidden {
@@ -56,12 +61,12 @@ h1 {
   font-size: 2rem;
   font-weight: 500;
   letter-spacing: 0.04em;
-  color: var(--parchment);
+  color: var(--text);
 }
 
 .tagline {
   margin: 4px 0 0;
-  color: var(--muted);
+  color: var(--text-muted);
   font-style: italic;
 }
 
@@ -93,7 +98,7 @@ input {
   min-width: min(90vw, 560px);
   aspect-ratio: 1 / 1;
   margin: 0 auto;
-  background: radial-gradient(circle at 50% 40%, #1d3a2d, #0f2119 75%);
+  background: linear-gradient(180deg, var(--stage-top), var(--stage-bottom));
   border: 2px solid var(--moss);
   border-radius: 14px;
   display: flex;
@@ -136,7 +141,7 @@ input {
   margin-left: 8px;
   font-family: var(--mono);
   font-size: 0.9rem;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 /* Specimen label: parchment museum tag */
@@ -146,7 +151,7 @@ input {
   border: 3px double var(--parchment-edge);
   border-radius: 6px;
   padding: 14px 18px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 16px rgba(20, 40, 31, 0.25);
 }
 
 .label-name {
@@ -201,7 +206,7 @@ input {
 /* Copy next to the Feed button */
 .feed-copy {
   padding: 12px 16px;
-  background: rgba(239, 230, 204, 0.06);
+  background: rgba(255, 255, 255, 0.35);
   border-left: 4px solid var(--moss);
   border-radius: 4px;
 }
@@ -218,12 +223,12 @@ input {
 .copy-cases {
   margin: 0;
   padding-left: 20px;
-  color: var(--muted);
+  color: var(--text-muted);
   font-size: 0.92rem;
 }
 
 .copy-cases .active-case {
-  color: var(--parchment);
+  color: var(--text);
   font-weight: 700;
 }
 
@@ -256,12 +261,12 @@ button:disabled {
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--parchment);
+  outline: 2px solid var(--ink-2); /* L68: dark ring, visible on the light page */
   outline-offset: 2px;
 }
 
 .loading {
-  color: var(--muted);
+  color: var(--text-muted);
   font-style: italic;
 }
 
@@ -272,19 +277,20 @@ input:focus-visible {
   background: rgba(179, 69, 47, 0.25);
   border: 1px solid var(--warn);
   border-radius: 6px;
+  color: var(--text);
 }
 
 .sources {
   margin: 0;
   text-align: center;
   font-size: 0.85rem;
-  color: var(--muted);
+  color: var(--text-muted);
 }
 
 .footer {
   text-align: center;
   font-size: 0.85rem;
-  color: var(--muted);
+  color: var(--text-muted);
   border-top: 1px solid var(--moss);
   padding-top: 10px;
 }

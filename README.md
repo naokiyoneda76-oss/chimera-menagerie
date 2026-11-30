@@ -28,7 +28,7 @@ Build:
 npm run build
 ```
 
-Run the 256 automated tests:
+Run the 267 automated tests:
 
 ```sh
 npm test
@@ -46,7 +46,7 @@ VITE_FIXTURE=1 npm run build
 
 | Kiro feature | How we used it | Why it worked | Evidence in repo |
 | --- | --- | --- | --- |
-| Specs (.kiro/specs) | Requirements, design and tasks for the whole creature system, versioned through design v2.28 | Every session coded against the same contract | `.kiro/specs/chimera-core/` |
+| Specs (.kiro/specs) | Requirements, design and tasks for the whole creature system, versioned through design v2.29 | Every session coded against the same contract | `.kiro/specs/chimera-core/` |
 | Steering (.kiro/steering) | Four standing rule files: product.md, tech.md, structure.md, creature-design.md (the value-to-part stitching map) | Sessions inherited the same design law across 50+ sessions | `.kiro/steering/` |
 | Kiro Web agent sessions | One scoped task per session, each producing a PR verified (build + tests + screenshots) before merge | Small, reviewable steps | Merged PRs list on GitHub |
 | Custom MCP servers | weather-mcp / seismic-mcp / species-mcp in `mcp/` — built with Kiro; the recorded snapshot bundle was produced by running them locally over stdio JSON-RPC (the Kiro Web sandbox cannot reach the external APIs); the app calls the APIs directly at runtime | The snapshot bundle every creature is born from was produced by these tools | `mcp/`, `.kiro/settings/mcp.json` |

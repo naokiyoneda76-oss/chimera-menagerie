@@ -1,7 +1,9 @@
 import {
   ACESFilmicToneMapping,
   BufferGeometry,
+  CanvasTexture,
   CatmullRomCurve3,
+  CircleGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -12,6 +14,7 @@ import {
   HemisphereLight,
   Material,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   OrthographicCamera,
   PCFShadowMap,
@@ -27,6 +30,7 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
+import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
 // ui/creature-view.ts so tests and the SVG fallback never touch three.
@@ -37,8 +41,42 @@ export interface ThreeCreature {
   canvas: HTMLCanvasElement;
 }
 
-const BACKGROUND = '#14261b';
-const GROUND = '#1a3020';
+// L68 (v2.29): light stage. The background is a vertical gradient (STAGE_BACKGROUND), the ground and contact shadow colours are in stage.ts.
+const GROUND = STAGE_GROUND_COLOR;
+
+// Vertical gradient as a texture (2 x 256 canvas, sRGB, so it is not tone mapped and keeps its colours). Browser only, like the whole module.
+function gradientBackground(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 2;
+  c.height = 256;
+  const g = c.getContext('2d');
+  if (g !== null) {
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, STAGE_BACKGROUND.top);
+    grad.addColorStop(1, STAGE_BACKGROUND.bottom);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 2, 256);
+  }
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
+// Soft alpha mask for the contact shadow: opaque centre, transparent rim.
+function contactShadowMask(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  if (g !== null) {
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#ffffff');
+    grad.addColorStop(1, '#000000');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+  }
+  return new CanvasTexture(c);
+}
 const AZIMUTH = (37 * Math.PI) / 180;
 const ELEVATION = (10 * Math.PI) / 180;
 const CREATURE_STAGE_FRACTION = 0.8; // creature height / stage height
@@ -117,7 +155,7 @@ function geometryFor(part: ScenePart): BufferGeometry {
 }
 
 export function mountThreeCreature(container: HTMLElement, model: CreatureModel, health: HealthState): ThreeCreature {
-  const geometries: BufferGeometry[] = [];
+  const geometries: { dispose(): void }[] = []; // geometries and textures
   const materials: Material[] = [];
   const renderer = new WebGLRenderer({ antialias: true });
   // If anything below throws, release the GL context and GPU resources before
@@ -136,7 +174,7 @@ export function mountThreeCreature(container: HTMLElement, model: CreatureModel,
 
 function buildCreature(
   renderer: WebGLRenderer,
-  geometries: BufferGeometry[],
+  geometries: { dispose(): void }[],
   materials: Material[],
   container: HTMLElement,
   model: CreatureModel,
@@ -150,7 +188,7 @@ function buildCreature(
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap; // L65: PCFSoft ignores shadow.radius on directional lights in three 0.180
   renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = description.lighting.exposure; // L68: from the description (1.0)
   renderer.outputColorSpace = SRGBColorSpace;
   const canvas = renderer.domElement;
   canvas.setAttribute('role', 'img');
@@ -161,7 +199,9 @@ function buildCreature(
   canvas.style.display = 'block';
 
   const scene = new Scene();
-  scene.background = new Color(BACKGROUND);
+  const backgroundTexture = gradientBackground();
+  geometries.push(backgroundTexture);
+  scene.background = backgroundTexture;
 
   const group = new Group();
   scene.add(group);
@@ -215,6 +255,23 @@ function buildCreature(
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
+  const bodyPart = description.parts.find((p) => p.name === 'body');
+  if (bodyPart !== undefined) {
+    const maskTexture = contactShadowMask();
+    const contactGeometry = new CircleGeometry(1, 48);
+    const contactMaterial = new MeshBasicMaterial({
+      color: new Color(STAGE_CONTACT_SHADOW.color), alphaMap: maskTexture, transparent: true, opacity: STAGE_CONTACT_SHADOW.opacity, depthWrite: false,
+    });
+    geometries.push(contactGeometry, maskTexture);
+    materials.push(contactMaterial);
+    const contact = new Mesh(contactGeometry, contactMaterial);
+    contact.rotation.x = -Math.PI / 2;
+    contact.position.y = 0.003 * unit;
+    contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
+    scene.add(contact);
+  }
 
   const L = description.lighting;
   scene.add(new HemisphereLight(new Color(L.ambient.sky), new Color(L.ambient.ground), L.ambient.intensity));
@@ -273,7 +330,8 @@ function buildCreature(
     const t = ms / 1000;
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
-      bodyMesh.scale.set(bodyScale[0] * k, bodyScale[1] * k, bodyScale[2] * k);
+      const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
+      bodyMesh.scale.set(bodyScale[0] * k, bodyScale[1] * ky, bodyScale[2] * k);
     }
     if (trembles) {
       const a = description.tremorAmplitude * unit * 0.005;
