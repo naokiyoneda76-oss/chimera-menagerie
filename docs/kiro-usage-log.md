@@ -517,6 +517,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `node --test` in the sandbox: 277 pass, 0 fail. `node_modules` is not installed and the sandbox cannot reach the npm registry, so the project `tsc`, `npm run build` and the real render were not run (global TypeScript 5.9: only the missing `vite/client` types error). The look is unverified. Production dist was not built, so the "no fixture string in dist" check was not run; nothing touching the fixture flag changed.
 
+## L70: orbit camera, tap reaction, seahorse neck plates removed (design v2.31)
+
+**Date**: 2026-11-30 (sandbox clock). Branch `feature/L70-orbit-tap-seahorse`, from `main` (c9bf443, L69 merged). Renderer interaction, one seahorse part group, tests and docs.
+
+**Why**: the seahorse neck plates still read as a collar, and the viewer could not turn or touch the creature.
+
+**What changed** (new `render/interaction.ts` and `render/interaction.test.ts`, `render/three-renderer.ts`, `render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.31, tasks.md 9.46, README test count and design version): (1) drag orbit on the canvas with Pointer Events (mouse, touch, pen; one active pointer): azimuth free, polar angle clamped to 20 to 75 degrees, 0.005 rad per pixel, no inertia; (2) tap reaction: tap = under 8 px and under 350 ms at pointerup, raycast must hit the creature; hop 0.06H fresh / 0.02H wilted, head lift 6 / 2 degrees, blink, ground ripple to 1.2W / 0.7W; taps during a reaction are ignored and the pose is recomputed from time every frame, so nothing accumulates; (3) all `neck-plate-*` parts and their unused constants and helpers removed. The camera angles and the reaction live in the renderer only; `buildScene` and the scene description are untouched by them.
+
+**Deviations and open points**: the old start view (elevation 10 degrees, polar 80) is outside the 20 to 75 degree clamp, so the start view is now polar 75 (elevation 15 degrees), a small change of the default look. The tap reaction is disabled under `prefers-reduced-motion` (the drag stays). `touch-action: none` on the canvas means a finger drag on the creature does not scroll the page. Expected test values changed in `scene3d.test.ts`: the L51 ventral plate test became a no-plates test with the exact seahorse part list, and the wilt test no longer lists `neck-plate-0`. Description check against `main`: for seven family and health combinations only the six `neck-plate-*` parts differ and `framing.height` is the same.
+
+**Verification status**: `node --test` in the sandbox: 285 pass, 0 fail (277 before). `node_modules` is not installed and the sandbox cannot reach the npm registry, so `npm run build`, the three.js type check (non-test sources compile with tsc 5.9 except the missing `three` import) and the "no fixture string in dist" check were not run; no fixture-flag code was touched and the new production module contains no such string. The drag, tap, touch and look were not tried in a browser.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.
