@@ -64,10 +64,12 @@ export interface LightingDescription {
 // L45: ambient 1.25 to 1.35, key 1.9 to 1.7 and shadow radius 4 to 10 against hard shadows and a crushed lower body.
 // L47: the "hat" seam on the octopus head was a lighting colour split (warm key over cool fill on a desaturated base),
 // not a shape. All light colours are now near neutral, the shadow is weaker (intensity 0.55) and the key sits higher.
+// L63 (v2.25): softer shadow (radius 10 to 14, intensity 0.55 to 0.45) and a lifted underside (hemisphere ground colour #2a3324 to #46513f,
+// ambient intensity 1.0 to 1.1). Key, fill and rim are unchanged, so the wilted mood stays.
 // Positions are in units of (height / 3) relative to the creature centre.
 export const LIGHTING: LightingDescription = {
-  ambient: { sky: '#e6e9e2', ground: '#2a3324', intensity: 1.0 },
-  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCFSoft', shadowRadius: 10, shadowIntensity: 0.55 },
+  ambient: { sky: '#e6e9e2', ground: '#46513f', intensity: 1.1 },
+  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCFSoft', shadowRadius: 14, shadowIntensity: 0.45 },
   fill: { color: '#e9e4d8', intensity: 1.25, position: [3, 1.5, 5] },
   rim: { color: '#d9e4d2', intensity: 0.9, position: [1, 3, -4] },
 };
@@ -78,7 +80,7 @@ export const WILT_LIGHTNESS_FLOOR = 0.45;
 export const WILT_HEAD_TILT_RAD = 0.49; // 28 degrees
 export const WILT_BODY_SCALE: Vec3 = [1.06, 0.84, 1.04];
 export const WILT_EYE_SCALE_Y = 0.7; // L47: back from 0.5; the sleepy look comes from the lid part, not from squashing the eye
-export const WILT_LID_RADIUS_MULT = 1.15; // lid sphere radius / eye radius
+export const WILT_LID_RADIUS_MULT = 1.25; // lid sphere radius / eye radius (L63: 1.15 to 1.25 so the lid wraps the eye instead of reading as a separate ellipsoid)
 export const WILT_LID_SCALE_Y = 0.4; // lid is squashed vertically
 export const WILT_LID_LIFT = 0.25; // lid centre above the eye centre, in eye radii
 export const WILT_LID_OUT = 0.1; // lid centre outward of the eye centre, in eye radii
@@ -214,6 +216,7 @@ export function crownShade(primary: string): string {
   return hslToRgb(h, s, l * SEAHORSE_CROWN_SHADE);
 }
 const HEAD_TINT_LIGHTNESS = 1.5; // octopus suckers: same hue, lighter (L47: 1.35 to 1.5)
+export const LEG_FOOT_SCALE = 1.15; // L63: foot radius x1.15 (0.13 to 0.1495 x bulk) for a firmer ground contact
 export const LEG_FOOT_SQUASH = 0.5; // L45: foot sphere y scale; it rests on the ground (centre at footR x squash)
 
 // ---- Octopus head and arms, rebuilt (L55, design v2.16) ----
@@ -233,7 +236,7 @@ export const OCTOPUS_EYE = {
 } as const;
 // Lid: a flat ellipsoid in the head colour over the eye. Lift = lid centre above the eye centre, in H. Fresh covers the top 10 to 15% of the
 // eye; wilted (eye scaled by WILT_EYE_SCALE_Y) covers less than 60%, so at least 40% stays visible.
-export const OCTOPUS_LID = { semi: [0.047, 0.04, 0.026], liftFresh: 0.0625, liftWilted: 0.022 } as const;
+export const OCTOPUS_LID = { semi: [0.051, 0.0435, 0.026], liftFresh: 0.0625, liftWilted: 0.022 } as const;
 export type OctopusPair = 'A' | 'B' | 'C' | 'D';
 // arm-0..7 in this order; even index = left (x < 0), odd = right. Four mirror pairs.
 export const OCTOPUS_ARM_PAIRS: readonly OctopusPair[] = ['A', 'A', 'B', 'B', 'C', 'C', 'D', 'D'];
@@ -976,7 +979,8 @@ export const KOALA_SKULL = { semi: [0.3, 0.275, 0.25] } as const; // width 0.60H
 export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the body, so no neck shows
 export const KOALA_EAR = { size: [0.4, 0.42, 0.12], x: 0.28, y: 0.17, z: -0.02 } as const; // outer edges at +-0.48H: total width 0.96H
 export const KOALA_INNER_EAR = { size: [0.23, 0.25, 0.03] } as const; // head tint, on the ear front
-export const KOALA_FRINGE = { count: 8, diameter: 0.14 } as const; // fluffy rim spheres; centres on the ear outline inset by one radius, so the width stays 0.96H
+export const KOALA_FRINGE = { count: 8, diameter: 0.14, sink: 0.25 } as const; // L63: sink = how far each sphere centre moves inward, in fringe radii, so the seam with the ear is buried.
+// fluffy rim spheres; centres on the ear outline inset by one radius, so the width stays 0.96H
 export const KOALA_NOSE = { size: [0.175, 0.215, 0.14], y: 0, z: 0.2 } as const; // front at 0.27H, ahead of the skull front 0.25H
 export const KOALA_EYE = { x: 0.16, dy: 0.0538, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013 } as const; // dy: centre of the nose's upper half (0.25 x nose height)
 export const KOALA_BODY_TOP_PER_H = 1 - (0.055 + (KOALA_EAR.y + KOALA_EAR.size[1] / 2)); // body top: 0.565H, so the ear tops are at H
@@ -1013,7 +1017,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
       const a = ((i + 0.5) * 2 * Math.PI) / KOALA_FRINGE.count;
       ell(
         `ear-fringe-${nm}-${i}`,
-        loc(side * (E.x + (E.size[0] / 2 - fr) * Math.cos(a)), E.y + (E.size[1] / 2 - fr) * Math.sin(a), E.z),
+        loc(side * (E.x + (E.size[0] / 2 - fr * (1 + KOALA_FRINGE.sink)) * Math.cos(a)), E.y + (E.size[1] / 2 - fr * (1 + KOALA_FRINGE.sink)) * Math.sin(a), E.z),
         [KOALA_FRINGE.diameter, KOALA_FRINGE.diameter, KOALA_FRINGE.diameter], fringeColor,
       );
     }
@@ -1734,7 +1738,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   } else {
     const c = Math.max(2, l.count);
     const h = (l.type === 'long' ? 0.9 : 0.35) * model.bulk;
-    const footR = 0.13 * model.bulk;
+    const footR = 0.13 * LEG_FOOT_SCALE * model.bulk;
     const cap = footR * LEG_FOOT_SQUASH; // L45: the leg ends in a squashed sphere instead of a flat cylinder end
     for (let i = 0; i < c; i++) {
       const x = c === 1 ? 0 : (-48 + (96 * i) / (c - 1)) / 70;
