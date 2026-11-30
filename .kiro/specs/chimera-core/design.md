@@ -266,7 +266,7 @@ Per-part responsibility (Contract 3):
 - **Per-part palettes (Contract 3)**: palettes are per-part, not one shared palette. Body, limbs and pattern colors are derived from the weather seed (body plan and mood select within the weather palette); head colors are tones derived from the species seed; aura colors derive from the seismic seed. The only elements shared across parts are line style and rendering language.
 - **Health state** (computed separately) → saturation, droop shape changes, aura visibility, animation on/off — ALL applied by the renderer from the health state alone; `generateCreature` does not model wilt and takes no health input.
 
-Determinism guarantee: same inputs → byte-identical `CreatureModel`. No `Math.random()` anywhere.
+Determinism guarantee: identical (feed values, city identity) → identical `CreatureModel`; byte-identical SVG is guaranteed only under identical (feed values, city identity, health state, render conditions). No `Math.random()` anywhere.
 
 ### render/ (SVG and Label)
 
@@ -349,8 +349,9 @@ function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
 
 - The controller is constructed with `{ bundle: SnapshotBundle, nowUtc: () => string }` and passes the bundle into `displayFromSnapshot` / `executeFeed`. For a Feed, the controller passes its now-provider ITSELF into `executeFeed` (not a sampled string); `executeFeed` samples it once after the fetch settles (Contract 1: applied results are evaluated at completion time, never at click/start time), and that instant becomes the update's `evaluatedAtUtc`. For `displayFromSnapshot` (synchronous), the controller samples the provider and passes the instant.
 - The update callback signature is `onUpdate(result, { loading, evaluatedAtUtc, errorNote })`, where `evaluatedAtUtc` is the exact instant used for that update's health evaluation and `errorNote: string | null` is null on normal updates and carries a short error note when a Feed ended abnormally. The UI computes all data ages from `evaluatedAtUtc`.
-- When a Feed settles (applied, superseded, or ended abnormally), the controller always clears that operation's loading flag.
-- If the latest Feed ends abnormally (an unexpected exception, not an ordinary per-feed failure), the controller keeps the previously displayed result, clears the loading flag, resumes the re-evaluation schedule from the settle moment, and emits an update whose `errorNote` carries a short error note so the UI can show that the Feed failed while the previous creature remains.
+- When the LATEST Feed settles (applied or ended abnormally), the controller clears that operation's loading flag. A superseded Feed that settles has zero side effects: it does not touch the shared loading flag, the re-evaluation timer, `evaluatedAtUtc`, and emits no update.
+- If the latest Feed ends abnormally (an unexpected exception, not an ordinary per-feed failure), the controller keeps the previously retained slices, clears the loading flag, resumes the re-evaluation schedule from the settle moment, and RE-EVALUATES the retained slices at the settle instant (the monotonic guard applies, so health can only stay or worsen). It emits the update with THAT `evaluatedAtUtc` and `errorNote` set, so the UI can show that the Feed failed while the previous creature remains, with its state and data age correct for the settle instant.
+- Test clock and production isolation: in fixture mode the page shows a small test panel (fixture mode only) with an offset-minutes input and an Apply button. Apply sets the offset provider's offset and immediately calls the controller's re-evaluation; setting the offset back to 0 and pressing Apply restores real time. The fixture bootstrap (fixture bundle import, test panel, offset provider) is included ONLY in a test build (build-time flag `VITE_FIXTURE=1`); the production build does not contain the fixture path at all, and `?fixture=1` has no effect there.
 
 **care/feed.ts**:
 ```typescript
@@ -417,6 +418,8 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
 
 (Boundary behavior — including the exactly-30-minutes case — is defined by Contract 1 and is not restated here.)
 
+Future reference times (Contract 1): a reference time up to 5 minutes after `nowUtc` yields a negative raw age that is clamped to 0; a reference time more than 5 minutes after `nowUtc` makes that slice's timestamp invalid (live path: the slice is a fetch failure and falls back per Contract 1; snapshot loader: a stage-2 validation failure for that record/slice). The data-age indicator never displays a negative age.
+
 **Re-evaluation**:
 - A 60-second timer in the care controller (`care/controller.ts`) calls `reevaluate(current, nowUtc)`.
 - Also re-evaluate when the tab becomes visible again (`visibilitychange` event).
@@ -440,7 +443,7 @@ Total function: `loadSnapshot` never throws at any stage. It implements Contract
 - **Weather**: extract `weather.cities[city.id]` (a missing key fails this feed only). Required: `temperatureC`, `humidityPct`, `weatherCode`, `windSpeedKmh`, `windDirectionDeg`, `precipitationMm`, `observedAtUtc`, correctly typed and in range.
 - **Seismic**: the entire seismic document, shared by all cities. Required: `eventCount`, `maxMagnitude` (number or null), `anyTsunami`, `generatedAtUtc`.
 
-**Stage 2 — Per-record (species).** Records in the species array that are not objects or fail the `SpeciesValues` schema are skipped. The city's record is the valid record whose `canonicalName === city.speciesName`; if no valid record matches, the species feed alone is substituted. Required fields: `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus`, `resolvedAtUtc` (nullable ranks are valid; for bundle records `resolvedAtUtc` must be a parseable non-null ISO 8601 string, because null is valid ONLY in the built-in emergency constant, which is code, not bundle data).
+**Stage 2 — Per-record (species).** Records in the species array that are not objects or fail the `SpeciesValues` schema are skipped. The city's record is the valid record whose `canonicalName === city.speciesName`; if no valid record matches, the species feed alone is substituted. Required fields: `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus`, `resolvedAtUtc` (nullable ranks are valid; for bundle records `resolvedAtUtc` must be a parseable non-null ISO 8601 string, because null is valid ONLY in the built-in emergency constant, which is code, not bundle data). A record or slice whose reference time is more than 5 minutes after `nowUtc` fails this stage (Contract 1, future reference times); up to 5 minutes ahead is tolerated and clamped to age 0 at evaluation.
 
 **Stage 3 — Manifest.** If `manifest.fetchedAtUtc` is missing or not a parseable ISO 8601 string, `manifestFetchedAtUtc` is `null` (recording date unavailable) while otherwise-valid slices are kept. Otherwise `manifestFetchedAtUtc` is `manifest.fetchedAtUtc`.
 

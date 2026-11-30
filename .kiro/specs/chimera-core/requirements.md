@@ -126,7 +126,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 5.5. WHEN feed values are quantized (rounded temperature, wind speed ranges, magnitude buckets) THEN the system SHALL apply consistent quantization rules across all runs.
 
-5.6. Determinism is defined over the pair (feed values, city identity): identical pairs SHALL produce byte-identical SVG.
+5.6. Identical (feed values, city identity) SHALL produce an identical CreatureModel. Byte-identical SVG is guaranteed only under identical (feed values, city identity, health state, render conditions).
 
 5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3, with the guarantee scoped in four layers: (1) CreatureModel fields — each part's model fields are computed only from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3; (2) SVG part fragments — under the same health state and the same render conditions, WHEN only the weather values change THEN the aura and head fragments SHALL remain byte-identical, WHEN only the seismic values change THEN the body and head fragments SHALL remain byte-identical, and WHEN only the species values change THEN the body and aura fragments SHALL remain byte-identical; (3) final rendered output — the health state, decided from ALL slices per Contract 1, MAY change the global rendering of every part at once (saturation, droop, aura visibility, animation); that is a health effect, not a leak between feeds, and is outside this guarantee; (4) the specimen ID is derived from the quantized inputs of all feeds (REQ-5.8) and is not part of this guarantee.
 
@@ -166,7 +166,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 7.4. The label SHALL show each feed's source state as `live`, `snapshot`, or `emergency` (never `cache`; there is no last-good cache).
 
-7.5. The label SHALL show the reference time of each feed, using the reference-time kinds defined in Contract 1: weather model valid time (observedAtUtc), seismic feed generation time (generatedAtUtc), species resolution time (resolvedAtUtc).
+7.5. The label SHALL show the reference time of each feed, using the reference-time kinds defined in Contract 1: weather model valid time (observedAtUtc), seismic feed generation time (generatedAtUtc), species resolution time (resolvedAtUtc). Exception: for an emergency slice, no real reference time exists and none is displayed; the substitution instant is never shown under a reference-time-kind label.
 
 7.6. WHEN a feed's slice is from the snapshot bundle THEN the label SHALL show the bundle recording date (from `manifest.json` `fetchedAtUtc`) for that feed. If the bundle's recording date is unavailable (manifest fetchedAtUtc missing or invalid), the label states that the recording date is unavailable and shows no date, while snapshot slices are still shown as snapshot.
 
