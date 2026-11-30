@@ -1,0 +1,41 @@
+# Product: Chimera Menagerie (Kiroween 2026, Frankenstein category)
+
+## What it is
+A creature-care web app where a single monster is stitched together from live public data about the planet right now. The creature's body, mood, and health literally ARE real-world feeds: weather, earthquakes, and species data.
+
+One line: "This creature is alive because the planet is."
+
+## Core experience
+1. **City selection**: The visitor picks a city. The creature they first see is stitched together from that city's recorded snapshot — real data recorded earlier, bundled into the app, with the label showing the recording date. The creature starts wilted. Feed is the one action that brings it back.
+
+   The snapshot creature is deterministically generated from:
+   - Weather (Open-Meteo): body plan, element, mood
+   - Earthquakes (USGS M4.5+ past day): aura, tremor, agitation
+   - Species (GBIF taxonomy lookup): head silhouette, name seed. Each city is assigned a fixed scientific name resolved via `species/match` — a taxonomy lookup, not a live feed of the city's current wildlife.
+   - Wind (part of the weather feed): limbs, wings
+
+2. **Care loop**: The creature is born from the recorded snapshot bundle that ships inside the built app: stitched together from real recorded data and already wilted, with the label showing the recording date. Feed is the one action: it re-fetches the live feeds, and fresh data visibly revives the creature — color, posture and aura return. Like Frankenstein's creature, it starts lifeless and is brought back by what it is fed. The snapshot is bundled into the build itself (no runtime download), so the demo survives external API outages and fully offline viewing after the page has loaded; if the page itself cannot load, no web app can render, and that case is outside the promise. The first screen explains this by itself, with no video or external instructions: the specimen label and the copy next to the Feed button state that the creature was born from a recorded snapshot (with its recording date) and that feeding it live data revives it.
+
+3. **One creature on screen**: No collection, no multi-creature care.
+
+## Audience and problem
+
+**Audience**: Hackathon judges first; beyond them, anyone who enjoys ambient data art — people who would keep a 'living planet' creature open on a screen.
+
+**Problem**: Live planetary data (weather models, earthquake feeds, taxonomy records) is real and constantly changing, but abstract and invisible — for most people it stays as numbers on a dashboard, never something they can watch age and revive. This app gives three of those feeds one body, so the planet's current state becomes something you can see age and revive.
+
+## Out of scope
+These are explicitly cut for the 3-day plan:
+- Menagerie / collection wall of past creatures
+- "Planet Vitals" dashboard mode
+- ISS position and tides/moon feeds (feeds are capped at three)
+- Extra care actions beyond feed/refresh
+- Design polish beyond "coherent, not broken"
+
+## Judging frame
+- The app is free, runs in the browser, requires no login — choices made to keep the work testable by anyone during the judging period (ending 2027-01-30 06:00 JST).
+- Stage 1 gate: Frankenstein theme fit + genuine, substantial use of Kiro.
+- The Impact story is carried by framing ("a playful front-end for real planetary data"), not by extra screens.
+
+## Tone
+Playful and a little haunted (Kiroween), never horror-graphic. English UI.

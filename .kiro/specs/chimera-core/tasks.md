@@ -1,0 +1,212 @@
+# Chimera Core — Tasks
+
+## Contract 4 — Implementation task order (canonical)
+
+The tasks in this file are executed in the order written. The order is one-directional: (1) common types and city presets, (2) feed layer, (3) generation, (4) rendering, (5) snapshot loading, (6) care-loop orchestration, (7) MCP servers and snapshot bundle production, (8) hooks, (9) UI integration and first-screen copy, (10) integration verification. No task may depend on the output of a later phase; if a task seems to need something from a later phase, that is a defect in this file, fixed by moving the task — never by a forward reference. The Stage 1 final checks in the last section are the completion conditions of the whole spec. All other documents reference this order by name (Contract 4) and do not restate it.
+
+---
+
+## Phase 0 — Common types and presets
+
+- [ ] 0.1 Create `app/src/types.ts` with the canonical type definitions: `WeatherValues`, `SeismicValues`, `SpeciesValues` (all matching Contract 2 normalized schemas exactly), `FeedSlice<T>`, `FeedSlices`, `HealthState`, `FeedResult`, `CreatureModel`, `CityPreset`. (REQ-9, REQ-13)
+
+- [ ] 0.2 Create `app/src/data/cities.ts` exporting `CITIES: CityPreset[]` with the 7 preset cities that have recorded snapshot coverage: Fukuoka, Naha, Osaka, Reykjavik, Sapporo, Sydney, Tokyo. Each city has `id`, `label`, `latitude`, `longitude`, `timezone`, `speciesName` chosen from the fixed 22-name species seed list for thematic fit, with Tokyo assigned Hippocampus kuda. (REQ-9, REQ-13)
+
+- [ ] 0.3 Create `app/src/constants.ts` exporting shared constants: `STALENESS_THRESHOLD_MINUTES = 30`, `FEED_TIMEOUT_MS = 8000`. (REQ-9, REQ-13)
+
+---
+
+## Phase 1 — Feed layer
+
+- [ ] 1.1 Create `app/src/feeds/weather.ts` with `fetchWeather(city: CityPreset): Promise<WeatherValues>` calling Open-Meteo `/v1/forecast` with the city's coordinates and timezone, an 8-second timeout via `AbortController`, and validating required fields (`temperature_2m`, `relative_humidity_2m`, `weather_code`, `wind_speed_10m`, `wind_direction_10m`, `precipitation`, `utc_offset_seconds`). Throw on HTTP error, timeout, or missing/wrongly typed fields. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+- [ ] 1.2 Create `normalizeWeather(response: any, timezone: string): WeatherValues` converting the raw Open-Meteo payload to the Contract 2 normalized schema. Convert `current.time` (local time string) to UTC ISO 8601 using the response's `utc_offset_seconds` and store as `observedAtUtc`. Default missing `precipitation` to 0. Throw on unparseable timestamp. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+- [ ] 1.3 Create `app/src/feeds/seismic.ts` with `fetchSeismic(): Promise<SeismicValues>` calling USGS `/earthquakes/feed/v1.0/summary/4.5_day.geojson`, an 8-second timeout via `AbortController`, and validating the GeoJSON structure. Throw on HTTP error, timeout, or malformed payload. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+- [ ] 1.4 Create `normalizeSeismic(response: any): SeismicValues` aggregating the USGS GeoJSON feed to the Contract 2 normalized schema: count features, find max magnitude (null for empty feed), check if any feature has `tsunami === 1`, extract `metadata.generated` as `generatedAtUtc` (UTC ISO 8601). Handle the empty-feed case (zero features) as success: `eventCount: 0`, `maxMagnitude: null`, `anyTsunami: false`. Throw on unparseable timestamp. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+- [ ] 1.5 Create `app/src/feeds/species.ts` with `resolveSpecies(scientificName: string): Promise<SpeciesValues>` calling GBIF `/v1/species/match?name=<scientificName>`, an 8-second timeout via `AbortController`, and validating required fields. Throw on HTTP error, timeout, no match found, or malformed payload. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+- [ ] 1.6 Create `normalizeSpecies(response: any): SpeciesValues` extracting the GBIF `species/match` response to the Contract 2 normalized schema: `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass` (normalize missing `class` rank as `klass: null`), `family`, `phylum`, `genus`. All nullable ranks are acceptable. Throw on missing required fields. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+- [ ] 1.7 Write fixture tests for the feed layer: fixed raw payloads produce the expected normalized values; invalid payloads (missing required fields, wrongly typed fields, unparseable timestamps) throw errors. Test case: a Reykjavik weather payload viewed from a Tokyo timezone normalizes to the correct UTC instant via `utc_offset_seconds`. Test case: an empty USGS feed (zero features) normalizes to `eventCount: 0`, `maxMagnitude: null`, `anyTsunami: false` without error. Test case: a GBIF `species/match` response with missing `class` rank normalizes to `klass: null`. (REQ-1, REQ-4, REQ-9, REQ-13)
+
+---
+
+## Phase 2 — Generation
+
+- [ ] 2.1 Create `app/src/creature/seed.ts` with `deriveWeatherSeed(values: WeatherValues): number`, `deriveSeismicSeed(values: SeismicValues): number`, `deriveSpeciesSeed(values: SpeciesValues): number`, applying the Contract 3 quantization rules: weather (weatherCode as-is; temperatureC rounded to nearest 1°C; humidityPct to nearest 10%; windSpeedKmh bucketed 0–10, 10–30, 30–60, 60+; windDirectionDeg in 45° sectors; precipitationMm bucketed 0, 0–2, 2–10, 10+); seismic (maxMagnitude rounded to 0.1, null as -1 sentinel; eventCount bucketed 0, 1–5, 6–10, 11–20, 21+; anyTsunami as-is); species (usageKey as-is; canonicalName hashed to u32). Combine quantized values with FNV-1a hash to produce a single u32 seed per feed. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.2 Create `mulberry32(seed: number): () => number` as the seeded PRNG (returns a function that produces deterministic pseudo-random values in [0, 1)). No Math.random() anywhere in generation. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.3 Create `deriveIntegratedSeed(slices: FeedSlices): string` hashing all quantized values from all three feeds to produce a hex string specimen ID. This seed is used ONLY for the specimen ID string (displayed in the label), never for shape or color. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.4 Create `app/src/creature/generate.ts` with `generateCreature(slices: FeedSlices, city: CityPreset): CreatureModel` as a pure function. Per Contract 3, the weather seed drives: body plan (weatherCode → smooth/puffy/blurred/droplet/crystalline/jagged), bulk (temperature, humidity → scale factor), posture (temperature → upright/neutral/hunched), postureTiltDeg (windDirectionDeg), limbs (windSpeedKmh → stubby/long/sails/wings, count, sailCount), pattern (precipitationMm → plain/speckles/stripes: precipitationMm = 0 → plain; 0 < precipitationMm <= 2 → speckles; precipitationMm > 2 → stripes), mood (temperature, humidity → bright/calm/gloomy/electric). The seismic seed drives: aura (maxMagnitude → size, colorHeat; anyTsunami → hasHalo; eventCount → tremorAmplitude), or `aura: null` when `eventCount === 0` and `maxMagnitude === null`. The species seed drives: headFamily (klass → family → phylum fallback when klass is null), displayName (genus + city.label; fallback to canonicalName + city.label if genus is null). Generate palette from body plan and mood. Compute specimenId from `deriveIntegratedSeed(slices)`. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.5 Write tests for determinism: identical inputs to `generateCreature` twice produce byte-identical `CreatureModel` output. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.6 Write tests for per-part independence: changing only `slices.weather.values` leaves `model.aura` and `model.headFamily`/`model.displayName` byte-identical; changing only `slices.seismic.values` leaves body/limbs/pattern and head byte-identical; changing only `slices.species.values` leaves body/limbs/pattern and aura byte-identical. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.7 Write test for empty seismic feed: when `seismic.values.eventCount === 0` and `seismic.values.maxMagnitude === null`, `generateCreature` sets `model.aura = null` and `model.aura` is absent (not an aura with zero size). (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.8 Write test for missing class rank: when `species.values.klass === null`, `generateCreature` falls back to `species.values.family`, then `species.values.phylum`, and produces a valid head family (never blank or missing). (REQ-2, REQ-3, REQ-4, REQ-5)
+
+- [ ] 2.9 Write test for display name: when `species.values.genus` is non-null, `model.displayName === genus + ' ' + city.label`. When genus is null, `model.displayName === canonicalName + ' ' + city.label`. (REQ-2, REQ-3, REQ-4, REQ-5)
+
+---
+
+## Phase 3 — Rendering
+
+- [ ] 3.1 Create `app/src/render/svg.ts` with `renderSvg(model: CreatureModel, health: HealthState): string` returning inline SVG markup. Render body plan (smooth/puffy/blurred/droplet/crystalline/jagged silhouettes per weatherCode mapping in creature-design.md), limbs (stubby/long/sails/wings per windSpeedKmh), pattern (plain/speckles/stripes per precipitationMm), head silhouette (per headFamily from klass/family/phylum), aura (if `model.aura` is non-null and `health === 'fresh'`), visible stitch seams at part joins (dashed seam lines or patch edges). One line style and one palette family across all body plans and both health states. (REQ-6, REQ-7, REQ-10)
+
+- [ ] 3.2 Implement wilt rendering in `renderSvg` driven by `HealthState`: when `health === 'stale'` or `health === 'emergency'`, apply desaturation (blend palette with grayscale, factor 0.6), drooped ears and limbs (shape changes: ear tips angled down, limb joints bent), shrunk body (scale 0.9), remove aura (do not render `model.aura` even if non-null), set tremor amplitude to 0, stop idle animation. When `health === 'fresh'`, render full color palette, upright posture and limb positions, aura (if non-null), tremor animation with `model.aura.tremorAmplitude`, idle breathing animation. (REQ-6, REQ-7, REQ-10)
+
+- [ ] 3.3 Implement tremor (seismic-driven, amplitude from `model.aura.tremorAmplitude`, exactly 0 when `model.aura` is null) and idle breathing (mood-driven, runs only when `health === 'fresh'`) as distinct CSS animations or SMIL animations. Both honor `prefers-reduced-motion`: when the user requests reduced motion, animations are disabled. (REQ-6, REQ-7, REQ-10)
+
+- [ ] 3.4 Verify rendering size on a 1280x720 viewport: the creature stage is at least `min(90vw, 560px)` wide, and the creature occupies at least 60% of the stage height. (REQ-6, REQ-7, REQ-10)
+
+- [ ] 3.5 Create `app/src/render/label.ts` with `renderSpecimenLabel(result: FeedResult, manifestFetchedAtUtc: string): string` returning an HTML fragment. Display: creature stitched name (`model.displayName`); per-part provenance (body/mood/limbs/pattern from Open-Meteo weather with reference time kind "model valid time" showing `weather.observedAtUtc`; aura/tremor from USGS earthquakes with reference time kind "feed generated" showing `seismic.generatedAtUtc`; head/name from GBIF species with reference time kind "resolved" showing species `referenceTimeUtc`, phrased as "time since resolution" never as "observation time"); source state per slice (`live`, `snapshot`, `emergency`); for snapshot slices, show the recording date (`manifestFetchedAtUtc`); for emergency slices, label as "built-in placeholder data" (never "recorded" or "live"). (REQ-6, REQ-7, REQ-10)
+
+---
+
+## Phase 4 — Snapshot loading
+
+- [ ] 4.1 Create `app/src/care/constants.ts` exporting `EMERGENCY_FEED_VALUES: { weather: WeatherValues; seismic: SeismicValues; species: SpeciesValues }` with hard-coded plausible values per Contract 2 field names: weather (temperatureC: 15, humidityPct: 50, weatherCode: 1, windSpeedKmh: 5, windDirectionDeg: 0, precipitationMm: 0, observedAtUtc set at substitution time); seismic (eventCount: 0, maxMagnitude: null, anyTsunami: false, generatedAtUtc set at substitution time); species (scientificName: 'Felis catus', canonicalName: 'Felis catus', usageKey: 2435099, matchType: 'EMERGENCY', klass: 'Mammalia', family: 'Felidae', phylum: 'Chordata', genus: 'Felis'). (REQ-11)
+
+- [ ] 4.2 Create a fixture snapshot bundle in `app/src/data/snapshots-test/` (weather.json, seismic.json, species.json, manifest.json) using the Contract 2 normalized format, covering at least Tokyo and Reykjavik. This fixture is used by tests only; the real bundle is produced in Phase 6. (REQ-11)
+
+- [ ] 4.3 Create `app/src/care/snapshot.ts` with `loadSnapshot(city: CityPreset): { slices: FeedSlices; manifestFetchedAtUtc: string }`. Import the four bundled JSON files from `'../data/snapshots/'` as JSON modules. Extract the city's weather slice (`weatherData.cities[city.id]`), the shared seismic slice (entire `seismicData`), and the species slice (`speciesData.find(r => r.canonicalName === city.speciesName)`). Validate ONLY the Contract 2 normalized schema (never run the live-API normalizers on bundle data). Build `FeedSlices`: weather slice with `source: 'snapshot'`, `referenceTimeUtc: weatherValues.observedAtUtc`; seismic slice with `source: 'snapshot'`, `referenceTimeUtc: seismicValues.generatedAtUtc`; species slice with `source: 'snapshot'`, `referenceTimeUtc: manifestData.fetchedAtUtc`. If any slice is missing or fails validation, replace it with the emergency constant for that feed with `source: 'emergency'`, `referenceTimeUtc: new Date().toISOString()`. Return `{ slices, manifestFetchedAtUtc: manifestData.fetchedAtUtc }`. The Phase 4 tests run the same loader against the fixture bundle directory. (REQ-11)
+
+- [ ] 4.4 Write test: valid fixture bundle for Tokyo → `loadSnapshot(tokyo)` returns all slices with `source: 'snapshot'`, weather `referenceTimeUtc` equals `weatherValues.observedAtUtc`, seismic `referenceTimeUtc` equals `seismicValues.generatedAtUtc`, species `referenceTimeUtc` equals `manifestData.fetchedAtUtc`. (REQ-11)
+
+- [ ] 4.5 Write test: fixture bundle with one corrupted slice (e.g., weather slice missing `temperatureC` field) → `loadSnapshot` replaces only that feed with the emergency constant with `source: 'emergency'`; the other two slices remain `source: 'snapshot'`. (REQ-11)
+
+- [ ] 4.6 Write test: fixture bundle with missing weather key for a city → `loadSnapshot` replaces weather with the emergency constant; seismic and species remain from snapshot. (REQ-11)
+
+- [ ] 4.7 Write test: fixture bundle with no species match for a city's `speciesName` → `loadSnapshot` replaces species with the emergency constant; weather and seismic remain from snapshot. (REQ-11)
+
+- [ ] 4.8 Write test: manifest `fetchedAtUtc` is returned and can be passed to `renderSpecimenLabel` to display the recording date. (REQ-11)
+
+
+---
+
+## Phase 5 — Care-loop orchestration
+
+- [ ] 5.1 Create `app/src/care/state.ts` with `evaluateHealth(slices: FeedSlices, nowUtc: string): HealthState` as a pure function applying Contract 1's decision table from tech.md (defined only there). (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.2 Write test: all-live slices with all reference times within 30 minutes → `evaluateHealth` returns `'fresh'`. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.3 Write test: all-live slices with one reference time exactly 30 minutes old → `evaluateHealth` returns `'fresh'`. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.4 Write test: all-live slices with one reference time strictly older than 30 minutes (e.g., 31 minutes) → `evaluateHealth` returns `'stale'`. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.5 Write test: any slice `source === 'snapshot'` → `evaluateHealth` returns `'stale'` regardless of reference times. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.6 Write test: any slice `source === 'emergency'` → `evaluateHealth` returns `'emergency'` regardless of other slices' sources or reference times. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.7 Create `app/src/care/feed.ts` with `displayFromSnapshot(city: CityPreset): FeedResult` calling `loadSnapshot(city)`, then `generateCreature(slices, city)`, then `evaluateHealth(slices, nowUtc)`, returning the FeedResult `{ slices, health, cityId: city.id, model }`. The bundle recording date used by the label comes from loadSnapshot's return value. This is the only path for initial display and city changes. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.8 Create `executeFeed(city: CityPreset): Promise<FeedResult>` as the only live-fetch path. Fetch the three feeds in parallel with `Promise.allSettled` and 8-second timeouts via `AbortController`. Per-feed fallback per Contract 1: a failed feed (network error, non-200, timeout, or validation failure) takes that feed's slice from `loadSnapshot(city)` (which itself substitutes the emergency constant when that slice is missing or invalid) — it must NOT reuse the currently displayed slices (there is no last-good cache). For successful feeds, record `source: 'live'` and the feed-specific `referenceTimeUtc` (weather `observedAtUtc`, seismic `generatedAtUtc`, species resolution time `new Date().toISOString()`). Generate the creature from the resulting slices, evaluate health, and return the FeedResult `{ slices, health, cityId: city.id, model }`. Whether the result is applied is decided by the monotonic sequence check in task 5.9 before any UI update. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.9 Implement monotonic request sequence: maintain a global sequence counter incremented on each `executeFeed` call; only the result with the latest sequence updates the UI. A superseded result discards entirely (no UI update, no state change). (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.10 Implement periodic re-evaluation: every 60 seconds, recompute the health state from the displayed slices' `referenceTimeUtc` values using `evaluateHealth(displayedSlices, new Date().toISOString())` with no network access. Only the all-live case can change this way (fresh becomes stale when a reference time crosses 30 minutes). Snapshot and emergency slices keep their sources, so a stale or emergency display never becomes fresh without a Feed. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.11 Implement visibilitychange re-evaluation: when the tab becomes visible again (`document.addEventListener('visibilitychange', ...)`), recompute the health state from the displayed slices with no network access, using the same logic as periodic re-evaluation. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.12 Implement loading indicator: while a Feed is in progress, display a loading indicator and keep the previous creature visible on screen (not blank or hide it). The state changes only when the new evaluation completes. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.13 Write test: a superseded Feed result is discarded entirely and changes nothing (no UI update, no state change). (REQ-8, REQ-9, REQ-12, REQ-13)
+
+- [ ] 5.14 Write test: re-evaluation crossing the threshold with no network (a fresh all-live creature with one reference time moving from 29 minutes to 31 minutes ago) → health changes from `'fresh'` to `'stale'`, aura is removed, idle animation stops, desaturation applies. (REQ-8, REQ-9, REQ-12, REQ-13)
+
+---
+
+## Phase 6 — MCP servers and snapshot bundle production
+
+- [ ] 6.1 Create `mcp/weather-mcp/` as a TypeScript MCP server implementing the two tools per the contracts in tech.md: `get_current_weather({ cityId: string })` and `refresh_weather_snapshot({})`. `get_current_weather` fetches Open-Meteo for the given preset city (looked up from a copy of `CITIES` in the server), normalizes the response to `WeatherValues`, returns the normalized values. `refresh_weather_snapshot` fetches all preset cities in parallel, normalizes each, stages a candidate `weather.json` under `scripts/staging/` in the Contract 2 format (`{ cities: { <cityId>: WeatherValues } }`), returns the covered city IDs and the fetch time. (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.2 Create `mcp/seismic-mcp/` as a TypeScript MCP server implementing the two tools per the contracts in tech.md: `get_seismic_summary({})` and `refresh_seismic_snapshot({})`. `get_seismic_summary` fetches the USGS M4.5+ past-day GeoJSON, normalizes to `SeismicValues`, returns the normalized values. A legitimately empty feed (zero features) is success: `eventCount: 0`, `maxMagnitude: null`, `anyTsunami: false`. `refresh_seismic_snapshot` fetches the same feed, normalizes, stages a candidate `seismic.json` under `scripts/staging/` in the Contract 2 format (a single `SeismicValues` object), returns `featureCount` and `generatedAtUtc`. (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.3 Create `mcp/species-mcp/` as a TypeScript MCP server implementing the three tools per the contracts in tech.md: `resolve_species({ scientificName: string })`, `validate_species_seed_list({})`, `refresh_species_snapshot({})`. `resolve_species` calls GBIF `species/match` for the given name, normalizes to `SpeciesValues`, returns `{ values, matchType, fallbackChain }` where `fallbackChain` records which ranks were used (class → family → phylum) when a rank was missing. `validate_species_seed_list` resolves all 22 names of the fixed species seed list, returns `{ total: 22, exact: <count>, results: per-name matchType / usageKey / failure reason }`. PASS condition: every name resolves EXACT (a missing class rank, `klass: null`, is acceptable and not a failure). This tool writes nothing. `refresh_species_snapshot` runs the same validation pass, stages a candidate `species.json` under `scripts/staging/` in the Contract 2 format (an array of `SpeciesValues` records) ONLY when all names pass, returns the validation summary. (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.4 Wire `.kiro/settings/mcp.json` to reference the three MCP servers (`weather-mcp`, `seismic-mcp`, `species-mcp`). (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.5 Write contract tests in `mcp/tests/` (or per-server): boot each server from `mcp.json`, call `tools/list` and verify the tool names and input schemas match the contracts in tech.md, call each tool with external APIs stubbed to fixed responses and assert the return shapes match the contracts. (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.6 MCP in real use (evidence tasks): inside Kiro sessions, actually call `get_current_weather` for every preset city, `get_seismic_summary`, and `resolve_species` for every seed name, and use the results to (a) sanity-check the Phase 1 normalizers against live responses and (b) confirm the final preset city and species lists. Record every such use in `docs/kiro-usage-log.md` in the repo (date, tool, purpose, decision it informed). (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.7 Create `scripts/refresh-snapshot-bundle.ts` as a Node script. Load the three staged candidates from `scripts/staging/` (weather.json, seismic.json, species.json). Validate that each matches the Contract 2 normalized schema; validate city/species coverage (every preset `city.id` has a `weather.json` key; every `city.speciesName` matches exactly one `species.json` record). Generate `manifest.json` with `{ bundle: '<bundle-name>', schemaVersion: 1, fetchedAtUtc: '<now-UTC-ISO8601>', sources: { weather: 'Open-Meteo', seismic: 'USGS', species: 'GBIF' } }`. Copy the four files to `app/src/data/snapshots/` as one atomic set (replace all four together). If any step fails, the existing bundle stays untouched. (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.8 Run the refresh pipeline: call the three MCP `refresh_*` tools to stage candidates, then run `scripts/refresh-snapshot-bundle.ts` to validate and commit all four files as one set, replacing the current raw-API-format recordings with the normalized bundle. (REQ-11; tech.md MCP contracts)
+
+- [ ] 6.9 After the bundle is committed, verify `loadSnapshot(city)` succeeds for every preset city. (REQ-11; tech.md MCP contracts)
+
+---
+
+## Phase 7 — Hooks
+
+- [ ] 7.1 Create `.kiro/hooks/check-mcp-contracts.json` defining a hook with a file-save trigger on `mcp/*/src/**/*.ts`, `.kiro/settings/mcp.json`, `app/src/types.ts`. The hook boots each server from `mcp.json`, compares `tools/list` names and input schemas with the contracts in tech.md, calls tools with external APIs stubbed to fixed responses, and asserts the return shapes match the contracts. On failure, exit non-zero and print the offending tool name and field. (tech.md Hooks)
+
+- [ ] 7.2 Create `.kiro/hooks/check-city-snapshot-coverage.json` defining a hook with a file-save trigger on `app/src/data/cities.ts`, `app/src/care/snapshot.ts`. The hook verifies: every preset `city.id` has a `weather.json` key; every `city.speciesName` matches exactly one `species.json` record; manifest batch is consistent. On failure, exit non-zero and print the offending city and field. (tech.md Hooks)
+
+- [ ] 7.3 Create `.kiro/hooks/check-creature-svg.json` defining a hook with a file-save trigger on `app/src/creature/seed.ts`, `app/src/creature/generate.ts`, `app/src/render/svg.ts`. The hook tests: determinism (same inputs twice → byte-identical SVG), empty seismic → no aura and tremor 0, `klass: null` → head generated via family/phylum fallback. On failure, exit non-zero and print the offending test case and diff. (tech.md Hooks)
+
+- [ ] 7.4 Create `.kiro/hooks/check-care-loop-recovery.json` defining a hook that runs after the care-loop tasks of the chimera-core spec complete. The hook tests: cold start with the three external feeds blocked renders the wilted snapshot creature for all cities; one-feed failure behaves per Contract 1 (per-feed fallback to the snapshot slice, then the emergency constant); a successful Feed restores the fresh creature. On failure, exit non-zero and print the offending scenario and expected vs actual state. (tech.md Hooks)
+
+- [ ] 7.5 Firing-verification experiments: confirm by experiment which triggers actually fire in this Kiro version (agent file save; post-task execution). Record the results in `docs/kiro-usage-log.md`. Any check whose trigger cannot be relied on also exists as an npm script. Documents must not claim a hook fires until its experiment passes. (tech.md Hooks)
+
+---
+
+## Phase 8 — UI integration and first-screen copy
+
+- [ ] 8.1 Create `app/src/main.ts` as the entry point assembling the single page: city picker dropdown (populated from `CITIES`), creature stage (SVG container), Feed button, specimen label (rendered by `renderSpecimenLabel`), data-age indicator (phrased 'as of X min ago' computed from the oldest reference timestamp). (REQ-7, REQ-14)
+
+- [ ] 8.2 Wire the city picker: on selection change, call `displayFromSnapshot(selectedCity)`, render the creature from the snapshot bundle in the wilted state, update the specimen label showing the recording date (`manifestFetchedAtUtc`). (REQ-7, REQ-14)
+
+- [ ] 8.3 Wire the Feed button: on click, call `executeFeed(selectedCity)`, display the loading indicator while keeping the previous creature visible, on completion (if not superseded by the monotonic sequence check) update the creature, health state, specimen label, and data-age indicator. (REQ-7, REQ-14)
+
+- [ ] 8.4 Write first-screen copy per REQ-14: the specimen label and the copy next to the Feed button state that the creature was born from a recorded snapshot, show the recording date (from `manifest.json` `fetchedAtUtc`), and state that feeding live data revives it. Use phrasing like "Born from recorded data (snapshot from YYYY-MM-DD). Feed to revive with live planetary data." (REQ-7, REQ-14)
+
+- [ ] 8.5 Add Open-Meteo CC-BY 4.0 attribution in the page footer or label area: "Weather data by Open-Meteo.com, licensed CC-BY 4.0." (REQ-7, REQ-14)
+
+- [ ] 8.6 Copy verification: screenshot the first screen and verify a first-time viewer can extract three facts from it alone: (1) the creature was born from a recording, with its date; (2) it is wilted because the data is recorded rather than live; (3) the Feed action brings live data and revives it. If any fact is not legible, revise the copy and label layout. (REQ-7, REQ-14)
+
+---
+
+## Phase 9 — Integration verification
+
+- [ ] 9.1 Core experience walkthrough step (1): cold start with the three feeds blocked (simulate by stubbing fetch to reject or return non-200) → verify a wilted snapshot creature renders for every preset city, with the specimen label showing `source: 'snapshot'` and the recording date. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.2 Core experience walkthrough step (2): Feed with live network (un-stub fetch) → verify the creature becomes fresh (full color, upright posture, aura if seismic data has events, idle animation) and the specimen label shows `source: 'live'` for all three feeds with their reference times. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.3 Core experience walkthrough step (3): Feed with feeds blocked after a fresh state (re-stub one or more feeds to fail) → verify failed feeds fall back per Contract 1 (snapshot slice, then emergency constant), the creature is not fresh (wilted), and no error screen appears. The specimen label shows the per-feed source states (`snapshot` or `emergency` for failed feeds, `live` for successful feeds). (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.4 Implement a test-only injectable clock (a now-provider function that tests and demo rehearsal can offset, e.g., `+31 minutes`). Production code always uses the real clock (`new Date().toISOString()`), and production freshness logic is never modified for tests or the demo. The fixture allows reproducing the freshness-decay step (task 9.5) on demand without waiting 30 minutes. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.5 Core experience walkthrough step (4): freshness decay without network (use the test-only clock fixture to advance time by 31 minutes) → verify the creature wilts when the oldest reference time crosses 30 minutes (desaturation, drooped limbs, aura removed, idle animation stopped), and the data-age indicator updates to 'as of 31 min ago'. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.6 Core experience walkthrough step (5): re-Feed with live data (un-stub fetch and trigger Feed) → verify the creature revives to fresh (full color, upright posture, aura if seismic data has events, idle animation restored), and the specimen label shows all feeds `source: 'live'` with updated reference times. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.7 Browser verification: from the built app in a real browser (not a test fixture), re-verify the CORS behavior of all three feeds (mandatory per tech.md). Open the built app, open browser DevTools Network tab, trigger Feed, confirm all three API requests succeed with CORS `Access-Control-Allow-Origin: *` headers. If any feed is blocked by CORS, that is a blocker. Record the verification date and browser in `docs/kiro-usage-log.md`. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.8 Contrast check: verify label and indicator text meet 4.5:1 contrast in both fresh and wilted states using a contrast checker tool. If contrast is insufficient, adjust text or background colors. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+- [ ] 9.9 Label any demo footage of the wilted state produced with the test-only clock fixture as a labeled rehearsal (e.g., "time advanced +31 min via test fixture for demo"), not falsified data. (REQ-1, REQ-8, REQ-9, REQ-10, REQ-11)
+
+---
+
+## Completion conditions (Stage 1 final checks)
+
+The spec is complete only when ALL of these hold:
+
+1. `npm run build` (in `app/`) passes with no errors, producing a deployable static bundle.
+2. The built app opens in a browser and renders a creature with no login and no cost.
+3. The MIT license file is present at the repo root.
+4. `.kiro` is NOT listed in `.gitignore`.
+5. The README carries:
+   - The framing ("a playful front-end for real planetary data")
+   - A table of Kiro features and what each one does in this project
+   - The Open-Meteo CC-BY 4.0 attribution
+6. The Phase 9 walkthrough (steps 1–6) passes end to end: cold start → wilted snapshot creature; Feed with live network → fresh creature; Feed with feeds blocked → per-feed fallback, no error screen; freshness decay without network → creature wilts at 30 minutes; re-Feed with live data → creature revives to fresh; browser CORS verification passes for all three feeds.

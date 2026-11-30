@@ -1,0 +1,611 @@
+# Chimera Core — Design
+
+## Overview
+
+Chimera Core is the merged specification for Chimera Menagerie, combining creature generation (stitching a single monster from three planetary data feeds) and the care loop (the Feed action that re-fetches live data and revives the creature) into a single implementation track.
+
+The creature is a visual representation of real-world conditions right now: its body plan maps to weather patterns (Open-Meteo), its aura pulses with seismic activity (USGS M4.5+ past day), and its head reflects a fixed species assigned to that city and resolved against the GBIF taxonomy backbone. Every visual element is deterministic: identical feed values plus the same city identity always produce the identical creature.
+
+This design implements the three contracts defined in `.kiro/steering/tech.md`:
+- **Contract 1** (Health state decision): reference-time definitions for each feed, the decision table over slices (live/snapshot/emergency), partial failure behavior, periodic re-evaluation, and initial display rules.
+- **Contract 2** (Snapshot bundle schema): normalized value types only, never raw API responses; writers and readers; bundle commit procedure; display rules.
+- **Contract 3** (Seeds and part responsibility): weather seed drives body plan/mood/limbs/pattern; seismic seed drives aura/tremor; species seed drives head/name; health state drives saturation/posture/aura visibility; per-part independence; wilt rendering responsibility.
+
+There is **NO last-good cache** in this design. The per-feed fallback priority is: live result → snapshot slice → built-in emergency constant. The snapshot bundle is imported into the build (no runtime download); after the page has loaded, rendering from snapshot data needs no network request at all.
+
+**Module Map Summary**:
+```
+app/src/
+├── types.ts               # Canonical types: WeatherValues, SeismicValues, SpeciesValues,
+│                          # FeedSlice<T>, FeedSlices, HealthState, FeedResult, CreatureModel
+├── data/
+│   ├── cities.ts          # CityPreset: id, label, coordinates, timezone, speciesName
+│   └── snapshots/         # weather.json, seismic.json, species.json, manifest.json
+│                          # (bundled via JSON imports, normalized format per Contract 2)
+├── feeds/
+│   ├── weather.ts         # fetchWeather(city) + normalizeWeather(response)
+│   ├── seismic.ts         # fetchSeismic() + normalizeSeismic(response)
+│   └── species.ts         # resolveSpecies(scientificName) + normalizeSpecies(response)
+├── creature/
+│   ├── seed.ts            # deriveWeatherSeed / deriveSeismicSeed / deriveSpeciesSeed (one independent seed per feed) + mulberry32 PRNG
+│   └── generate.ts        # generateCreature(values, city) → CreatureModel
+├── render/
+│   ├── svg.ts             # renderSvg(model, health) → SVG string with wilt applied
+│   └── label.ts           # renderSpecimenLabel(result) → HTML fragment
+└── care/
+    ├── snapshot.ts        # loadSnapshot(city) → FeedSlices from bundled JSON + emergency constants
+    ├── feed.ts            # displayFromSnapshot(city), executeFeed(city) → FeedResult
+    ├── state.ts           # evaluateHealth(slices, now) → HealthState, reevaluate(current, now)
+    └── constants.ts       # EMERGENCY_FEED_VALUES constant per Contract 1
+```
+
+**Dependency Direction**: `types.ts` ← `feeds/`, `creature/`, `care/`; `render/` depends on creature output only; `care/` orchestrates feeds + creature + render inputs. No module imports 'upwards'. `main.ts` owns the UI (city picker, Feed button, re-evaluation timer, DOM updates).
+
+---
+
+## Architecture
+
+### types.ts (Canonical Types)
+
+All shared types are defined here and imported by other modules. Per Contract 2, the normalized value types match exactly:
+
+```typescript
+// Feed normalized value types (Contract 2)
+interface WeatherValues {
+  temperatureC: number;
+  humidityPct: number;
+  weatherCode: number;
+  windSpeedKmh: number;
+  windDirectionDeg: number;
+  precipitationMm: number;
+  observedAtUtc: string; // UTC ISO 8601
+}
+
+interface SeismicValues {
+  eventCount: number;
+  maxMagnitude: number | null; // null for empty feed
+  anyTsunami: boolean;
+  generatedAtUtc: string; // UTC ISO 8601
+}
+
+interface SpeciesValues {
+  scientificName: string;
+  canonicalName: string;
+  usageKey: number;
+  matchType: string;
+  klass: string | null; // "class" is reserved; null when rank is missing
+  family: string | null;
+  phylum: string | null;
+  genus: string | null;
+  resolvedAtUtc: string | null; // instant of the species/match resolution; null only for the emergency constant
+}
+
+// Feed slice wrapper with source and reference time
+interface FeedSlice<T> {
+  values: T;
+  source: 'live' | 'snapshot' | 'emergency';
+  referenceTimeUtc: string; // ISO 8601
+}
+
+// Feed slices bundle
+interface FeedSlices {
+  weather: FeedSlice<WeatherValues>;
+  seismic: FeedSlice<SeismicValues>;
+  species: FeedSlice<SpeciesValues>;
+}
+
+// Health state (Contract 1)
+type HealthState = 'fresh' | 'stale' | 'emergency';
+
+// Feed result (output of displayFromSnapshot and executeFeed)
+interface FeedResult {
+  slices: FeedSlices;
+  health: HealthState;
+  cityId: string;
+  model: CreatureModel;
+  manifestFetchedAtUtc: string; // bundle recording date from loadSnapshot (display metadata)
+}
+
+// Creature model (output of generateCreature)
+interface CreatureModel {
+  bodyPlan: 'smooth' | 'puffy' | 'blurred' | 'droplet' | 'crystalline' | 'jagged';
+  bulk: number; // scale factor derived from temperature/humidity
+  posture: 'upright' | 'neutral' | 'hunched'; // derived from temperature
+  postureTiltDeg: number; // derived from wind direction
+  mood: 'bright' | 'calm' | 'gloomy' | 'electric';
+  limbs: {
+    type: 'stubby' | 'long' | 'sails' | 'wings';
+    count: number;
+    sailCount: number;
+  };
+  pattern: 'plain' | 'speckles' | 'stripes';
+  aura: {
+    size: number;
+    colorHeat: number; // 0–1 scale
+    hasHalo: boolean; // tsunami flag
+    tremorAmplitude: number;
+  } | null; // null when seismic feed is empty
+  headFamily: string; // taxonomic class or family/phylum fallback
+  displayName: string; // genus + city label
+  palette: {
+    primary: string;
+    secondary: string;
+    accent: string;
+  };
+  specimenId: string; // integrated seed hash as hex string (display only, never influences shape/color)
+}
+
+// City preset
+interface CityPreset {
+  id: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  speciesName: string; // fixed scientific name from seed list
+}
+```
+
+**Reference Time Semantics (Contract 1)**:
+- **Weather**: `referenceTimeUtc` equals `values.observedAtUtc` (the model valid time, converted from Open-Meteo's local `current.time` using `utc_offset_seconds`).
+- **Seismic**: `referenceTimeUtc` equals `values.generatedAtUtc` (the feed generation time from `metadata.generated`).
+- **Species**: `referenceTimeUtc` equals `values.resolvedAtUtc` (live: the instant that feed's own fetch completed; snapshot: the resolvedAtUtc stored in the bundle record). For the emergency constant, `resolvedAtUtc` is null: the slice `referenceTimeUtc` is the moment of substitution, and the label shows no resolution time for it (built-in placeholder data). The manifest `fetchedAtUtc` is display metadata (the bundle recording date), never the species reference time.
+
+### data/cities.ts
+
+Fixed city presets with assigned species seeds:
+
+```typescript
+export const CITIES: CityPreset[] = [
+  {
+    id: 'tokyo',
+    label: 'Tokyo',
+    latitude: 35.6762,
+    longitude: 139.6503,
+    timezone: 'Asia/Tokyo',
+    speciesName: 'Hippocampus kuda' // seahorse
+  },
+  // ... 6 more cities — the preset cities are exactly the 7 with recorded snapshot coverage: fukuoka, naha, osaka, reykjavik, sapporo, sydney, tokyo
+];
+```
+
+Coverage guarantee: every `CityPreset.id` has a weather record in `weather.json`; every `CityPreset.speciesName` matches exactly one `species.json` record by `canonicalName`. This is enforced by the bundle commit script and verified by the `check-city-snapshot-coverage` hook.
+
+### feeds/ (Fetchers and Normalizers)
+
+Each module exports two functions:
+- `fetch*()`: Fetches the raw API response with an 8-second timeout, validates required fields, throws on HTTP error or malformed payload.
+- `normalize*()`: Transforms the raw response into the normalized value type per Contract 2, converting timestamps to UTC ISO 8601.
+
+**feeds/weather.ts**:
+```typescript
+async function fetchWeather(city: CityPreset): Promise<WeatherValues>;
+function normalizeWeather(response: any, timezone: string): WeatherValues;
+```
+
+Normalization rules:
+- Convert `current.time` (local time string) to UTC using the response's `utc_offset_seconds`: `observedAtUtc = current.time - utc_offset_seconds`.
+- Missing `precipitation`: default to `0`.
+- Validate required fields: `current.temperature_2m`, `current.relative_humidity_2m`, `current.weather_code`, `current.wind_speed_10m`, `current.wind_direction_10m`, `current.precipitation` (all numeric).
+
+**feeds/seismic.ts**:
+```typescript
+async function fetchSeismic(): Promise<SeismicValues>;
+function normalizeSeismic(response: any): SeismicValues;
+```
+
+Normalization rules:
+- Empty feed (zero features): `eventCount: 0`, `maxMagnitude: null`, `anyTsunami: false` (success, not error).
+- Aggregate: count features, find max magnitude, check if any feature has `tsunami === 1`.
+- Extract `metadata.generated` as `generatedAtUtc` (already UTC).
+
+**feeds/species.ts**:
+```typescript
+async function resolveSpecies(scientificName: string): Promise<SpeciesValues>;
+function normalizeSpecies(response: any): SpeciesValues;
+```
+
+Normalization rules:
+- Use `species/match` endpoint (NOT `species/search`).
+- Missing `class` rank: normalize as `klass: null`; selection falls back to `family` → `phylum` → generic.
+- Extract: `usageKey`, `scientificName`, `canonicalName`, `matchType`, `klass`, `family`, `phylum`, `genus`.
+- `normalizeSpecies` records `resolvedAtUtc` as the instant the match response is received — that feed's own completion time, captured per feed, never the completion time of a parallel batch.
+
+### creature/ (Seed and Generation)
+
+**creature/seed.ts**:
+```typescript
+function deriveWeatherSeed(weather: WeatherValues): number;
+function deriveSeismicSeed(seismic: SeismicValues): number;
+function deriveSpeciesSeed(species: SpeciesValues): number;
+function mulberry32(seed: number): () => number; // Seeded PRNG
+```
+
+Quantization rules (Contract 3, weather seed):
+- `weatherCode`: as-is
+- `temperatureC`: round to nearest 1°C
+- `humidityPct`: round to nearest 10%
+- `windSpeedKmh`: bucket into ranges (0–10, 10–30, 30–60, 60+)
+- `windDirectionDeg`: bucket into 45° sectors
+- `precipitationMm`: bucket (0, 0–2, 2–10, 10+)
+
+Quantization rules (Contract 3, seismic seed):
+- `maxMagnitude`: round to nearest 0.1 (null treated as -1 sentinel)
+- `eventCount`: bucket (0, 1–5, 6–10, 11–20, 21+)
+- `anyTsunami`: as-is (boolean)
+
+Quantization rules (Contract 3, species seed):
+- `usageKey`: as-is
+- `canonicalName`: hash to u32
+
+Each function produces its own u32 seed via FNV-1a hash over that feed's quantized values only. Each part of `generateCreature` draws randomness ONLY from its own feed's seed via a dedicated mulberry32 stream. The integrated seed (hash of all quantized values) is used ONLY for the specimen ID string, never for shape/color.
+
+**creature/generate.ts**:
+```typescript
+function generateCreature(slices: FeedSlices, city: CityPreset): CreatureModel;
+```
+
+Inputs: `slices.weather.values`, `slices.seismic.values`, `slices.species.values`, `city.label`.
+
+Per-part responsibility (Contract 3):
+- **Weather seed** → body plan, bulk, posture, mood, limbs, pattern
+- **Seismic seed** → aura (size, color heat, halo), tremor amplitude
+- **Species seed** → head family (klass → family → phylum fallback), display name (genus + city label)
+- **Health state** (computed separately) → saturation, droop shape changes, aura visibility, animation on/off — ALL applied by the renderer from the health state alone; `generateCreature` does not model wilt and takes no health input.
+
+Determinism guarantee: same inputs → byte-identical `CreatureModel`. No `Math.random()` anywhere.
+
+### render/ (SVG and Label)
+
+**render/svg.ts**:
+```typescript
+function renderSvg(model: CreatureModel, health: HealthState): string;
+```
+
+Wilt rendering responsibility (Contract 3): The SVG renderer owns the wilt shape changes, driven by `health`:
+- If `health === 'stale'` or `health === 'emergency'`:
+  - Desaturate palette (blend with grayscale, factor 0.6)
+  - Apply droop as shape changes (drooped limb/ear shapes, slightly shrunk body)
+  - Remove aura (do not render `model.aura`)
+  - Set tremor amplitude to 0
+  - Stop idle animation (no breathing transform)
+- If `health === 'fresh'`:
+  - Full color palette
+  - Upright posture and limb positions
+  - Render aura if `model.aura` is non-null
+  - Apply tremor and idle breathing animations
+
+**render/label.ts**:
+```typescript
+function renderSpecimenLabel(result: FeedResult, manifestFetchedAtUtc: string): string;
+```
+
+Displays:
+- Creature stitched name: `model.displayName`
+- Feed provenance (per Contract 1 reference time kinds):
+  - **Weather**: "model valid time" (observedAtUtc)
+  - **Seismic**: "feed generated" (generatedAtUtc)
+  - **Species**: "resolved" (referenceTimeUtc, phrased as "time since resolution")
+- Source state per slice: `live`, `snapshot`, `emergency`
+- For snapshot: show recording date (manifestFetchedAtUtc)
+- For emergency: label as "built-in placeholder data"
+
+### care/ (Orchestration, Health, Snapshot Loading)
+
+**care/constants.ts**:
+```typescript
+export const EMERGENCY_FEED_VALUES: { weather: WeatherValues; seismic: SeismicValues; species: SpeciesValues };
+```
+
+Hard-coded plausible values used when a snapshot slice is missing/invalid. Guarantees the creature area is never blank.
+
+**care/snapshot.ts**:
+```typescript
+function loadSnapshot(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHOT_BUNDLE): { slices: FeedSlices; manifestFetchedAtUtc: string };
+```
+
+`SnapshotBundle` is `{ weather, seismic, species, manifest }` — the four parsed JSON documents. The default value is the bundled imports from '../data/snapshots/'. Tests import the fixture JSON files from '../data/snapshots-test/' and pass them explicitly as `bundle`. This parameter is the ONLY bundle-switching mechanism; there is no environment variable or path switch.
+
+Implements Contract 2:
+1. Import the four bundled JSON files from `'../data/snapshots/'` as JSON modules (Vite bundles them into the built JS).
+2. Extract the city's weather slice: `weatherData.cities[city.id]` (throws if missing).
+3. Extract the shared seismic slice: entire `seismic.json`.
+4. Extract the species slice: `speciesData.find(r => r.canonicalName === city.speciesName)` (throws if no match).
+5. Validate ONLY the normalized schema (never run live normalizers on bundle data).
+6. Build `FeedSlices`: each slice has `source: 'snapshot'`, `referenceTimeUtc` from the slice's own recorded timestamp (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `manifestFetchedAtUtc`).
+7. If any slice is missing/invalid, substitute the emergency constant for that feed with `source: 'emergency'` and `referenceTimeUtc: new Date().toISOString()`.
+
+**care/state.ts**:
+```typescript
+function evaluateHealth(slices: FeedSlices, nowUtc: string): HealthState;
+function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
+```
+
+`evaluateHealth` applies Contract 1's decision table from tech.md (the table is defined only there), computing slice ages in minutes from each slice's referenceTimeUtc.
+
+`reevaluate`: Re-computes health from `current.slices` with the new `nowUtc`, without network access. Only the all-live case can change state this way (fresh → stale when a reference time crosses 30 minutes). If the health state changes, regenerates the creature with the same slices and returns a new `FeedResult`; otherwise returns `current` unchanged.
+
+**care/feed.ts**:
+```typescript
+function displayFromSnapshot(city: CityPreset): FeedResult;
+async function executeFeed(city: CityPreset): Promise<FeedResult>;
+```
+
+**displayFromSnapshot** (initial load and city change):
+1. Call `loadSnapshot(city)` to get `{ slices, manifestFetchedAtUtc }`.
+2. Call `evaluateHealth(slices, now)` → health state (always `'stale'` or `'emergency'` per Contract 1, since slices are from snapshot).
+3. Call `generateCreature(slices, city)` → model.
+4. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`, where `manifestFetchedAtUtc` comes from the `loadSnapshot` return value. The renderer will apply wilt.
+
+Final rescue: if `loadSnapshot` throws, build slices from `EMERGENCY_FEED_VALUES` with `source: 'emergency'`, evaluate as `'emergency'`, generate and return.
+
+**executeFeed** (the Feed action, the ONLY live-fetch path):
+1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName)])`.
+2. For each feed independently, resolve per Contract 1's partial-failure rule:
+   - Fulfilled → build slice with `source: 'live'`, `referenceTimeUtc` from the fetch (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `values.resolvedAtUtc`, the instant that feed's own fetch completed, recorded by the feed layer when that fetch settled — not the completion time of the whole parallel batch).
+   - Rejected (network error, timeout, malformed payload) → load snapshot slice for that city/feed via `loadSnapshot(city)` and extract that feed's slice; if snapshot slice is missing/invalid, substitute the emergency constant with `source: 'emergency'`.
+2b. Call `loadSnapshot(city)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live).
+3. Merge the three resolved slices into `FeedSlices`.
+4. Call `evaluateHealth(slices, now)` → health state.
+5. Call `generateCreature(slices, city)` → model.
+6. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`. The renderer will apply wilt if `health !== 'fresh'`.
+
+Race guard: monotonic request sequence. Each call takes the next sequence number; when a call finishes, if its sequence is no longer the latest, discard the result entirely (no UI update).
+
+Timeout: each fetch is wrapped with an 8-second `AbortController` timeout; a timeout triggers rejection.
+
+Malformed payload = failure: the normalizers validate required fields and throw on malformed data or unparseable timestamps; a throw is treated as rejection.
+
+---
+
+## Data Flow
+
+**Two entry points**:
+
+1. **displayFromSnapshot(city)**: Initial load and city change. No network access. Builds slices from the snapshot bundle (or emergency constants if snapshot is invalid). Evaluates health (always `'stale'` or `'emergency'`). Generates creature. Applies wilt via renderer. Returns `FeedResult`.
+
+2. **executeFeed(city)**: The Feed action. The ONLY live-fetch path. Fetches three feeds in parallel. Resolves each feed per Contract 1 (live → snapshot slice → emergency constant). Evaluates health. Generates creature. Applies wilt if health is not fresh. Returns `FeedResult`.
+
+**Common path after slices are resolved**:
+- `FeedSlices` → `evaluateHealth(slices, now)` → `HealthState`
+- `FeedSlices` + `city` → `generateCreature(slices, city)` → `CreatureModel`
+- `model` + `health` → `renderSvg(model, health)` → SVG string (wilt applied by renderer)
+- `result` → `renderSpecimenLabel(result, manifestFetchedAtUtc)` → HTML label
+- `main.ts` injects SVG and label into DOM, updates data-age indicator
+
+**Re-evaluation (periodic, no network)**:
+- `reevaluate(current, now)` recomputes health from displayed slices' reference times. If health changes (fresh → stale), regenerates creature with wilt and returns new `FeedResult`. If unchanged, returns `current` (data-age indicator text still refreshes).
+
+---
+
+## Health Evaluation (Implements Contract 1)
+
+**care/state.ts** exposes `evaluateHealth(slices: FeedSlices, nowUtc: string): HealthState`, a pure function that applies Contract 1's decision table from tech.md (the table is defined only there).
+
+**Slice-age computation**:
+```typescript
+const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 60000;
+```
+
+Exactly 30 minutes → fresh. Strictly greater than 30 minutes → stale.
+
+**Re-evaluation**:
+- A 60-second timer in `main.ts` calls `reevaluate(current, nowUtc)`.
+- Also re-evaluate when the tab becomes visible again (`visibilitychange` event).
+- `reevaluate` calls `evaluateHealth(current.slices, nowUtc)` with the new time.
+- Only the all-live case can change state this way (fresh → stale when a reference time crosses 30 minutes).
+- Snapshot and emergency slices keep their sources, so a stale or emergency display never becomes fresh without a Feed.
+- Recovery to fresh happens only through a Feed whose result is all-live and within the threshold.
+
+---
+
+## Snapshot Loading (Implements Contract 2)
+
+**care/snapshot.ts**: `loadSnapshot(city: CityPreset): { slices: FeedSlices; manifestFetchedAtUtc: string }`
+
+1. Import the four bundled JSON files from `'../data/snapshots/'` as JSON modules:
+   ```typescript
+   import weatherData from '../data/snapshots/weather.json';
+   import seismicData from '../data/snapshots/seismic.json';
+   import speciesData from '../data/snapshots/species.json';
+   import manifestData from '../data/snapshots/manifest.json';
+   ```
+   Vite bundles these into the built JS; after the page has loaded, no network request is needed. These imports form the default `bundle` argument; tests pass fixture imports instead (see the signature in the care/ section).
+
+2. Extract the city's weather slice: `weatherData.cities[city.id]` (throws if key is missing).
+
+3. Extract the shared seismic slice: entire `seismicData` (applies to all cities).
+
+4. Extract the species slice: `speciesData.find(record => record.canonicalName === city.speciesName)` (throws if no match).
+
+5. Validate ONLY the normalized schema per Contract 2 (never run the live-API normalizers on bundle data):
+   - **WeatherValues**: required fields `temperatureC`, `humidityPct`, `weatherCode`, `windSpeedKmh`, `windDirectionDeg`, `precipitationMm`, `observedAtUtc` (all present and correctly typed).
+   - **SeismicValues**: required fields `eventCount`, `maxMagnitude`, `anyTsunami`, `generatedAtUtc`.
+   - **SpeciesValues**: required fields `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus` (nullable ranks are valid).
+
+6. Build `FeedSlices`:
+   - **Weather slice**: `{ values: weatherValues, source: 'snapshot', referenceTimeUtc: weatherValues.observedAtUtc }`
+   - **Seismic slice**: `{ values: seismicValues, source: 'snapshot', referenceTimeUtc: seismicValues.generatedAtUtc }`
+   - **Species slice**: `{ values: speciesValues, source: 'snapshot', referenceTimeUtc: speciesValues.resolvedAtUtc }` (the record's stored resolution time — NOT the manifest time)
+
+7. If any slice is missing or fails validation, replace it with the emergency constant for that feed:
+   - `source: 'emergency'`
+   - `referenceTimeUtc: new Date().toISOString()` (the moment of substitution)
+   - `values` from `EMERGENCY_FEED_VALUES[feed]`
+
+8. Return `{ slices, manifestFetchedAtUtc: manifestData.fetchedAtUtc }`.
+
+**Bundle recording date**: `manifest.fetchedAtUtc` is display metadata only (the specimen label shows it as the recording date for snapshot slices). It is never a slice reference time and never used for control flow.
+
+**Display rule (Contract 2)**: Snapshot data is always labeled with the recording date and the source state `'snapshot'`; it is never presented as live data. Emergency constants are labeled as built-in placeholder data, not as recorded data.
+
+## Seed derivation and generation (implements Contract 3)
+
+**creature/seed.ts** derives three independent part seeds exactly as Contract 3 defines:
+
+**Weather seed** (derived from quantized weather values):
+- `weatherCode`: as-is (WMO code)
+- `temperatureC`: rounded to nearest 1°C
+- `humidityPct`: rounded to nearest 10%
+- `windSpeedKmh`: bucketed into ranges matching the stitching map (0–10 calm, 10–30 breezy, 30–60 windy, 60+ storm)
+- `windDirectionDeg`: bucketed into 45° sectors (N, NE, E, SE, S, SW, W, NW)
+- `precipitationMm`: bucketed (0 none, 0–2 light, 2–10 moderate, 10+ heavy)
+
+**Seismic seed** (derived from quantized seismic values):
+- `maxMagnitude`: rounded to nearest 0.1 (null treated as -1 sentinel for empty feed)
+- `eventCount`: bucketed (0, 1–5, 6–10, 11–20, 21+)
+- `anyTsunami`: as-is (boolean)
+
+**Species seed** (derived from species identity):
+- `usageKey`: as-is (GBIF integer ID)
+- `canonicalName`: hash to u32
+
+The quantized values are combined using FNV-1a hash to produce a single u32 seed per feed. An integrated seed (hash of all quantized values from all three feeds) exists ONLY as the specimen's individual ID string (displayed in the specimen label); it never influences shape, color, or any visual property.
+
+**creature/generate.ts** exposes `generateCreature(slices: FeedSlices, city: CityPreset): CreatureModel`, a pure function. The stitching map reference (the value-to-part mapping table) lives in `.kiro/steering/creature-design.md`; this design only fixes seed responsibility and the function contract.
+
+**Head family selection** (species seed responsibility):
+1. If `species.values.klass` is non-null, map `klass` to a head silhouette family (Mammalia, Aves, Reptilia, Amphibia, Actinopterygii, Cephalopoda, Insecta, Arachnida, etc.).
+2. Else if `species.values.klass` is null, fall back to `species.values.family` and map it to a head silhouette family.
+3. Else if `family` is also null or unrecognized, fall back to `species.values.phylum` and map it to a generic head silhouette family.
+4. Else use a generic fallback head.
+
+**Display name** (species seed responsibility):
+- Stitch from `species.values.genus` + `city.label` (e.g., "Hippocampus Tokyo").
+- If `genus` is null or empty, fall back to `species.values.canonicalName` + `city.label`.
+
+**Per-part independence guarantee**: changing only the weather values must leave the aura and head byte-identical; changing only the seismic values must leave the body/limbs/pattern and head byte-identical; changing only the species values must leave the body/limbs/pattern and aura byte-identical.
+
+---
+
+## Rendering
+
+**render/svg.ts** renders `CreatureModel` + `HealthState` to inline SVG.
+
+**Visual elements**:
+- Stitch seams at part joins (dashed seam lines or patch edges where body, head, aura, and limbs connect).
+- One line style and one palette family across all body plans and both health states.
+- Specimen label (via `render/label.ts`) with per-part provenance: body/mood/limbs/pattern from the city's weather (Open-Meteo), aura/tremor from earthquakes (USGS), head/name from the resolved species (GBIF, showing its scientific name).
+- Each feed's source state (`live`, `snapshot`, or `emergency`) and reference-time kind (weather model valid time, seismic feed generation time, species resolution time).
+- The bundle recording date (from `manifest.json` `fetchedAtUtc`) when any slice is from the snapshot.
+- A placeholder-data note when any slice is emergency: "built-in placeholder data" (never "recorded" or "live").
+
+**Wilt rendering responsibility** (Contract 3): The SVG renderer owns the wilt shape changes, driven by `HealthState`:
+
+WHEN `health === 'stale'` OR `health === 'emergency'`:
+- Desaturate palette (blend with grayscale, factor ~0.6).
+- Apply droop: drooped ears and limbs (shape changes: ear tips angled down, limb joints bent), body scale reduced to 0.9.
+- Remove aura (do not render `model.aura` even if non-null).
+- Set tremor amplitude to 0 (no seismic-driven motion).
+- Stop idle animation (no breathing transform).
+
+WHEN `health === 'fresh'`:
+- Full color palette from `model.palette`.
+- Upright posture and limb positions from `model.posture`.
+- Render aura if `model.aura` is non-null (size, colorHeat, halo ring if `hasHalo`).
+- Apply tremor animation with amplitude from `model.aura.tremorAmplitude` (seismic-driven, distinct from idle breathing).
+- Apply idle breathing animation (mood-driven, slow expansion/contraction).
+
+**Animation and accessibility**:
+- Tremor (seismic-driven, amplitude from `model.aura.tremorAmplitude`, exactly 0 when seismic feed is empty) and idle breathing (mood-driven, runs only when `health === 'fresh'`) are distinct motions.
+- Both motions honor `prefers-reduced-motion`: when the user has requested reduced motion, animations are disabled.
+
+---
+
+## Emergency constants
+
+**care/constants.ts** defines `EMERGENCY_FEED_VALUES` using exactly the Contract 2 field names:
+
+**WeatherValues** (emergency):
+```typescript
+{
+  temperatureC: 15,
+  humidityPct: 50,
+  weatherCode: 1, // clear
+  windSpeedKmh: 5, // calm
+  windDirectionDeg: 0, // north
+  precipitationMm: 0, // none
+  observedAtUtc: '<set at substitution time>' // current instant as UTC ISO 8601
+}
+```
+
+**SeismicValues** (emergency):
+```typescript
+{
+  eventCount: 0,
+  maxMagnitude: null,
+  anyTsunami: false,
+  generatedAtUtc: '<set at substitution time>' // current instant as UTC ISO 8601
+}
+```
+
+**SpeciesValues** (emergency):
+```typescript
+{
+  scientificName: 'Felis catus',
+  canonicalName: 'Felis catus',
+  usageKey: 2435099, // GBIF usage key for Felis catus
+  matchType: 'EMERGENCY',
+  klass: 'Mammalia',
+  family: 'Felidae',
+  phylum: 'Chordata',
+  genus: 'Felis',
+  resolvedAtUtc: null // never resolved — built-in placeholder
+}
+```
+
+Emergency slices are always labeled as "built-in placeholder data" in the specimen label, never as recorded or live data.
+
+---
+
+## Correctness properties
+
+The implementation must satisfy these properties (verified by the hooks and testable by inspection):
+
+**(a) Determinism**: Identical `(slices: FeedSlices, city: CityPreset)` inputs to `generateCreature` → byte-identical `CreatureModel` → byte-identical SVG (when rendered with the same `HealthState`). No `Math.random()` anywhere in generation.
+
+**(b) Per-part independence**: Changing one feed's values leaves the other feeds' parts byte-identical. Example: changing only `slices.weather.values` leaves `model.aura` and `model.headFamily` / `model.displayName` byte-identical. This is the Contract 3 guarantee that each part is generated ONLY from its own feed's seed.
+
+**(c) State uniqueness**: For any `FeedSlices` and instant `nowUtc`, `evaluateHealth(slices, nowUtc)` returns exactly one state per Contract 1 (the decision table rules are exhaustive and mutually exclusive).
+
+**(d) Empty seismic feed**: When `seismic.values.eventCount === 0` and `seismic.values.maxMagnitude === null`, `generateCreature` sets `model.aura = null` and the renderer produces no aura SVG and tremor amplitude exactly 0. This is a success case, not an error.
+
+**(e) Missing class rank**: When `species.values.klass === null`, `generateCreature` still yields a head via the family → phylum fallback chain. The head is never blank or missing.
+
+**(f) Creature area never blank**: Any combination of feed failures (including all three feeds failing) still produces a rendered creature. Worst case: all three emergency slices → a creature with the emergency body plan, no aura, and the emergency head (Felis catus). The health state is `'emergency'` and the creature is rendered wilted, but it is rendered.
+
+---
+
+## Error handling
+
+**Fetch failures** (network error, non-200 status, 8-second timeout, or payload failing validation) are per-feed and follow Contract 1's fallback:
+1. Attempt live fetch.
+2. On failure, load that feed's snapshot slice for the current city.
+3. If the snapshot slice is missing or fails schema validation, substitute the emergency constant for that feed with `source: 'emergency'` and `referenceTimeUtc` set to the moment of substitution.
+
+**Snapshot validation failures**: `loadSnapshot` validates ONLY the normalized schema (never runs the live-API normalizers on bundle data). A slice that fails validation is treated as missing and falls back to the emergency constant for that feed.
+
+**No error screens**: The system never displays an error screen or blank creature area. Fallback rendering is a design feature, not a failure mode. The worst case (all three feeds fail and all snapshot slices are missing/invalid) produces a creature rendered entirely from the emergency constants, in the wilted state with `health === 'emergency'`. The specimen label states that all parts use built-in placeholder data.
+
+---
+
+## Traceability
+
+Mapping each requirement from `requirements.md` to the design section(s) that realize it:
+
+| Requirement | Design Section(s) |
+|---|---|
+| REQ-1 (City Selection and Initial Display) | care/feed.ts (`displayFromSnapshot`), care/snapshot.ts (`loadSnapshot`), care/state.ts (`evaluateHealth`), Data Flow (displayFromSnapshot entry point) |
+| REQ-2 (Weather Mapping to Body Plan, Mood, Limbs, and Pattern) | Seed derivation and generation (weather seed quantization, stitching map reference), creature/generate.ts (body plan, bulk, posture, limbs, pattern from weather seed) |
+| REQ-3 (Seismic Mapping to Aura and Tremor) | Seed derivation and generation (seismic seed quantization), creature/generate.ts (aura size, colorHeat, halo, tremorAmplitude from seismic seed), Correctness properties (d) |
+| REQ-4 (Species Mapping to Head Silhouette and Name) | Seed derivation and generation (species seed, head family fallback chain, display name), creature/generate.ts (headFamily, displayName), Correctness properties (e) |
+| REQ-5 (Determinism and Per-Part Independence) | Seed derivation and generation (quantization rules, integrated seed), creature/generate.ts (pure function), Correctness properties (a, b) |
+| REQ-6 (Rendering as Generated SVG and Single Creature) | render/svg.ts (inline SVG, no external assets, no canvas), Architecture (types.ts CreatureModel, one creature at a time) |
+| REQ-7 (Per-Part Provenance and Specimen Label) | render/label.ts (`renderSpecimenLabel`), Rendering (specimen label content, source states, reference-time kinds, bundle recording date, emergency placeholder note) |
+| REQ-8 (Feed Action) | care/feed.ts (`executeFeed`), feeds/ (fetch and normalize functions), Data Flow (executeFeed entry point) |
+| REQ-9 (Health State and Recovery) | care/state.ts (`evaluateHealth`, `reevaluate`), Health Evaluation (Contract 1 decision table, reference-time definitions, re-evaluation without network access), types.ts (reference time semantics) |
+| REQ-10 (Wilted Rendering) | render/svg.ts (wilt shape changes), Rendering (wilt rendering responsibility per Contract 3), Correctness properties (health state drives saturation, posture, droop, aura visibility, idle animation) |
+| REQ-11 (Snapshot Fallback) | care/snapshot.ts (`loadSnapshot`), care/feed.ts (`executeFeed` per-feed fallback), Emergency constants (EMERGENCY_FEED_VALUES), Snapshot Loading (bundle format, validation, emergency substitution), Correctness properties (f) |
+| REQ-12 (Periodic Re-evaluation) | care/state.ts (`reevaluate`), Health Evaluation (re-evaluation rules), Data Flow (re-evaluation path) |
+| REQ-13 (Fetch Robustness) | feeds/ (8-second timeout, payload validation), care/feed.ts (race guard: monotonic request sequence), Error handling (fetch failures, snapshot validation failures) |
+| REQ-14 (First-Screen Comprehension) | render/label.ts (snapshot recording date, source states), Rendering (specimen label content), Data Flow (displayFromSnapshot sets health to stale/emergency, label explains the state) |
