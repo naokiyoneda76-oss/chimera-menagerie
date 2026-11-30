@@ -38,7 +38,7 @@ The bundle files store ONLY the app's normalized value types, never raw API resp
 - weather.json: an object { cities: { <cityId>: WeatherValues } }, where WeatherValues = { temperatureC: number, humidityPct: number, weatherCode: number, windSpeedKmh: number, windDirectionDeg: number, precipitationMm: number, observedAtUtc: string (UTC ISO 8601) }.
 - seismic.json: SeismicValues = { eventCount: number, maxMagnitude: number | null, anyTsunami: boolean, generatedAtUtc: string (UTC ISO 8601) }.
 - species.json: an array of SpeciesValues records indexed by canonicalName, where SpeciesValues = { scientificName: string, canonicalName: string, usageKey: number, matchType: string, klass: string | null, family: string | null, phylum: string | null, genus: string | null, resolvedAtUtc: string | null (UTC ISO 8601) }. resolvedAtUtc is the instant the name was resolved via species/match during the staging validation pass; it is null ONLY in the built-in emergency constant, which was never resolved. A city's record is the one whose canonicalName equals the city's speciesName.
-- manifest.json: { bundle: string, schemaVersion: number, fetchedAtUtc: string, sources: object } — generated only by scripts/refresh-snapshot-bundle.ts, never hand-edited.
+- manifest.json: { bundle: string, schemaVersion: number, fetchedAtUtc: string, sources: object } — the PRODUCTION bundle's manifest.json is generated only by scripts/refresh-snapshot-bundle.ts, never hand-edited; the Phase 4 test fixture under app/src/data/snapshots-test/ is hand-authored test data and is not the production bundle.
 
 Writers and readers: the MCP refresh_* tools stage candidates in exactly this normalized format; scripts/refresh-snapshot-bundle.ts is the only writer of the live bundle. loadSnapshot validates ONLY this normalized schema; it never runs the live-API normalizers on bundle data. A slice that fails validation is treated as missing and falls back to the emergency constant for that feed.
 
@@ -66,7 +66,7 @@ Each part is generated ONLY from its own feed's values — the quantized seed de
 - An integrated seed (a hash of all quantized values) exists ONLY as the specimen's individual ID string; it never influences shape, color, or any visual property.
 - Per-part independence: changing one feed's values must not change another feed's parts (for example, a weather-only change leaves aura and head byte-identical).
 
-Guarantee scope for per-part independence (four layers): (1) CreatureModel fields — each part's model fields are computed only from its own feed's seed. (2) SVG part fragments — under the same health state and the same render conditions, one feed's part fragment is byte-identical regardless of the other feeds' values. (3) Final rendered output — the health state, which is decided from ALL slices' sources and ages per Contract 1, may change the global rendering of every part at once (saturation, droop, aura visibility, animation on/off); that is a health effect, not a leak between feeds, and it is outside the independence guarantee. (4) Specimen ID — the integrated seed changes when ANY feed changes, by design; it is an identifier only and never a visual property.
+Guarantee scope for per-part independence (four layers): (1) CreatureModel fields — each part's model fields are computed only from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3. (2) SVG part fragments — under the same health state and the same render conditions, one feed's part fragment is byte-identical regardless of the other feeds' values. (3) Final rendered output — the health state, which is decided from ALL slices' sources and ages per Contract 1, may change the global rendering of every part at once (saturation, droop, aura visibility, animation on/off); that is a health effect, not a leak between feeds, and it is outside the independence guarantee. (4) Specimen ID — the integrated seed changes when ANY feed changes, by design; it is an identifier only and never a visual property.
 
 **Colors are per-part.** Each part's colors are derived from that part's own feed seed: body, limbs and pattern colors come from the weather seed; head colors from tones derived from the species seed; aura colors from the seismic seed. The only elements shared across parts are the line style and the rendering language — never a shared color palette. This is what makes the per-part independence guarantee hold at the SVG level: under the same health state and rendering conditions, changing another feed's values cannot alter a part's SVG fragment.
 
@@ -107,7 +107,7 @@ Rules learned from verification (do not re-derive):
   generator must handle an empty seismic input.
 
 ## Determinism
-Determinism is defined by Contract 3 (seeds and part responsibility): each part is generated only from its own feed's seed, and the same feed values plus the same city identity always produce the identical creature. No Math.random() anywhere in generation.
+Determinism is defined by Contract 3 (seeds and part responsibility): each part is generated only from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3, and the same feed values plus the same city identity always produce the identical creature. No Math.random() anywhere in generation.
 
 ## Fallback (a design feature, not a hack)
 - The snapshot bundle lives in `app/src/data/snapshots/` (weather.json,
@@ -121,7 +121,7 @@ Determinism is defined by Contract 3 (seeds and part responsibility): each part 
   only stage candidates in the normalized bundle format defined by Contract 2; `scripts/refresh-snapshot-bundle.ts` validates
   schemas and city/species coverage, generates `manifest.json`, and commits
   all four files as one set. If anything fails, the existing bundle stays
-  untouched. `manifest.json` is never hand-edited.
+  untouched. The PRODUCTION bundle's `manifest.json` is never hand-edited (the Phase 4 test fixture under `app/src/data/snapshots-test/` is hand-authored test data and is not the production bundle).
 
 ## MCP servers (to be built in Kiro sessions during the implementation phase)
 Three MCP servers (`weather-mcp`, `seismic-mcp`, `species-mcp`) wired via
@@ -142,9 +142,10 @@ preset city (verified by the contract tests in the specs' tasks).
   `observedAtUtc` in UTC).  
   **Success**: city found, API returns valid payload, normalized values returned.  
   **Failure**: unknown `cityId` → explicit error; API error or malformed payload → error.
-- `refresh_weather_snapshot({})` → stages a candidate `weather.json` covering ALL
-  preset cities, keyed by `city.id`; returns the covered city IDs and the fetch
+- `refresh_weather_snapshot({ runId: string })` → stages a candidate `weather.json`
+  covering ALL preset cities, keyed by `city.id`; returns the covered city IDs and the fetch
   time.  
+  It writes its candidate ONLY into `scripts/staging/<runId>/` (per Contract 2's staging run-id contract).  
   **Success**: all cities fetched and normalized, candidate staged.  
   **Failure**: if any city fails, the candidate is rejected and the failed city
   IDs are returned.
@@ -154,8 +155,9 @@ preset city (verified by the contract tests in the specs' tasks).
   `anyTsunami`, `generatedAtUtc` in UTC). A legitimately empty feed is a **success**:
   `eventCount: 0`, `maxMagnitude: null`, `anyTsunami: false`.  
   **Failure**: HTTP error or malformed payload.
-- `refresh_seismic_snapshot({})` → stages a candidate `seismic.json` from the
+- `refresh_seismic_snapshot({ runId: string })` → stages a candidate `seismic.json` from the
   same aggregation; returns `featureCount` and `generatedAtUtc`.  
+  It writes its candidate ONLY into `scripts/staging/<runId>/` (per Contract 2's staging run-id contract).  
   **Success**: feed fetched, aggregated, candidate staged.  
   **Failure**: HTTP error or malformed payload.
 
@@ -170,9 +172,10 @@ preset city (verified by the contract tests in the specs' tasks).
   seed name resolves EXACT (a missing class rank, represented as `klass: null`,
   is acceptable and is not a failure). This tool writes nothing.  
   **Failure**: any name does not resolve EXACT, or API error.
-- `refresh_species_snapshot({})` → stages a candidate `species.json` built from
+- `refresh_species_snapshot({ runId: string })` → stages a candidate `species.json` built from
   the same validation pass, ONLY when all 22 names pass; reuses the validation
   results instead of fetching twice.  
+  It writes its candidate ONLY into `scripts/staging/<runId>/` (per Contract 2's staging run-id contract).  
   **Success**: all names EXACT, candidate staged.  
   **Failure**: any name fails validation; candidate is not staged.
 
