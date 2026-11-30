@@ -413,3 +413,19 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (d) The wing is still one ellipsoid, so the teardrop is approximate.
 
 **Verification status**: `npm test` passes in the sandbox (227 of 227, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
+
+## L60: koala head rebuilt (design v2.23)
+
+**Date**: 2026-12-01. Branch `feat/l60-koala-rebuild-v2-23`, from `main`. Phascolarctos only (Sydney); Ursus and generic Mammalia unchanged.
+
+**Why**: the koala read as a small horned mammal, a horse or a hippo. Its three identifying features were missing: big round ears, a tall dark nose, and a wide head with no neck.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.23, tasks.md 9.38, README test count): new `buildKoalaHead`, selected by `isKoala`. Round ears 0.40 x 0.42H at +-0.28H (total width 0.96H) with a 0.23 x 0.25H inner ear in `headTint` and 8 fringe spheres of D 0.14H each. One separate nose ellipsoid 0.175 x 0.215 x 0.14H in the darkest head shade; the L42 muzzle (x1.4) is removed for Phascolarctos. Head 0.60H x 0.55H, no tilt, 40% sunk into the body, no neck. Layered eyes (white, iris, pupil, highlight) D 0.09H beside the upper half of the nose. Tests 227 to 234.
+
+**Interpretations and deviations from the brief**:
+(a) The body width is fixed by the weather, so H is derived from it: the body top is 0.565H, which puts the ear tops at H.
+(b) Values not in the brief and chosen here: head depth 0.50H, ear depth 0.12H and centre height 0.17H above the skull centre, nose centre z 0.20H, eye x +-0.16H, fringe colour (halfway between head primary and tint).
+(c) Fringe spheres are centred on the ear outline inset by one sphere radius, so the total width stays 0.96H. Centred exactly on the outline they would widen it to about 1.10H.
+(d) "Nose centred at eye height" and "eyes at the nose's upper half" are read as: nose centre at head-centre height, eyes 0.0538H above it.
+
+**Verification status**: `npm test` passes in the sandbox (234 of 234, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --noUnusedLocals`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
