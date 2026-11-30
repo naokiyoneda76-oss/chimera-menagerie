@@ -227,9 +227,9 @@ Quantization rules (Contract 3, weather seed):
 - `weatherCode`: as-is
 - `temperatureC`: round to nearest 1°C
 - `humidityPct`: round to nearest 10%
-- `windSpeedKmh`: bucket into ranges (0–10, 10–30, 30–60, 60+)
+- `windSpeedKmh`: bucket into half-open ranges [0,10), [10,30), [30,60), [60,∞)
 - `windDirectionDeg`: bucket into 45° sectors
-- `precipitationMm`: bucket (0, 0–2, 2–10, 10+)
+- `precipitationMm`: bucket (none: p = 0, light: 0 < p ≤ 2, heavy: p > 2)
 
 Quantization rules (Contract 3, seismic seed):
 - `maxMagnitude`: round to nearest 0.1 (null treated as -1 sentinel)
@@ -450,9 +450,9 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
 - `weatherCode`: as-is (WMO code)
 - `temperatureC`: rounded to nearest 1°C
 - `humidityPct`: rounded to nearest 10%
-- `windSpeedKmh`: bucketed into ranges matching the stitching map (0–10 calm, 10–30 breezy, 30–60 windy, 60+ storm)
+- `windSpeedKmh`: bucketed into half-open ranges matching the stitching map ([0,10) calm, [10,30) breezy, [30,60) windy, [60,∞) storm)
 - `windDirectionDeg`: bucketed into 45° sectors (N, NE, E, SE, S, SW, W, NW)
-- `precipitationMm`: bucketed (0 none, 0–2 light, 2–10 moderate, 10+ heavy)
+- `precipitationMm`: bucketed (none: p = 0, light: 0 < p ≤ 2, heavy: p > 2)
 
 **Seismic seed** (derived from quantized seismic values):
 - `maxMagnitude`: rounded to nearest 0.1 (null treated as -1 sentinel for empty feed)
