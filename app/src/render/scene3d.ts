@@ -206,33 +206,50 @@ export function crownShade(primary: string): string {
   return hslToRgb(h, s, l * SEAHORSE_CROWN_SHADE);
 }
 const HEAD_TINT_LIGHTNESS = 1.5; // octopus suckers: same hue, lighter (L47: 1.35 to 1.5)
-export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
 export const LEG_FOOT_SQUASH = 0.5; // L45: foot sphere y scale; it rests on the ground (centre at footR x squash)
-export const OCTOPUS_ARM_COUNT = 6;
-export const OCTOPUS_DOME_STRETCH_Y = 1.35; // L45: the octopus head is one tall ellipsoid dome (y semi-axis / x semi-axis)
-export const SUCKER_ARMS = [0, 1] as const; // front-left and front-right arms (nearest the camera)
-export const SUCKER_TIP_ARMS = [2, 3] as const; // L47: left-outer and right-outer arms carry suckers on the curled-up tip only
-export const SUCKER_TIP_T: readonly number[] = [0.74, 0.85, 0.95]; // curve parameters of the tip suckers
-export const SUCKERS_PER_ARM = 3;
-export const SUCKER_RADIUS_RATIO = 0.2; // of head radius at the arm root (L47: 0.17 to 0.20)
-export const SUCKER_FLATNESS = 0.3; // disc thickness scale along its normal
-// L47 octopus arms, in the order front-left, front-right, left-outer, right-outer, back-left, back-right.
-// phi: azimuth from +z toward +x (deg). prof: four (radius, height) control points in head radii: radius from the dome
-// axis, height relative to the dome centre (dome bottom is -OCTOPUS_DOME_STRETCH_Y). swirl: extra azimuth turn at the tip (deg).
-// Front pair: root already off-centre, spreading left and right over the front of the body.
-// Outer pair: stand far out from the body side, hang, then the tip curls up (last point above the one before).
-// Back pair: short, tips just show at the silhouette edge.
-export const OCTOPUS_ARMS: readonly { phi: number; prof: readonly [number, number][]; swirl: number }[] = [
-  { phi: -38, prof: [[0.75, -1.0], [1.45, -1.55], [2.0, -2.5], [2.3, -3.4]], swirl: -24 },
-  { phi: 38, prof: [[0.75, -1.0], [1.5, -1.6], [2.1, -2.6], [2.4, -3.7]], swirl: 24 },
-  { phi: -75, prof: [[0.6, -1.1], [2.0, -1.75], [3.1, -3.0], [3.7, -2.15]], swirl: -4 },
-  { phi: 75, prof: [[0.6, -1.1], [2.0, -1.75], [3.0, -3.1], [3.6, -2.1]], swirl: 4 },
-  { phi: -140, prof: [[0.55, -1.05], [1.25, -1.5], [1.7, -2.2], [1.85, -2.7]], swirl: -10 },
-  { phi: 140, prof: [[0.55, -1.05], [1.2, -1.5], [1.65, -2.1], [1.8, -2.6]], swirl: 10 },
-];
-// Unit vector from the target toward the default camera (azimuth 37 deg, elevation 10 deg); suckers face it.
-const CAM_AZ = (37 * Math.PI) / 180, CAM_EL = (10 * Math.PI) / 180;
-export const SUCKER_FACING: Vec3 = [Math.cos(CAM_EL) * Math.sin(CAM_AZ), Math.sin(CAM_EL), Math.cos(CAM_EL) * Math.cos(CAM_AZ)];
+
+// ---- Octopus head and arms, rebuilt (L55, design v2.16) ----
+// Spec frame: H = full height of the creature (ground to crown top). X = left/right, Y = up, Z = front (+z faces the default camera,
+// the same scene frame as everything else here), so spec (X, Y, Z) is scene (x, y, z). The head group is anchored at the neck base.
+// The body (weather) is shared by all species and is NOT shrunk: H is derived from it, so the body top sits at OCTOPUS_BODY_TOP_PER_H of H.
+export const OCTOPUS_BODY_TOP_PER_H = 0.6;
+export const OCTOPUS_MANTLE = { c: [0, 0.79, 0], r: [0.235, 0.21, 0.2] } as const; // centre and semi-axes (X, Y, Z), in H
+export const OCTOPUS_MANTLE_LOWER = { c: [0, 0.65, 0], r: [0.17, 0.085, 0.15] } as const; // same colour, widens the arm root
+export const OCTOPUS_TILT_RAD = (3 * Math.PI) / 180; // nearly upright (allowed 0 to 5 degrees)
+export const OCTOPUS_SIPHON = { x: 0.95, y: 0.1, z: -0.35, radius: 0.14, height: 0.4 } as const; // L45 siphon, in mantle X radii (unchanged proportions)
+// Eyes: centre at +-x, y; z is on the mantle front surface. Layers are semi-axes (width, height, thickness) in H
+// (the spec widths and diameters are full sizes: ball 0.085 x 0.075, iris D 0.055, pupil D 0.036, highlight D 0.010).
+export const OCTOPUS_EYE = {
+  x: 0.105, y: 0.755, yaw: (20 * Math.PI) / 180, // yaw: eye normal turned outward from the front (allowed 15 to 25 degrees)
+  ball: [0.0425, 0.0375, 0.022], iris: [0.0275, 0.0275, 0.01], pupil: [0.018, 0.018, 0.008], highlight: 0.005,
+} as const;
+// Lid: a flat ellipsoid in the head colour over the eye. Lift = lid centre above the eye centre, in H. Fresh covers the top 10 to 15% of the
+// eye; wilted (eye scaled by WILT_EYE_SCALE_Y) covers less than 60%, so at least 40% stays visible.
+export const OCTOPUS_LID = { semi: [0.047, 0.04, 0.026], liftFresh: 0.0625, liftWilted: 0.022 } as const;
+export type OctopusPair = 'A' | 'B' | 'C' | 'D';
+// arm-0..7 in this order; even index = left (x < 0), odd = right. Four mirror pairs.
+export const OCTOPUS_ARM_PAIRS: readonly OctopusPair[] = ['A', 'A', 'B', 'B', 'C', 'C', 'D', 'D'];
+export const OCTOPUS_ARM_COUNT = 8;
+// Centre-line control points of the right arm in H (the left arm mirrors x); belly = outward direction of the sucker side (right arm).
+// A: out to the side, a slight dip, then the tip curls up. B: hangs at the front centre. C: hangs at the front outside, flaring out.
+// D: from the back out to the side, hangs short of the A reach.
+export const OCTOPUS_ARM_SPEC: Record<OctopusPair, { pts: readonly Vec3[]; belly: Vec3; suckers: number }> = {
+  A: { pts: [[0.17, 0.65, 0.02], [0.28, 0.6, 0.03], [0.38, 0.63, 0.04], [0.42, 0.71, 0.05], [0.43, 0.8, 0.055]], belly: [-0.4, 0.9, 0.15], suckers: 5 },
+  B: { pts: [[0.08, 0.64, 0.13], [0.12, 0.54, 0.19], [0.17, 0.43, 0.24], [0.18, 0.32, 0.25]], belly: [0.15, 0, 1], suckers: 7 },
+  C: { pts: [[0.15, 0.65, 0.1], [0.23, 0.54, 0.16], [0.3, 0.44, 0.19], [0.33, 0.34, 0.17]], belly: [0.5, 0, 0.85], suckers: 7 },
+  D: { pts: [[0.12, 0.65, -0.1], [0.22, 0.56, -0.15], [0.31, 0.49, -0.12], [0.36, 0.42, -0.06]], belly: [-0.4, -0.6, 0.5], suckers: 0 },
+};
+export const OCTOPUS_ARM_PROFILE: readonly { t: number; radius: number }[] = [{ t: 0, radius: 0.07 }, { t: 0.5, radius: 0.05 }, { t: 1, radius: 0.0175 }];
+export const OCTOPUS_ROOT_OVERLAP = 0.035; // arm root sits this deep inside the lower mantle ellipsoid, in H (allowed 0.025 to 0.045)
+// Suckers: one row on the belly side, three parts each (base disc, rim torus, recessed centre dish), sizes in H at the root end.
+export const OCTOPUS_SUCKER = { base: 0.025, baseHeight: 0.006, rim: 0.017, rimTube: 0.008, dish: 0.01, dishHeight: 0.004 } as const;
+export const OCTOPUS_SUCKER_SPACING: readonly [number, number] = [0.048, 0.06]; // along the arm
+export const OCTOPUS_SUCKER_RANGE: readonly [number, number] = [0.15, 0.9]; // arc-length fraction of the arm
+export const OCTOPUS_SUCKER_TIP_SHRINK = 0.6; // last sucker / first sucker size
+// Belly strip: a thin tube along the belly, 60% of the local arm diameter, mostly embedded; suckers sit on it.
+export const OCTOPUS_STRIP_WIDTH = 0.6;
+export const OCTOPUS_STRIP_RANGE: readonly [number, number] = [0.1, 0.95]; // arc-length fraction of the arm
+
 export function headTint(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(0.88, l * HEAD_TINT_LIGHTNESS + 0.08));
@@ -534,6 +551,290 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
   }
 }
 
+// Catmull-Rom curve exactly as three.js CatmullRomCurve3 (centripetal, mirrored end points) builds it, with an arc-length table, so
+// suckers and the belly strip are placed on the curve the renderer actually draws.
+function crPoint(pts: readonly Vec3[], u: number): Vec3 {
+  const l = pts.length;
+  const p = (l - 1) * u;
+  let i = Math.floor(p);
+  let w = p - i;
+  if (w === 0 && i === l - 1) {
+    i = l - 2;
+    w = 1;
+  }
+  const p1 = pts[i]!;
+  const p2 = pts[i + 1]!;
+  const p0: Vec3 = i === 0 ? [2 * p1[0] - p2[0], 2 * p1[1] - p2[1], 2 * p1[2] - p2[2]] : pts[i - 1]!;
+  const p3: Vec3 = i + 2 < l ? pts[i + 2]! : [2 * p2[0] - p1[0], 2 * p2[1] - p1[1], 2 * p2[2] - p1[2]];
+  const d2 = (a: Vec3, b: Vec3): number => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  let dt1 = d2(p1, p2) ** 0.25;
+  let dt0 = d2(p0, p1) ** 0.25;
+  let dt2 = d2(p2, p3) ** 0.25;
+  if (dt1 < 1e-4) dt1 = 1;
+  if (dt0 < 1e-4) dt0 = dt1;
+  if (dt2 < 1e-4) dt2 = dt1;
+  const out = [0, 0, 0] as Vec3;
+  for (let k = 0; k < 3; k++) {
+    const x0 = p0[k]!, x1 = p1[k]!, x2 = p2[k]!, x3 = p3[k]!;
+    const t1 = ((x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1) * dt1;
+    const t2 = ((x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2) * dt1;
+    out[k] = x1 + t1 * w + (-3 * x1 + 3 * x2 - 2 * t1 - t2) * w * w + (2 * x1 - 2 * x2 + t1 + t2) * w ** 3;
+  }
+  return out;
+}
+
+export interface ArcCurve {
+  total: number;
+  // Position and unit tangent at arc-length fraction f (0..1).
+  at: (f: number) => { p: Vec3; tan: Vec3 };
+}
+
+export function arcCurve(pts: readonly Vec3[], n = 400): ArcCurve {
+  const samples: Vec3[] = [];
+  const len: number[] = [0];
+  for (let i = 0; i <= n; i++) {
+    samples.push(crPoint(pts, i / n));
+    if (i > 0) {
+      const a = samples[i - 1]!;
+      const b = samples[i]!;
+      len.push(len[i - 1]! + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+    }
+  }
+  const total = len[n]!;
+  const uAt = (f: number): number => {
+    const s = Math.max(0, Math.min(1, f)) * total;
+    let lo = 0;
+    let hi = n;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (len[mid]! < s) lo = mid;
+      else hi = mid;
+    }
+    const span = len[hi]! - len[lo]!;
+    return (lo + (span === 0 ? 0 : (s - len[lo]!) / span)) / n;
+  };
+  return {
+    total,
+    at: (f) => {
+      const u = uAt(f);
+      const e = 1 / n;
+      const a = crPoint(pts, Math.max(0, u - e));
+      const b = crPoint(pts, Math.min(1, u + e));
+      const tl = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
+      return { p: crPoint(pts, u), tan: [(b[0] - a[0]) / tl, (b[1] - a[1]) / tl, (b[2] - a[2]) / tl] };
+    },
+  };
+}
+
+// XYZ Euler angles (three.js order) of the rotation whose local `axis` ('y' or 'z') maps to the unit vector n, with local x along the
+// tangent t as far as possible. Used to stand discs and tori on the arm surface.
+export function eulerForAxis(axis: 'y' | 'z', n: Vec3, t: Vec3): Vec3 {
+  const d = t[0] * n[0] + t[1] * n[1] + t[2] * n[2];
+  let u: Vec3 = [t[0] - d * n[0], t[1] - d * n[1], t[2] - d * n[2]];
+  const ul = Math.hypot(...u);
+  u = ul < 1e-6 ? (Math.abs(n[0]) < 0.9 ? [1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]] : [-n[1] * n[0], 1 - n[1] * n[1], -n[1] * n[2]]) : u;
+  const ul2 = Math.hypot(...u);
+  u = [u[0] / ul2, u[1] / ul2, u[2] / ul2];
+  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  // Columns of the rotation matrix = images of the local x, y, z axes.
+  let cx: Vec3, cy: Vec3, cz: Vec3;
+  if (axis === 'z') {
+    cx = u;
+    cy = cross(n, u);
+    cz = n;
+  } else {
+    cx = u;
+    cy = n;
+    cz = cross(u, n);
+  }
+  const m13 = cz[0];
+  const y = Math.asin(Math.max(-1, Math.min(1, m13)));
+  if (Math.abs(m13) < 0.9999999) return [Math.atan2(-cz[1], cz[2]), y, Math.atan2(-cy[0], cx[0])];
+  return [Math.atan2(cx[2], cy[2]), y, 0];
+}
+
+export interface OctopusContext {
+  H: number; // full height of the creature (absolute units)
+  pivotNominalY: number; // neck base height (absolute) that the spec Y values are measured against
+  bt: number; // mantle pitch
+  wilted: boolean;
+  // Wilt-aware clearance helpers (head frame <-> world), supplied by buildSceneInner.
+  toWorld: (q: Vec3) => Vec3;
+  fromWorld: (w: Vec3) => Vec3;
+  bodyRAt: (yWorld: number) => number;
+}
+
+// Octopus head (mantle, eyes, siphon) and eight arms with suckers and belly strips (L55). Lengths in the spec are fractions of H.
+function buildOctopusHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], c: OctopusContext): void {
+  const { H, bt, wilted } = c;
+  const head3 = { group: 'head' as const };
+  const prim = col(head.primary);
+  const loc = (X: number, Y: number, Z: number): Vec3 => v3(X * H, Y * H - c.pivotNominalY, Z * H);
+  // Rotate a spec-frame point about the mantle centre by the mantle pitch (same convention as the generic head: forward end dips).
+  const M = OCTOPUS_MANTLE;
+  const cb = Math.cos(bt);
+  const sb = Math.sin(bt);
+  const pitch = (X: number, Y: number, Z: number): [number, number, number] => {
+    const dy = Y - M.c[1];
+    return [X, M.c[1] + dy * cb - Z * sb, Z * cb + dy * sb];
+  };
+
+  // --- Mantle: the main ellipsoid plus a lower one in the same colour that widens the arm roots (no step, no seam colour).
+  const ellipsoid = (name: string, e: { c: readonly number[]; r: readonly number[] }, rotX: number): void => {
+    const p = pitch(e.c[0]!, e.c[1]!, e.c[2]!);
+    add({
+      kind: 'sphere', name, position: loc(p[0], p[1], p[2]), scale: v3(1, e.r[1]! / e.r[0]!, e.r[2]! / e.r[0]!), rotation: v3(rotX, 0, 0),
+      color: prim, params: { radius: r4(e.r[0]! * H) }, ...head3,
+    });
+  };
+  ellipsoid('head', M, bt);
+  ellipsoid('head-lower', OCTOPUS_MANTLE_LOWER, bt);
+
+  // --- Siphon (unchanged from L45): small cone on the right side of the mantle, pointing back and outward.
+  const S = OCTOPUS_SIPHON;
+  const sp = pitch(S.x * M.r[0], M.c[1] + S.y * M.r[0], S.z * M.r[0]);
+  add({
+    kind: 'cone', name: 'siphon', position: loc(sp[0], sp[1], sp[2]), scale: v3(1, 1, 1), rotation: v3(bt, 0, -Math.PI / 2 + 0.3),
+    color: prim, params: { radius: r4(S.radius * M.r[0] * H), height: r4(S.height * M.r[0] * H) }, ...head3,
+  });
+
+  // --- Eyes: layered (white, iris, pupil, highlight) on the front of the mantle, turned outward from the front. Lid in both states.
+  const E = OCTOPUS_EYE;
+  const wy = wilted ? WILT_EYE_SCALE_Y : 1;
+  // Eye centre: the point on the pitched mantle surface at x = +-E.x and height E.y (so the spec X, Y hold after the pitch). Solve for z.
+  const dyc = E.y - M.c[1];
+  const qa = (sb / M.r[1]) ** 2 + (cb / M.r[2]) ** 2;
+  const qb = 2 * dyc * cb * sb * (1 / M.r[1] ** 2 - 1 / M.r[2] ** 2);
+  const qc = (E.x / M.r[0]) ** 2 + ((dyc * cb) / M.r[1]) ** 2 + ((dyc * sb) / M.r[2]) ** 2 - 1;
+  const zs = (-qb + Math.sqrt(Math.max(0, qb * qb - 4 * qa * qc))) / (2 * qa);
+  for (const side of [-1, 1]) {
+    const nrm: [number, number] = [side * Math.sin(E.yaw), Math.cos(E.yaw)]; // outward normal (x, z), turned from the front
+    const rot = v3(bt, side * E.yaw, 0);
+    // Offsets along the eye normal and the eye's up axis, both pitched with the mantle.
+    const at = (out: number, up: number): Vec3 =>
+      loc(side * E.x + nrm[0] * out, E.y + (-nrm[1] * sb) * out + cb * up, zs + nrm[1] * cb * out + sb * up);
+    const nm = side < 0 ? 'left' : 'right';
+    const layer = (name: string, semi: readonly number[], pos: Vec3, color: string): void => {
+      add({
+        kind: 'sphere', name, position: pos, scale: v3(1, (semi[1]! / semi[0]!) * wy, semi[2]! / semi[0]!), rotation: rot, color,
+        params: { radius: r4(semi[0]! * H) }, ...head3,
+      });
+    };
+    layer(`eye-${nm}`, E.ball, at(0, 0), col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, E.iris, at(0.016, 0), col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, E.pupil, at(0.022, 0), col(EYE_COLOR));
+    const L = OCTOPUS_LID;
+    add({
+      kind: 'sphere', name: `lid-${nm}`, position: at(0, wilted ? L.liftWilted : L.liftFresh),
+      scale: v3(1, L.semi[1] / L.semi[0], L.semi[2] / L.semi[0]), rotation: rot, color: prim, params: { radius: r4(L.semi[0] * H) }, ...head3,
+    });
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.0285, (wilted ? -0.008 : 0.01) * wy),
+      scale: v3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(E.highlight * H) }, ...head3,
+    });
+  }
+
+  // --- Arms: eight variable-radius tubes in four mirror pairs, each closed by a tip sphere, with a belly strip and suckers.
+  const lowerM = OCTOPUS_MANTLE_LOWER;
+  const tint = col(headTint(head.primary));
+  const dishColor = headShade(headShade(head.primary));
+  const dish = col(dishColor);
+  const baseColor = col(mixHex(headTint(head.primary), dishColor, 0.5));
+  const [sMin, sMax] = OCTOPUS_SUCKER_SPACING;
+  const radiusAt = (t: number): number => profileAt(OCTOPUS_ARM_PROFILE as { t: number; radius: number }[], t);
+  OCTOPUS_ARM_PAIRS.forEach((pair, i) => {
+    const side = i % 2 === 0 ? -1 : 1;
+    const spec = OCTOPUS_ARM_SPEC[pair];
+    // Root: pulled inward until it sits OCTOPUS_ROOT_OVERLAP deep inside the lower mantle ellipsoid.
+    const p0 = spec.pts[0]!;
+    const rel: Vec3 = [p0[0] - lowerM.c[0], p0[1] - lowerM.c[1], p0[2] - lowerM.c[2]];
+    const rho = Math.sqrt((rel[0] / lowerM.r[0]) ** 2 + (rel[1] / lowerM.r[1]) ** 2 + (rel[2] / lowerM.r[2]) ** 2);
+    const dist = Math.hypot(...rel);
+    const k0 = (dist / rho - OCTOPUS_ROOT_OVERLAP) / dist;
+    const rootN: Vec3 = [lowerM.c[0] + rel[0] * k0, lowerM.c[1] + rel[1] * k0, lowerM.c[2] + rel[2] * k0];
+    const ctrl: Vec3[] = [rootN, ...spec.pts.slice(1)].map((q) => loc(side * q[0], q[1], q[2]));
+    // Keep clear of the body and above the ground in world space, also when the head droops (the wilt droop swings the arms back).
+    const n = ctrl.length;
+    for (let k = 1; k < n; k++) {
+      const rad = radiusAt(k / (n - 1)) * H;
+      let w = c.toWorld(ctrl[k]!);
+      const lift = rad * 1.15 - w[1];
+      if (lift > 0) w = [w[0], w[1] + lift, w[2]];
+      const need = c.bodyRAt(w[1]) + 0.8 * rad;
+      const h = Math.hypot(w[0], w[2]);
+      if (h < need) w = h < 1e-6 ? [need, w[1], w[2]] : [(w[0] * need) / h, w[1], (w[2] * need) / h];
+      ctrl[k] = v3(...c.fromWorld(w));
+    }
+    const curve = arcCurve(ctrl);
+    const armProfile = OCTOPUS_ARM_PROFILE.map(({ t, radius }) => ({ t, radius: r4(radius * H) }));
+    add({
+      kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
+      params: { radius: r4(OCTOPUS_ARM_PROFILE[0]!.radius * H) }, radiusProfile: armProfile, points: ctrl, ...head3,
+    });
+    const tip = ctrl[n - 1]!;
+    add({
+      kind: 'sphere', name: `arm-tip-${i}`, position: tip, scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
+      params: { radius: r4(OCTOPUS_ARM_PROFILE[OCTOPUS_ARM_PROFILE.length - 1]!.radius * H) }, ...head3,
+    });
+
+    // Outward belly direction at arc fraction f: the pair's belly direction made perpendicular to the tangent (x mirrored for the left arm).
+    const bellyAt = (f: number): { p: Vec3; tan: Vec3; nrm: Vec3 } => {
+      const { p, tan } = curve.at(f);
+      const b: Vec3 = [side * spec.belly[0], spec.belly[1], spec.belly[2]];
+      const d = b[0] * tan[0] + b[1] * tan[1] + b[2] * tan[2];
+      const q: Vec3 = [b[0] - d * tan[0], b[1] - d * tan[1], b[2] - d * tan[2]];
+      const ql = Math.hypot(...q) || 1;
+      return { p, tan, nrm: [q[0] / ql, q[1] / ql, q[2] / ql] };
+    };
+    // Belly strip: 60% of the local diameter, centre at 0.64 of the arm radius so most of it is buried and the top stands 24% proud.
+    const [f0, f1] = OCTOPUS_STRIP_RANGE;
+    const stripN = 9;
+    const stripPts: Vec3[] = [];
+    const stripProfile: { t: number; radius: number }[] = [];
+    for (let k = 0; k <= stripN; k++) {
+      const f = f0 + ((f1 - f0) * k) / stripN;
+      const r = radiusAt(f) * H;
+      const b = bellyAt(f);
+      const off = r * (1 - 0.6 * OCTOPUS_STRIP_WIDTH);
+      stripPts.push(v3(b.p[0] + b.nrm[0] * off, b.p[1] + b.nrm[1] * off, b.p[2] + b.nrm[2] * off));
+      stripProfile.push({ t: k / stripN, radius: r4(OCTOPUS_STRIP_WIDTH * r) });
+    }
+    add({
+      kind: 'tube', name: `arm-strip-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: tint,
+      params: { radius: r4(Math.max(...stripProfile.map((q) => q.radius))) }, radiusProfile: stripProfile, points: stripPts, ...head3,
+    });
+
+    // Suckers: one row, 15 to 90% of the arc length, spacing 0.048 to 0.060H, shrinking to 60% toward the tip.
+    const count = spec.suckers;
+    if (count === 0) return;
+    const L = curve.total;
+    const spacing = Math.max(sMin * H, Math.min(sMax * H, ((OCTOPUS_SUCKER_RANGE[1] - OCTOPUS_SUCKER_RANGE[0]) * L) / (count - 1)));
+    const U = OCTOPUS_SUCKER;
+    for (let k = 0; k < count; k++) {
+      const f = OCTOPUS_SUCKER_RANGE[0] + (k * spacing) / L;
+      const sz = 1 - (1 - OCTOPUS_SUCKER_TIP_SHRINK) * (k / (count - 1));
+      const b = bellyAt(f);
+      const top = radiusAt(f) * H * (1 + 0.4 * OCTOPUS_STRIP_WIDTH); // top of the strip along the normal
+      const sit = (along: number): Vec3 => v3(b.p[0] + b.nrm[0] * along, b.p[1] + b.nrm[1] * along, b.p[2] + b.nrm[2] * along);
+      const rotY = v3(...eulerForAxis('y', b.nrm, b.tan));
+      const rotZ = v3(...eulerForAxis('z', b.nrm, b.tan));
+      const baseTop = top + (U.baseHeight / 2) * H * sz;
+      add({
+        kind: 'cylinder', name: `sucker-${i}-${k}-base`, position: sit(top), scale: v3(1, 1, 1), rotation: rotY, color: baseColor,
+        params: { radiusTop: r4(U.base * H * sz), radiusBottom: r4(U.base * H * sz), height: r4(U.baseHeight * H * sz) }, ...head3,
+      });
+      add({
+        kind: 'torus', name: `sucker-${i}-${k}-rim`, position: sit(baseTop), scale: v3(1, 1, 1), rotation: rotZ, color: tint,
+        params: { radius: r4(U.rim * H * sz), tube: r4(U.rimTube * H * sz) }, ...head3,
+      });
+      add({
+        kind: 'cylinder', name: `sucker-${i}-${k}-dish`, position: sit(baseTop), scale: v3(1, 1, 1), rotation: rotY, color: dish,
+        params: { radiusTop: r4(U.dish * H * sz), radiusBottom: r4(U.dish * H * sz), height: r4(U.dishHeight * H * sz) }, ...head3,
+      });
+    }
+  });
+}
+
 // Geometry shared by the scene and the fixed framing, independent of health.
 function layout(model: CreatureModel, wilted: boolean): { sx: number; sy: number; bodyHeight: number; hr: number; neckLen: number; pivotY: number } {
   const sx = model.bulk * POSTURE_X[model.posture];
@@ -611,11 +912,27 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   // applied on top of it by the head group.
   const shape = (Object.hasOwn(HEAD_SHAPES, model.headFamily) ? HEAD_SHAPES[model.headFamily] : undefined) ?? DEFAULT_HEAD_SHAPE;
   const seahorse = model.headFamily === 'Syngnathidae';
-  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : shape.tilt); // rounded so the description and part rotations agree exactly
+  const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
+  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
     pivot[2] = SEAHORSE_NECK[0]![0] * SEAHORSE_HEIGHT_PER_BODY * H; // L52: the group origin is the neck root P0, which is now ahead of the body centre
+  } else if (octopus) {
+    // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
+    // so H follows from it: the body top is at OCTOPUS_BODY_TOP_PER_H of H.
+    // Octopodidae and Cephalopoda are the same family key ('Cephalopoda' is an alias for a record whose family is unknown).
+    const bodyRAt = (yWorld: number): number => {
+      const u = (yWorld - bodyY) / bodyScale[1]; // approximate body half-width at this world height, so the arms drape over the body
+      return bodyScale[0] * Math.sqrt(Math.max(0, 1 - u * u));
+    };
+    const cT = Math.cos(tilt);
+    const sT = Math.sin(tilt);
+    buildOctopusHead(add, col, head, {
+      H: H / OCTOPUS_BODY_TOP_PER_H, pivotNominalY: (1 - NECK_ROOT_SINK) * H, bt, wilted, bodyRAt,
+      toWorld: (q) => [q[0], pivot[1] + q[1] * cT - q[2] * sT, pivot[2] + q[1] * sT + q[2] * cT],
+      fromWorld: (w) => [w[0], (w[1] - pivot[1]) * cT + (w[2] - pivot[2]) * sT, -(w[1] - pivot[1]) * sT + (w[2] - pivot[2]) * cT],
+    });
   } else {
     const cb = Math.cos(bt);
     const sb = Math.sin(bt);
@@ -623,10 +940,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const endY = neckLen + shape.endY * hr;
     const endZ = shape.endZ * hr;
     // Skull centre: placed so the neck end (endY, endZ) coincides with the skull connection point.
-    // Octopus: the whole head is one tall ellipsoid dome; its centre rises so the dome bottom stays where a round head's would be.
-    const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
-    const domeY = octopus ? OCTOPUS_DOME_STRETCH_Y : 1;
-    const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr + (domeY - 1) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
+    const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
     // Skull-local (x, y, z) in absolute units to the head-group frame (tilted about x).
     const at = (x: number, y: number, z: number): Vec3 => v3(hc[0] + x, hc[1] + y * cb - z * sb, hc[2] + y * sb + z * cb);
     const axis = [0, -sb, cb] as const; // skull long axis, pointing forward and down
@@ -644,15 +958,14 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     });
     // L47: no segment rings on any neck; the neck is a smooth tube only.
     add({
-      kind: 'sphere', name: 'head', position: hc, scale: v3(1, domeY, stretch), rotation: skullRot,
+      kind: 'sphere', name: 'head', position: hc, scale: v3(1, 1, stretch), rotation: skullRot,
       color: col(head.primary), params: { radius: r4(hr) }, ...head3,
     });
 
     // Eyes on the skull sides, near mid height and a little above the snout-root line, ahead of the skull centre.
-    // Octopus: eyes sit on the front, lower part of the dome (a face on the dome, not on a separate part).
-    const eyeY = octopus ? -0.2 : 0.15;
-    const eyeZ = octopus ? 0.4 : 0.25 * stretch;
-    const eyeX = 0.97 * Math.sqrt(1 - (eyeY / domeY) ** 2 - (eyeZ / stretch) ** 2);
+    const eyeY = 0.15;
+    const eyeZ = 0.25 * stretch;
+    const eyeX = 0.97 * Math.sqrt(1 - eyeY ** 2 - (eyeZ / stretch) ** 2);
     for (const side of [-1, 1]) {
       const eyeR = EYE_RADIUS_RATIO * H;
       const eyeCx = side * eyeX * hr;
@@ -682,80 +995,6 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     }
 
     switch (model.headFamily) {
-      case 'Octopodidae':
-      case 'Cephalopoda': {
-        // Octopus head (L45): the head sphere above is the whole head, one smooth tall dome with the eyes on its
-        // lower front. There is no separate mantle part, so no shape or colour border. Six arms fan out around the
-        // dome base (front-left, front-right, left-outer, right-outer, back-left, back-right), hang outward and then
-        // down, each with its own curvature and length, and taper to the tip. Siphon cone on the side.
-        // 'Cephalopoda' is an alias: a record whose family is unknown may still arrive with class Cephalopoda.
-        const armR = 0.2 * hr;
-        const bodyRAt = (yWorld: number): number => {
-          // approximate body half-width at this world height, so the arms drape over the body instead of through it
-          const u = (yWorld - bodyY) / bodyScale[1];
-          return bodyScale[0] * Math.sqrt(Math.max(0, 1 - u * u));
-        };
-        // Head-frame point to world, including the wilt droop about the neck base.
-        const worldOf = (q: Vec3): Vec3 => [
-          pivot[0] + q[0], pivot[1] + q[1] * Math.cos(tilt) - q[2] * Math.sin(tilt), pivot[2] + q[1] * Math.sin(tilt) + q[2] * Math.cos(tilt),
-        ];
-        OCTOPUS_ARMS.forEach((spec, i) => {
-          const pts = spec.prof.map(([r0, y0], k) => {
-            const f = k / 3;
-            const phi = ((spec.phi + spec.swirl * f * f) * Math.PI) / 180;
-            let y = y0;
-            let r = r0 * hr;
-            let q = at(Math.sin(phi) * r, y * hr, Math.cos(phi) * r);
-            if (k > 0) {
-              // Keep clear of the body surface and above the ground in world space (also when the head droops).
-              const radiusHere = armR * (1 + (ARM_TIP_RADIUS_RATIO - 1) * f);
-              for (let it = 0; it < 12; it++) {
-                const wq = worldOf(q);
-                const need = bodyRAt(wq[1]) + 1.2 * armR;
-                const w = Math.hypot(wq[0], wq[2]);
-                const lift = radiusHere * 1.15 - wq[1];
-                if (w >= need - 1e-6 && lift <= 1e-6) break;
-                if (w < need) r += need - w;
-                if (lift > 0) y += lift / hr;
-                q = at(Math.sin(phi) * r, y * hr, Math.cos(phi) * r);
-              }
-            }
-            return q;
-          });
-          add({
-            kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
-            params: { radius: r4(armR), radiusStart: r4(armR), radiusEnd: r4(armR * ARM_TIP_RADIUS_RATIO) }, group: 'head',
-            points: pts,
-          });
-          const front = (SUCKER_ARMS as readonly number[]).includes(i);
-          if (front || (SUCKER_TIP_ARMS as readonly number[]).includes(i)) {
-            for (let k = 0; k < SUCKERS_PER_ARM; k++) {
-              const t = front ? 0.35 + 0.2 * k : (SUCKER_TIP_T[k] as number);
-              const [c, tan] = sampleCurve(pts, t);
-              const rAt = armR * (1 + (ARM_TIP_RADIUS_RATIO - 1) * t);
-              // Outward normal: toward the default camera (azimuth 37, elevation 10), made perpendicular to the tangent.
-              const n0: Vec3 = SUCKER_FACING;
-              const dot = n0[0] * tan[0] + n0[1] * tan[1] + n0[2] * tan[2];
-              const tl = Math.hypot(...tan) || 1;
-              const n: Vec3 = [n0[0] - (dot * tan[0]) / (tl * tl), n0[1] - (dot * tan[1]) / (tl * tl), n0[2] - (dot * tan[2]) / (tl * tl)];
-              const nl = Math.hypot(...n) || 1;
-              const nx = n[0] / nl, ny = n[1] / nl, nz = n[2] / nl;
-              // Flat disc: its local z axis (the thin one) follows the outward normal. Euler XYZ: z maps to (sin y, -sin x cos y, cos x cos y).
-              add({
-                kind: 'sphere', name: `sucker-${i}-${k}`, position: v3(c[0] + nx * rAt * 0.9, c[1] + ny * rAt * 0.9, c[2] + nz * rAt * 0.9),
-                scale: v3(1, 1, SUCKER_FLATNESS), rotation: v3(Math.atan2(-ny, nz), Math.asin(Math.max(-1, Math.min(1, nx))), 0),
-                color: col(headTint(head.primary)), params: { radius: r4(SUCKER_RADIUS_RATIO * hr * (1 - 0.25 * t)) }, ...head3,
-              });
-            }
-          }
-        });
-        // Siphon: small cone on the right side of the mantle, pointing back and outward.
-        add({
-          kind: 'cone', name: 'siphon', position: at(0.95 * hr, 0.1 * hr, -0.35 * hr), scale: v3(1, 1, 1),
-          rotation: v3(bt, 0, -Math.PI / 2 + 0.3), color: col(head.primary), params: { radius: r4(0.14 * hr), height: r4(0.4 * hr) }, ...head3,
-        });
-        break;
-      }
       case 'Insecta': {
         // Two thin antennae: arcs from the top of the head up and forward, each ending in a small club sphere (head shade).
         const antR = 0.06 * hr;
