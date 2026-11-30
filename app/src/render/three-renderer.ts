@@ -1,23 +1,26 @@
 import {
-  AmbientLight,
+  ACESFilmicToneMapping,
   BufferGeometry,
-  Box3,
+  CatmullRomCurve3,
   Color,
   ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
+  DoubleSide,
   Group,
   HemisphereLight,
   Material,
   Mesh,
-  MeshPhongMaterial,
   MeshStandardMaterial,
+  OrthographicCamera,
   PCFSoftShadowMap,
-  PerspectiveCamera,
   PlaneGeometry,
+  RingGeometry,
   Scene,
   SphereGeometry,
+  SRGBColorSpace,
   TorusGeometry,
+  TubeGeometry,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -33,19 +36,44 @@ export interface ThreeCreature {
 
 const BACKGROUND = '#14261b';
 const GROUND = '#1a3020';
-const BREATHE_AMPLITUDE = 0.025;
+const AZIMUTH = (37 * Math.PI) / 180;
+const ELEVATION = (10 * Math.PI) / 180;
+const CREATURE_STAGE_FRACTION = 0.78; // creature height / stage height
 
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
-    case 'sphere':
-      return new SphereGeometry(p.radius ?? 1, 32, 24);
+    case 'sphere': {
+      const g = new SphereGeometry(p.radius ?? 1, 32, 24);
+      const top = p.topTaper ?? 0;
+      const bottom = p.bottomFull ?? 0;
+      if (top !== 0 || bottom !== 0) {
+        // Egg shape: narrower toward the top, fuller toward the bottom.
+        const pos = g.getAttribute('position');
+        const r = p.radius ?? 1;
+        for (let i = 0; i < pos.count; i++) {
+          const y = pos.getY(i) / r;
+          const f = y > 0 ? 1 - top * y : 1 - bottom * y;
+          pos.setX(i, pos.getX(i) * f);
+          pos.setZ(i, pos.getZ(i) * f);
+        }
+        pos.needsUpdate = true;
+        g.computeVertexNormals();
+      }
+      return g;
+    }
     case 'torus':
       return new TorusGeometry(p.radius ?? 1, p.tube ?? 0.05, 12, 64);
     case 'cylinder':
       return new CylinderGeometry(p.radiusTop ?? 0.1, p.radiusBottom ?? 0.1, p.height ?? 1, 20);
     case 'cone':
       return new ConeGeometry(p.radius ?? 0.2, p.height ?? 0.5, 20);
+    case 'tube': {
+      const curve = new CatmullRomCurve3((part.points ?? []).map((q) => new Vector3(q[0], q[1], q[2])));
+      return new TubeGeometry(curve, 24, p.radius ?? 0.1, 14, false);
+    }
+    case 'ring':
+      return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
   }
 }
 
@@ -82,6 +110,9 @@ function buildCreature(
   renderer.setSize(size, size, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.outputColorSpace = SRGBColorSpace;
   const canvas = renderer.domElement;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', model.displayName);
@@ -94,18 +125,26 @@ function buildCreature(
   scene.background = new Color(BACKGROUND);
 
   const group = new Group();
-  group.scale.set(...description.group.scale);
   scene.add(group);
+  const headGroup = new Group();
+  headGroup.position.set(...description.headGroup.pivot);
+  headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
+  group.add(headGroup);
 
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   for (const part of description.parts) {
     const geometry = geometryFor(part);
-    const material = new MeshPhongMaterial({
+    const isEye = part.name.startsWith('eye');
+    const isRipple = part.kind === 'ring';
+    const material = new MeshStandardMaterial({
       color: new Color(part.color),
-      shininess: part.params.shininess ?? 30,
+      roughness: isEye ? 0.3 : 0.82,
+      metalness: 0,
       transparent: part.opacity < 1,
       opacity: part.opacity,
+      side: isRipple ? DoubleSide : undefined,
+      depthWrite: !isRipple,
     });
     geometries.push(geometry);
     materials.push(material);
@@ -114,24 +153,23 @@ function buildCreature(
     mesh.position.set(...part.position);
     mesh.scale.set(...part.scale);
     mesh.rotation.set(...part.rotation);
-    const isAura = part.name.startsWith('aura');
-    mesh.castShadow = !isAura;
-    mesh.receiveShadow = !isAura;
-    group.add(mesh);
+    mesh.castShadow = !isRipple;
+    mesh.receiveShadow = !isRipple;
+    (part.group === 'head' ? headGroup : group).add(mesh);
     if (part.name === 'body') {
       bodyMesh = mesh;
       bodyScale = [...part.scale];
     }
   }
 
-  // Fit the camera to the creature.
-  const box = new Box3().setFromObject(group);
-  const center = box.getCenter(new Vector3());
-  const extent = box.getSize(new Vector3());
-  const radius = Math.max(extent.x, extent.y, extent.z) * 0.5;
+  // Fixed framing from the description's nominal height: the same for every
+  // health and with or without ripples. The creature fills about 78% of the stage.
+  const height = description.framing.height;
+  const target = new Vector3(0, height / 2, 0);
+  const unit = Math.max(height, 0.1);
 
-  const groundGeometry = new PlaneGeometry(radius * 16, radius * 16);
-  const groundMaterial = new MeshStandardMaterial({ color: new Color(GROUND), roughness: 1 });
+  const groundGeometry = new PlaneGeometry(unit * 16, unit * 16);
+  const groundMaterial = new MeshStandardMaterial({ color: new Color(GROUND), roughness: 1, metalness: 0 });
   geometries.push(groundGeometry);
   materials.push(groundMaterial);
   const ground = new Mesh(groundGeometry, groundMaterial);
@@ -139,38 +177,48 @@ function buildCreature(
   ground.receiveShadow = true;
   scene.add(ground);
 
-  scene.add(new HemisphereLight(0xcfe8d5, 0x1a3020, 0.9));
-  scene.add(new AmbientLight(0xffffff, 0.15));
+  scene.add(new HemisphereLight(0xe8f1e8, 0x59614d, 0.8));
 
-  const sun = new DirectionalLight(0xfff4e0, 1.6);
-  sun.position.set(center.x + radius * 2, center.y + radius * 4, center.z + radius * 3);
-  sun.target.position.copy(center);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  const reach = radius * 3;
-  sun.shadow.camera.left = -reach;
-  sun.shadow.camera.right = reach;
-  sun.shadow.camera.top = reach;
-  sun.shadow.camera.bottom = -reach;
-  sun.shadow.camera.near = 0.1;
-  sun.shadow.camera.far = radius * 14;
-  scene.add(sun, sun.target);
+  // Key light is the only shadow caster.
+  const key = new DirectionalLight(0xfff0d8, 2.2);
+  key.position.set(-3, 5, 4).multiplyScalar(unit / 3).add(target);
+  key.target.position.copy(target);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  const reach = unit * 2;
+  key.shadow.camera.left = -reach;
+  key.shadow.camera.right = reach;
+  key.shadow.camera.top = reach;
+  key.shadow.camera.bottom = -reach;
+  key.shadow.camera.near = 0.1;
+  key.shadow.camera.far = unit * 14;
+  scene.add(key, key.target);
 
-  const rim = new DirectionalLight(0x9fd8ff, 0.7);
-  rim.position.set(center.x - radius * 2, center.y + radius * 2, center.z - radius * 4);
-  rim.target.position.copy(center);
+  const fill = new DirectionalLight(0xd8e6f2, 0.7);
+  fill.position.set(4, 2, 3).multiplyScalar(unit / 3).add(target);
+  fill.target.position.copy(target);
+  scene.add(fill, fill.target);
+
+  const rim = new DirectionalLight(0xd4e8d4, 1.0);
+  rim.position.set(1, 3, -4).multiplyScalar(unit / 3).add(target);
+  rim.target.position.copy(target);
   scene.add(rim, rim.target);
 
-  const camera = new PerspectiveCamera(35, 1, 0.1, radius * 40);
-  const distance = (radius * 1.25) / Math.tan((camera.fov * Math.PI) / 360);
-  camera.position.set(center.x, center.y + radius * 0.5, center.z + distance);
-  camera.lookAt(center);
+  const halfStage = unit / CREATURE_STAGE_FRACTION / 2;
+  const camera = new OrthographicCamera(-halfStage, halfStage, halfStage, -halfStage, 0.1, unit * 40);
+  const distance = unit * 10;
+  camera.position.set(
+    target.x + distance * Math.cos(ELEVATION) * Math.sin(AZIMUTH),
+    target.y + distance * Math.sin(ELEVATION),
+    target.z + distance * Math.cos(ELEVATION) * Math.cos(AZIMUTH),
+  );
+  camera.lookAt(target);
 
   container.replaceChildren(canvas);
 
   const reduced =
     typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const breathes = !description.wilted && !reduced;
+  const breathes = !reduced;
   const trembles = !description.wilted && description.tremorAmplitude > 0 && !reduced;
 
   let frame = 0;
@@ -181,11 +229,11 @@ function buildCreature(
     if (disposed) return;
     const t = ms / 1000;
     if (breathes && bodyMesh !== null) {
-      const k = 1 + BREATHE_AMPLITUDE * Math.sin((t * 2 * Math.PI) / description.breatheSeconds);
+      const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       bodyMesh.scale.set(bodyScale[0] * k, bodyScale[1] * k, bodyScale[2] * k);
     }
     if (trembles) {
-      const a = description.tremorAmplitude * radius * 0.01;
+      const a = description.tremorAmplitude * unit * 0.005;
       group.position.x = Math.sin(t * 47) * a;
       group.position.z = Math.cos(t * 53) * a;
     }

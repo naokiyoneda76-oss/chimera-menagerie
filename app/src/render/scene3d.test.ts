@@ -24,8 +24,22 @@ const part = (parts: ScenePart[], name: string): ScenePart => {
   assert.ok(p, `missing part ${name}`);
   return p;
 };
-const rings = (parts: ScenePart[]): ScenePart[] => parts.filter((p) => p.name.startsWith('aura'));
+const hsl = (hex: string): [number, number, number] => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+};
 const lum = (hex: string): number => 0.299 * parseInt(hex.slice(1, 3), 16) + 0.587 * parseInt(hex.slice(3, 5), 16) + 0.114 * parseInt(hex.slice(5, 7), 16);
+const ripples = (parts: ScenePart[]): ScenePart[] => parts.filter((p) => p.name.startsWith('ripple-'));
+const auraAt = (size: number): CreatureModel['aura'] => ({ size, colorHeat: 0.5, hasHalo: false, tremorAmplitude: 2 });
+const withFamily = (headFamily: string, health: HealthState = 'fresh'): ReturnType<typeof buildScene> =>
+  buildScene({ ...base(), bulk: 1, posture: 'neutral', headFamily }, health);
 const HEALTHS: HealthState[] = ['fresh', 'stale', 'emergency'];
 
 test('same model and health give identical JSON, and it round-trips', () => {
@@ -36,66 +50,159 @@ test('same model and health give identical JSON, and it round-trips', () => {
   }
 });
 
-test('aura: none when null, rings when fresh, halo only with hasHalo', () => {
+test('earthquake: ripples on the ground when fresh with aura, never rings around the body', () => {
   const m = base();
-  assert.equal(rings(buildScene({ ...m, aura: null }, 'fresh').parts).length, 0);
-  const plain = rings(buildScene({ ...m, aura: aura(false) }, 'fresh').parts);
-  assert.ok(plain.length >= 1);
-  assert.ok(!plain.some((p) => p.name === 'aura-halo'));
-  const halo = rings(buildScene({ ...m, aura: aura(true) }, 'fresh').parts);
-  assert.ok(halo.some((p) => p.name === 'aura-halo'));
-  assert.ok(halo.every((p) => p.kind === 'torus'));
+  const fresh = buildScene({ ...m, aura: aura(true) }, 'fresh');
+  const rs = ripples(fresh.parts);
+  assert.ok(rs.length >= 1 && rs.length <= 3);
+  for (const r of rs) {
+    assert.equal(r.kind, 'ring');
+    assert.ok(r.position[1] > 0 && r.position[1] < 0.05);
+    assert.ok(Math.abs(r.rotation[0] + Math.PI / 2) < 1e-3); // lies flat on the ground
+    assert.ok(r.params.outerRadius > r.params.innerRadius);
+  }
+  assert.ok(!fresh.parts.some((p) => p.name.startsWith('aura') || p.kind === 'torus'));
+  // hasHalo no longer adds a ring.
+  assert.equal(ripples(buildScene({ ...m, aura: aura(false) }, 'fresh').parts).length, rs.length);
 });
 
-test('wilted: no aura, head tilt 0.18, eyes 0.35, group 0.93, darker and greyer', () => {
+test('earthquake: no ripples when aura is null or wilted', () => {
+  const m = base();
+  assert.equal(ripples(buildScene({ ...m, aura: null }, 'fresh').parts).length, 0);
+  for (const h of ['stale', 'emergency'] as HealthState[]) {
+    assert.equal(ripples(buildScene({ ...m, aura: aura(true) }, h).parts).length, 0);
+  }
+});
+
+test('ripple count follows strength bands (0 to 3) and radius, opacity, brass colour follow the aura', () => {
+  const m = base();
+  const count = (size: number): number => ripples(buildScene({ ...m, aura: auraAt(size) }, 'fresh').parts).length;
+  assert.deepEqual([0.3, 0.4, 0.6, 1].map(count), [0, 1, 2, 3]);
+  const at = (size: number, colorHeat: number): ScenePart =>
+    part(buildScene({ ...m, aura: { size, colorHeat, hasHalo: false, tremorAmplitude: 1 } }, 'fresh').parts, 'ripple-0');
+  assert.ok(at(0.9, 0.5).params.outerRadius > at(0.4, 0.5).params.outerRadius);
+  assert.ok(at(0.9, 0.9).opacity > at(0.9, 0.1).opacity);
+  assert.notEqual(at(0.9, 0.9).color, at(0.9, 0.1).color);
+  const [h] = hsl(at(0.9, 0.5).color);
+  assert.ok(h > 35 && h < 55, `brass hue ${h}`);
+});
+
+test('wilted: droop 0.49 rad about the neck base, no sink param, body squash, eyes closed, no aura', () => {
   const m = { ...base(), aura: aura(true) };
   const fresh = buildScene(m, 'fresh');
+  const fb = part(fresh.parts, 'body').scale;
   for (const h of ['stale', 'emergency'] as HealthState[]) {
     const w = buildScene(m, h);
-    assert.equal(rings(w.parts).length, 0);
-    assert.equal(part(w.parts, 'head').rotation[0], 0.18);
-    assert.ok(part(w.parts, 'head').position[1] < part(fresh.parts, 'head').position[1]);
-    assert.equal(part(w.parts, 'eye-left').scale[1], 0.35);
-    assert.equal(part(w.parts, 'eye-right').scale[1], 0.35);
-    assert.equal(w.group.scale[1], 0.93);
     assert.equal(w.wilted, true);
+    assert.ok(Math.abs(w.headGroup.tilt - 0.49) < 1e-9);
+    assert.equal(w.wilt?.headTilt, 0.49);
+    assert.deepEqual(w.wilt && [w.wilt.saturationMult, w.wilt.lightnessDelta, w.wilt.lightnessFloor], [0.3, 0.1, 0.45]);
+    assert.ok(!JSON.stringify(w).toLowerCase().includes('sink'));
+    // The head keeps its own rotation; the droop lives on the group.
+    assert.deepEqual(part(w.parts, 'head').rotation, [0, 0, 0]);
+    for (const e of ['eye-left', 'eye-right']) assert.equal(part(w.parts, e).scale[1], 0.35);
+    const wb = part(w.parts, 'body').scale;
+    assert.ok(Math.abs(wb[0] / fb[0] - 1.06) < 1e-3 && Math.abs(wb[1] / fb[1] - 0.84) < 1e-3 && Math.abs(wb[2] / fb[2] - 1.04) < 1e-3);
+    assert.equal(ripples(w.parts).length, 0);
     assert.equal(w.tremorAmplitude, 0);
-    assert.ok(lum(part(w.parts, 'body').color) < lum(part(fresh.parts, 'body').color));
+    assert.equal(w.framing.height, fresh.framing.height); // fixed framing
   }
-  assert.equal(part(fresh.parts, 'head').rotation[0], 0);
-  assert.equal(part(fresh.parts, 'eye-left').scale[1], 1);
-  assert.equal(fresh.group.scale[1], 1);
+  assert.equal(fresh.headGroup.tilt, 0);
+  assert.equal(fresh.wilt, null);
   assert.equal(fresh.wilted, false);
   assert.equal(fresh.tremorAmplitude, 2);
-  assert.ok(rings(fresh.parts).length > 0);
+  assert.equal(part(fresh.parts, 'eye-left').scale[1], 1);
 });
 
-test('wilt colours move toward gray: channel spread shrinks', () => {
-  const m = { ...base(), palettes: { ...base().palettes, body: { primary: '#ff2000', secondary: '#00ff40', accent: '#2040ff' } } };
-  const spread = (hex: string): number => {
-    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    return Math.max(...c) - Math.min(...c);
-  };
-  const f = part(buildScene(m, 'fresh').parts, 'body').color;
-  const w = part(buildScene(m, 'stale').parts, 'body').color;
-  assert.ok(spread(w) < spread(f));
+test('wilted: eyes and snout stay visible for every health', () => {
+  for (const h of HEALTHS) {
+    const s = withFamily('Syngnathidae', h);
+    for (const n of ['eye-left', 'eye-right', 'snout', 'head']) assert.equal(part(s.parts, n).opacity, 1);
+  }
+});
+
+test('wilt colours: saturation x0.30, lightness down but floored, hue kept, never browner', () => {
+  const colours = ['#ff2000', '#00ff40', '#2040ff', '#e0b030', '#c06020', '#a0d040', '#f0f0a0', '#802020'];
+  for (const c of colours) {
+    const m = { ...base(), palettes: { ...base().palettes, body: { primary: c, secondary: c, accent: c } } };
+    const f = hsl(part(buildScene(m, 'fresh').parts, 'body').color);
+    const w = hsl(part(buildScene(m, 'stale').parts, 'body').color);
+    assert.ok(Math.abs(w[1] - f[1] * 0.3) < 0.03, `${c} saturation ${w[1]} vs ${f[1] * 0.3}`);
+    assert.ok(w[2] <= f[2] + 0.01, `${c} never brighter`);
+    assert.ok(Math.abs(w[2] - Math.max(f[2] - 0.1, Math.min(f[2], 0.45))) < 0.02, `${c} lightness ${w[2]}`);
+    const dh = ((w[0] - f[0] + 540) % 360) - 180;
+    const warm = f[0] >= 345 || f[0] < 60;
+    if (warm) assert.ok(dh >= -3 && dh <= 15 + 3, `${c} warm hue shift ${dh}`); // toward yellow-green only
+    else assert.ok(Math.abs(dh) <= 4, `${c} hue kept ${dh}`);
+  }
+});
+
+test('head: 0.51x body width, clear of the body, only the neck root overlaps', () => {
+  const m = { ...base(), bulk: 1.3, posture: 'neutral' as const, postureTiltDeg: 0 };
+  const s = buildScene(m, 'fresh');
+  const body = part(s.parts, 'body');
+  const head = part(s.parts, 'head');
+  assert.ok(Math.abs((2 * head.params.radius) / (2 * body.scale[0]) - 0.51) < 1e-3);
+  assert.equal(head.group, 'head');
+  const bodyTop = body.position[1] + body.scale[1];
+  const headBottom = s.headGroup.pivot[1] + head.position[1] - head.params.radius;
+  assert.ok(headBottom > bodyTop, 'head does not sink into the body');
+  const neck = part(s.parts, 'neck');
+  assert.equal(neck.kind, 'tube');
+  assert.ok(neck.points && neck.points.length >= 3 && neck.points.length <= 4);
+  assert.ok(Math.abs(neck.params.radius - 0.11 * 2 * body.scale[1]) < 1e-3);
+  assert.deepEqual(neck.points?.[0], [0, 0, 0]); // the root sits at the pivot, inside the body top
+  assert.ok(s.headGroup.pivot[1] < bodyTop && s.headGroup.pivot[1] > body.position[1]);
+  // Egg body: narrower top, fuller bottom.
+  assert.ok(body.params.topTaper > 0 && body.params.bottomFull > 0);
+});
+
+test('breathing: fresh 2.5 s / 2%, wilted 4.5 s / 0.5%, regardless of mood', () => {
+  const m = base();
+  for (const mood of ['bright', 'gloomy', 'electric'] as const) {
+    assert.deepEqual(buildScene({ ...m, mood }, 'fresh').breathe, { periodSeconds: 2.5, amplitude: 0.02 });
+    assert.deepEqual(buildScene({ ...m, mood }, 'stale').breathe, { periodSeconds: 4.5, amplitude: 0.005 });
+  }
 });
 
 test('headFamily variants differ and unknown falls back to head and eyes', () => {
-  const m = base();
-  const names = (headFamily: string): string => buildScene({ ...m, headFamily }, 'fresh').parts.map((p) => p.name + ':' + p.kind).join(',');
+  const names = (f: string): string => withFamily(f).parts.map((p) => p.name + ':' + p.kind).join(',');
   const syn = names('Syngnathidae');
   const mam = names('Mammalia');
   const ave = names('Aves');
   const gen = names('Zzz');
   assert.equal(new Set([syn, mam, ave, gen]).size, 4);
-  assert.ok(syn.includes('snout:cylinder') && syn.includes('crest'));
+  assert.ok(syn.includes('snout:cylinder') && syn.includes('crest-0:cone'));
   assert.ok(mam.includes('ear-left') && mam.includes('ear-right'));
   assert.ok(ave.includes('beak:cone'));
   assert.ok(gen.includes('head:sphere') && gen.includes('eye-left') && !gen.includes('snout') && !gen.includes('beak') && !gen.includes('ear'));
   assert.equal(names(''), gen);
-  const snout = part(buildScene({ ...m, headFamily: 'Syngnathidae' }, 'fresh').parts, 'snout');
-  assert.ok(snout.position[2] > 0 && snout.rotation[0] > Math.PI / 2); // forward and downward
+  for (const f of ['Mammalia', 'Aves', 'Zzz']) {
+    const s = withFamily(f);
+    assert.ok(s.parts.filter((p) => p.name === 'neck' || p.name === 'head' || p.name.startsWith('eye')).every((p) => p.group === 'head'));
+  }
+  for (const n of ['ear-left', 'ear-right']) assert.equal(part(withFamily('Mammalia').parts, n).group, 'head');
+  assert.equal(part(withFamily('Aves').parts, 'beak').group, 'head');
+});
+
+test('Syngnathidae: tapered snout with dark tip, exactly 3 crest cones, pivot defined', () => {
+  const s = withFamily('Syngnathidae');
+  const H = 2 * part(s.parts, 'body').scale[1];
+  const snout = part(s.parts, 'snout');
+  assert.equal(snout.group, 'head');
+  assert.ok(Math.abs(snout.params.height / H - 0.27) < 0.01);
+  assert.ok(Math.abs(snout.params.radiusBottom / H - 0.09) < 0.005 && Math.abs(snout.params.radiusTop / H - 0.055) < 0.005);
+  const pitchDeg = ((snout.rotation[0] - Math.PI / 2) * 180) / Math.PI; // below horizontal
+  assert.ok(pitchDeg >= 15 && pitchDeg <= 20, `pitch ${pitchDeg}`);
+  assert.ok(lum(part(s.parts, 'snout-tip').color) < 40);
+  const crest = s.parts.filter((p) => p.name.startsWith('crest-'));
+  assert.equal(crest.length, 3);
+  assert.deepEqual(crest.map((c) => c.kind), ['cone', 'cone', 'cone']);
+  [0.05, 0.08, 0.06].forEach((r, i) => assert.ok(Math.abs((crest[i] as ScenePart).params.height / H - r) < 0.002));
+  const head = part(s.parts, 'head');
+  assert.ok(crest.every((c) => c.position[2] < head.position[2])); // toward the back of the head
+  for (const e of ['eye-left', 'eye-right']) assert.ok(Math.abs(part(s.parts, e).position[0]) > 0.6 * head.params.radius); // on the sides
+  assert.equal(s.headGroup.pivot.length, 3);
 });
 
 test('posture factors on body scale', () => {
@@ -106,24 +213,10 @@ test('posture factors on body scale', () => {
   assert.deepEqual(s('hunched'), [1.07, 0.85, 1.07]);
 });
 
-test('head radius is 0.6x body and 22% embedded in the body top', () => {
-  const m = { ...base(), bulk: 1.3, posture: 'neutral' as const };
-  const { parts } = buildScene(m, 'fresh');
-  const body = part(parts, 'body');
-  const head = part(parts, 'head');
-  const hr = head.params.radius;
-  assert.ok(Math.abs(hr - 0.6 * 1.3) < 1e-3);
-  const bodyTop = body.position[1] + body.scale[1];
-  const headBottom = head.position[1] - hr;
-  assert.ok(Math.abs((bodyTop - headBottom) / (2 * hr) - 0.22) < 1e-3);
-});
-
-test('limbs follow the model and animation params are derived', () => {
+test('limbs follow the model', () => {
   const m = base();
   const legs = buildScene({ ...m, limbs: { type: 'long', count: 4, sailCount: 0 } }, 'fresh').parts.filter((p) => p.name.startsWith('leg-'));
   assert.equal(legs.length, 4);
   const sails = buildScene({ ...m, limbs: { type: 'sails', count: 2, sailCount: 5 } }, 'fresh').parts.filter((p) => p.name.startsWith('sail-'));
   assert.equal(sails.length, 5);
-  assert.equal(buildScene({ ...m, mood: 'gloomy' }, 'fresh').breatheSeconds, 7);
-  assert.equal(buildScene({ ...m, mood: 'electric' }, 'fresh').breatheSeconds, 2);
 });
