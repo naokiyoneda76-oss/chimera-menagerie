@@ -359,3 +359,22 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Interpretations**: (a) "skull front" is the skull's frontmost point (0.26H at its centre height), the strictest reading; at the muzzle's lower height the skull surface is further back, so the real gap is larger. (b) The nose keeps its previous offset of 0.05H above the muzzle centre; its z was chosen so its front clears the muzzle's maximum front.
 
 **Verification status**: `npm test` passes in the sandbox (211 of 211, 0 failed). Build, full `tsc` and the real render were not run, so the look is unverified and merge-side.
+
+## L58: eagle-owl head rebuilt (design v2.20)
+
+**Date**: 2026-12-01. Branch `feat/l58-owl-rebuild-v2-20`, from `main`. Bubo only; Corvus and other birds unchanged.
+
+**Why**: the Fukuoka eagle-owl read as a small ball with a beak and horns. An owl is recognised by its facial disc and large forward-facing eyes.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.20, tasks.md 9.35, README counts): new `buildOwlHead`, selected by `isOwl` (Aves and genus Bubo). Two facial-disc ellipsoids 0.32 x 0.31 x 0.13H at +-0.135H (head tint); front-facing layered eyes (rim D 0.156H, orange iris D 0.142H, pupil D 0.086H, highlight); head 0.70H wide with no neck part; three slim tufts per side tilted 40, 47 and 54 degrees outward (head shade) instead of cones; small darkest-shade beak pointing down at the centre; five fanned chest-feather ellipsoids (head tint). The iris orange is the species constant `OWL_IRIS_COLOR` (`#e8890c`), handled like `EYE_COLOR`. Tests 211 to 219 (one updated, eight added).
+
+**Interpretations and deviations from the brief**:
+(a) The body width is fixed by the weather, so H is derived from it (body width = 0.77H); the head is then 91% of the body width in every posture, and 86% for the wilted, widened body.
+(b) Skull height 0.42H follows from width 0.70H and the 1.67 ratio. The brief gives no depth; 0.30H (semi 0.15) was chosen because a deeper skull makes the flat discs hang off the lower cheeks. With it the disc front is 0.008H ahead of the skull at the eye line, and the largest surface difference over the disc footprint is about 0.034H, only at the thin lower outer rim. "No visible step" is therefore met at the eye line and approximately at the rim, not exactly everywhere.
+(c) Tuft tilt is measured from vertical (40, 47, 54 degrees, inside 38 to 55). Tuft sizes, the 0.05H root burial, beak size (radius 0.04H, height 0.12H) and chest-feather size and fan geometry are not in the brief and were chosen here.
+(d) "Below the facial disc, centre" for the beak: its root is at the centre line below the eye line and its tip reaches below the discs' lower edge at the centre line; the root is not below the whole disc.
+(e) The darkest shade reuses the `bearNoseShade` rule (lightness x0.3, cap 0.14) as `owlBeakShade`.
+(f) `partTop` (framing) now computes the vertical reach of ellipsoids rotated about z exactly. It equals the old formula when rotation z is 0, so other families are unchanged; the tilted tufts would otherwise be over-counted.
+(g) The old `ear-tuft-left/right` names changed to `ear-tuft-{side}-{0..2}`; the L42 tuft test was updated.
+
+**Verification status**: `npm test` passes in the sandbox (219 of 219, 0 failed). `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess` (no `three` import involved). `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run; the test file shows the same 6 type errors as on `main` (missing `node` types). The look is unverified and merge-side.

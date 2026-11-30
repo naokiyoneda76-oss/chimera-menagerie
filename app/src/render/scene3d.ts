@@ -981,6 +981,117 @@ function buildBearTail(add: AddPart, col: (hex: string) => string, body: Creatur
   });
 }
 
+// ---- Eagle-owl (Bubo) head rebuilt (L58, design v2.20) ----
+// H = full height scale of the owl. The shared weather body is not shrunk and its width is fixed by the weather, so H is derived from the
+// body width: body width = OWL_BODY_WIDTH_PER_H x H, which puts the 0.70H head at 0.70 / 0.77 = about 91% of the body width (spec: 85 to 97%).
+// Sizes are full dimensions (width, height, depth) in H unless noted as semi-axes. Head-local frame: origin at the skull centre, +z faces the camera.
+export const OWL_BODY_WIDTH_PER_H = 0.77;
+export const OWL_SKULL = { semi: [0.35, 0.21, 0.15] } as const; // width 0.70H, width / height 1.667, depth 0.30H (flat face); no pitch
+export const OWL_HEAD_OVERLAP = 0.12; // head bottom sinks this deep below the body top, so no neck shows
+export const OWL_DISC = { size: [0.32, 0.31, 0.13], x: 0.135, y: -0.01, z: 0.082 } as const; // two flat ellipsoids, deep in the skull; at the eye the front is about 0.008H ahead of it, the rims sink in
+export const OWL_EYE = { x: 0.135, y: 0.02, rim: 0.156, iris: 0.142, pupil: 0.086, highlight: 0.03, thickness: 0.04 } as const; // diameters; flat discs facing +z (thickness: the rim)
+// Per layer: centre offset from the facial disc front surface and full thickness (H), so each layer's front is ahead of the one below.
+export const OWL_EYE_LAYER = { rim: { dz: -0.008, t: 0.04 }, iris: { dz: 0.002, t: 0.034 }, pupil: { dz: 0.012, t: 0.026 } } as const;
+export const OWL_IRIS_COLOR = '#e8890c'; // species colour: orange iris, a constant like EYE_COLOR; wilt (col) still applies
+export const OWL_TUFT_COUNT = 3; // per side
+// Per tuft: root x on the skull top (H), tilt outward from vertical (deg, allowed 38 to 55), full size (width, length, thickness) in H.
+export const OWL_TUFT_SPEC: readonly (readonly [number, number, number, number, number])[] = [
+  [0.14, 40, 0.07, 0.26, 0.04],
+  [0.19, 47, 0.065, 0.24, 0.04],
+  [0.24, 54, 0.06, 0.22, 0.04],
+];
+export const OWL_TUFT_BURY = 0.05; // the lower end of each tuft is this deep inside the skull, along its axis
+export const OWL_BEAK = { radius: 0.04, height: 0.12, rootY: -0.045, rootZ: 0.135, pitch: 0.5 } as const; // cone tip points down; pitch = forward lean from straight down (rad)
+export const OWL_CHEST = { count: 5, size: [0.18, 0.22, 0.06], fanY: -0.06, fanZ: 0.14, radius: 0.14, stepRad: (28 * Math.PI) / 180 } as const; // fan of flat feathers, head tint
+export function owlBeakShade(primary: string): string {
+  return bearNoseShade(primary); // the darkest shade of the head primary (lightness x0.3, capped at 0.14)
+}
+export function isOwl(model: CreatureModel): boolean {
+  return model.headFamily === 'Aves' && model.genus === 'Bubo';
+}
+
+function buildOwlHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Ho: number, wilted: boolean): void {
+  const head3 = { group: 'head' as const };
+  const S = OWL_SKULL.semi;
+  // Skull centre relative to the neck pivot (fresh: the pivot is NECK_ROOT_SINK below the body top). No neck part.
+  const cy = NECK_ROOT_SINK * bodyHeight - (OWL_HEAD_OVERLAP - S[1]) * Ho;
+  const loc = (x: number, y: number, z: number): Vec3 => v3(x * Ho, cy + y * Ho, z * Ho);
+  // Ellipsoid from full sizes (semi = true: sizes are semi-axes).
+  const ell = (name: string, c: Vec3, size: readonly number[], color: string, rot: Vec3 = v3(0, 0, 0), semi = false): void => {
+    const f = semi ? 1 : 0.5;
+    add({
+      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: rot, color,
+      params: { radius: r4(size[0]! * f * Ho) }, ...head3,
+    });
+  };
+  const prim = col(head.primary);
+  const tint = col(headTint(head.primary));
+  ell('head', loc(0, 0, 0), S, prim, v3(0, 0, 0), true);
+
+  // Facial disc: two flat ellipsoids side by side, head tint; they overlap at the centre line into a heart-shaped base.
+  const D = OWL_DISC;
+  for (const side of [-1, 1]) ell(`facial-disc-${side < 0 ? 'left' : 'right'}`, loc(side * D.x, D.y, D.z), D.size, tint);
+
+  // Eyes: front-facing flat discs (no yaw) stacked on the facial disc: dark rim, orange iris, pupil, highlight.
+  const E = OWL_EYE;
+  const wy = wilted ? WILT_EYE_SCALE_Y : 1;
+  const discFront = D.z + (D.size[2] / 2) * Math.sqrt(Math.max(0, 1 - (E.y - D.y) ** 2 / (D.size[1] / 2) ** 2)); // disc front surface at the eye centre height
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const layer = (name: string, dia: number, L: { dz: number; t: number }, color: string): void => {
+      add({
+        kind: 'sphere', name, position: loc(side * E.x, E.y, discFront + L.dz), scale: v3(1, wy, L.t / dia), rotation: v3(0, 0, 0), color,
+        params: { radius: r4((dia / 2) * Ho) }, ...head3,
+      });
+    };
+    layer(`eye-${nm}`, E.rim, OWL_EYE_LAYER.rim, col(EYE_COLOR));
+    layer(`eye-iris-${nm}`, E.iris, OWL_EYE_LAYER.iris, col(OWL_IRIS_COLOR));
+    layer(`eye-pupil-${nm}`, E.pupil, OWL_EYE_LAYER.pupil, col(EYE_COLOR));
+    if (wilted) {
+      // Lid in the disc tint, in front of the eye layers, over its upper part.
+      const eyeR = (E.rim / 2) * Ho;
+      add({
+        kind: 'sphere', name: `lid-${nm}`,
+        position: v3(side * E.x * Ho + side * WILT_LID_OUT * eyeR, cy + E.y * Ho + WILT_LID_LIFT * eyeR, (discFront + 0.005) * Ho),
+        scale: v3(1, WILT_LID_SCALE_Y, 0.035 / (WILT_LID_RADIUS_MULT * (E.rim / 2))), rotation: v3(0, 0, 0), color: tint,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
+      });
+    }
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: loc(side * E.x + side * 0.022, E.y + (wilted ? -0.012 : 0.024) * wy, discFront + 0.026),
+      scale: v3(1, wy, 1), rotation: v3(0, 0, 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4((E.highlight / 2) * Ho) }, ...head3,
+    });
+  }
+
+  // Ear tufts: three slim ellipsoids per side, fanned and tilted outward, lower end buried in the skull, head shade.
+  const shade = col(headShade(head.primary));
+  for (const side of [-1, 1]) {
+    OWL_TUFT_SPEC.forEach(([xr, deg, w, len, th], i) => {
+      const a = (deg * Math.PI) / 180;
+      const base = [side * xr, S[1] * Math.sqrt(1 - (xr / S[0]) ** 2), -0.01] as const; // on the skull top surface
+      const dir = [side * Math.sin(a), Math.cos(a)] as const; // axis direction, outward and up
+      const d = len / 2 - OWL_TUFT_BURY; // centre ahead of the surface point along the axis
+      ell(`ear-tuft-${side < 0 ? 'left' : 'right'}-${i}`, loc(base[0] + dir[0] * d, base[1] + dir[1] * d, base[2]), [w, len, th], shade, v3(0, 0, -side * a));
+    });
+  }
+
+  // Beak: small, darkest head shade, tip pointing down (and a little forward), at the centre line below the eyes.
+  const B = OWL_BEAK;
+  const dirY = -Math.cos(B.pitch);
+  const dirZ = Math.sin(B.pitch);
+  add({
+    kind: 'cone', name: 'beak', position: loc(0, B.rootY + (dirY * B.height) / 2, B.rootZ + (dirZ * B.height) / 2), scale: v3(1, 1, 1),
+    rotation: v3(Math.PI - B.pitch, 0, 0), color: col(owlBeakShade(head.primary)), params: { radius: r4(B.radius * Ho), height: r4(B.height * Ho) }, ...head3,
+  });
+
+  // Chest feathers: five flat ellipsoids fanned over the head-body seam, head tint.
+  const C = OWL_CHEST;
+  for (let i = 0; i < C.count; i++) {
+    const phi = (i - (C.count - 1) / 2) * C.stepRad;
+    ell(`chest-feather-${i}`, loc(Math.sin(phi) * C.radius, C.fanY - Math.cos(phi) * C.radius, C.fanZ), C.size, tint, v3(0, 0, phi));
+  }
+}
+
 // Geometry shared by the scene and the fixed framing, independent of health.
 function layout(model: CreatureModel, wilted: boolean): { sx: number; sy: number; bodyHeight: number; hr: number; neckLen: number; pivotY: number } {
   const sx = model.bulk * POSTURE_X[model.posture];
@@ -1004,7 +1115,10 @@ function partTop(p: ScenePart, pivotY: number): number {
   let half: number;
   if (p.kind === 'sphere') {
     const r = p.params.radius ?? 0;
-    half = r * Math.hypot(p.scale[1] * Math.cos(a), p.scale[2] * Math.sin(a)); // ellipsoid pitched about x
+    // Ellipsoid, XYZ Euler (R = Rx Rz here): vertical reach of its three scaled axes. With rotation z = 0 this is the old
+    // pitched-about-x formula; the z terms (L58, tilted ear tufts) are exact instead of the conservative full length.
+    const ca = Math.cos(a);
+    half = r * Math.hypot(p.scale[0] * Math.sin(p.rotation[2]) * ca, p.scale[1] * Math.cos(p.rotation[2]) * ca, p.scale[2] * Math.sin(a));
   } else if (p.kind === 'cylinder' || p.kind === 'cone') {
     const r = Math.max(p.params.radiusTop ?? 0, p.params.radiusBottom ?? p.params.radius ?? 0);
     const h = p.params.height ?? 0;
@@ -1060,7 +1174,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const seahorse = model.headFamily === 'Syngnathidae';
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
   const bear = isBear(model);
-  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
+  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || isOwl(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
@@ -1070,6 +1184,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     // L57 (v2.18): Ursus head rebuilt in units of H (full height); no neck part, the head sinks into the body.
     buildBearHead(add, col, head, H, wilted);
     buildBearTail(add, col, body, H, bodyY, bodyScale);
+  } else if (isOwl(model)) {
+    // L58 (v2.20): Bubo head rebuilt in units of H (derived from the body width); no neck part, the head sinks into the body.
+    buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted);
   } else if (octopus) {
     // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
     // so H follows from it: the body top is at OCTOPUS_BODY_TOP_PER_H of H.
@@ -1192,15 +1309,6 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
           kind: 'cone', name: 'beak', position: along(root, 0.3 * k * hr), scale: v3(1, 1, 1),
           rotation: axisRot, color: col(head.accent), params: { radius: r4(hr * 0.25 * k), height: r4(hr * 0.6 * k) }, ...head3,
         });
-        // Bubo (eagle-owl): a pair of flat ear tufts on the upper skull, in the head shade.
-        if (model.genus === 'Bubo') {
-          for (const side of [-1, 1]) {
-            add({
-              kind: 'cone', name: side < 0 ? 'ear-tuft-left' : 'ear-tuft-right', position: at(side * 0.55 * hr, 0.92 * hr, 0.0 * hr), scale: v3(1, 1, 0.45),
-              rotation: v3(bt, 0, -side * 0.25), color: col(headShade(head.primary)), params: { radius: r4(hr * 0.22), height: r4(hr * 0.55) }, ...head3,
-            });
-          }
-        }
         break;
       }
       default:
