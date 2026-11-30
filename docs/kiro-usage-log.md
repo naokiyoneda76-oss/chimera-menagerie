@@ -165,3 +165,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Tests (6 new): genus propagation, antennae, Bubo tufts, Corvus beak, Phascolarctos muzzle, determinism and framing.
 
 **Verification status**: `npm test` passes in the sandbox (172 tests: 166 existing plus 6 new). `tsc` fails in the sandbox only because the `vite/client` types are not installed (no `npm install`), so `tsc`, `npm run build` and the real-render check of Naha, Fukuoka and Sydney are merge-side.
+
+## L43: fixes after the GPT visual re-review (66 points)
+
+**Why**: The GPT visual re-review scored 66 (up from 42) and still failed. Two of the three fatal issues were fixed; the remaining findings were dark faces and a crushed lower body, an octopus that read as a hat on a head with short arms, a bellows-like seahorse neck, and a low-contrast green badge (white on `#3f8f5a` was 3.97:1).
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, `style.css`, design.md v2.5, tasks.md 9.19):
+- Lighting is now `SceneDescription.lighting`: fill 0.7 to 1.6 moved to the front, ambient 0.8 to 1.25, key 2.2 to 1.9 (PCFSoft, shadow radius 4).
+- Octopus: mantle in `mantleShade(head.primary)`; arms 1.4x longer, curled, tapered (`radiusStart`/`radiusEnd`, applied in the renderer); 3 suckers on each of arms 2 and 3.
+- Seahorse neck rings: radius 1.4x to 1.04x of the neck.
+- `--ok` `#3f8f5a` to `#2b7043` (about 6.0:1 against white).
+- Tests (5 new): lighting, mantle hue, arm length/taper/suckers, ring ratio, `--ok` value and contrast.
+
+**Verification status**: `npm test` passes in the sandbox (177 tests: 172 existing plus 5 new). `npm ci` is blocked in the sandbox, so `tsc`, `npm run build` and the real-render check of lighting, tapered arms and suckers are merge-side.

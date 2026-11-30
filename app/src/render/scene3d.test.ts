@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
-import { buildScene, headShade, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
+import { readFileSync } from 'node:fs';
+import { buildScene, headShade, mantleShade, headTint, LIGHTING, NECK_RING_RADIUS_MULT, ARM_TIP_RADIUS_RATIO, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -500,4 +501,77 @@ test('L42 genus micro-features are deterministic and keep the framing health-ind
     assert.deepEqual(buildScene(m, 'fresh'), buildScene(m, 'fresh'));
     assert.equal(buildScene(m, 'fresh').framing.height, buildScene(m, 'stale' as HealthState).framing.height);
   }
+});
+
+test('L43 lighting: fill and ambient are strong, key stays the PCFSoft shadow caster, the description is stable', () => {
+  const s = buildScene(base(), 'fresh');
+  assert.deepEqual(s.lighting, LIGHTING);
+  assert.ok(s.lighting.fill.intensity >= 1.5, 'frontal fill raised from 0.7');
+  assert.ok(s.lighting.ambient.intensity >= 1.2, 'ambient raised from 0.8');
+  assert.ok(s.lighting.fill.intensity > s.lighting.rim.intensity);
+  assert.ok(s.lighting.fill.position[2] > 0, 'fill lights the front (+z, toward the viewer)');
+  assert.equal(s.lighting.key.shadow, 'PCFSoft');
+  assert.deepEqual(buildScene(base(), 'stale').lighting, s.lighting);
+});
+
+test('L43 octopus: mantle is a same-hue shade of head primary, not the secondary', () => {
+  const m = { ...base(), headFamily: 'Octopodidae' };
+  const mantle = part(buildScene(m, 'fresh').parts, 'mantle');
+  assert.equal(mantle.color, mantleShade(m.palettes.head.primary));
+  const hue = (hex: string): number => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    if (d === 0) return 0;
+    const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const dh = Math.abs(hue(mantle.color) - hue(m.palettes.head.primary));
+  assert.ok(Math.min(dh, 360 - dh) < 6, 'hue within a few degrees');
+});
+
+test('L43 octopus arms: 1.4x longer, strongly curved, tapered; front arms 2 and 3 carry 3 light suckers each', () => {
+  const m = { ...base(), headFamily: 'Octopodidae' };
+  const s = buildScene(m, 'fresh');
+  const hr = part(s.parts, 'head').params.radius;
+  const len = (pts: Vec3[]): number => pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - pts[i]![0], q[1] - pts[i]![1], q[2] - pts[i]![2]), 0);
+  for (let i = 0; i < 4; i++) {
+    const a = part(s.parts, `arm-${i}`);
+    const pts = a.points as Vec3[];
+    assert.ok(a.params.radiusEnd! < a.params.radiusStart! * 0.3 && a.params.radiusEnd! > 0, 'tapers toward the tip');
+    assert.ok(Math.abs(a.params.radiusEnd! - a.params.radiusStart! * ARM_TIP_RADIUS_RATIO) < 1e-3);
+    assert.ok(len(pts) > 2.2 * hr && len(pts) < 2.9 * hr, 'about 1.4x the old 1.77 head radii');
+    // strong arc: the tip drops further than it advances (curls down) and the chord is clearly shorter than the path
+    const chord = Math.hypot(pts[3]![1] - pts[0]![1], pts[3]![2] - pts[0]![2]);
+    assert.ok(chord < 0.95 * len(pts));
+  }
+  const suckers = s.parts.filter((p) => p.name.startsWith('sucker-'));
+  assert.equal(suckers.length, 6);
+  for (const arm of [2, 3]) assert.equal(suckers.filter((p) => p.name.startsWith(`sucker-${arm}-`)).length, 3);
+  for (const k of suckers) {
+    assert.equal(k.kind, 'sphere');
+    assert.equal(k.group, 'head');
+    assert.equal(k.color, headTint(m.palettes.head.primary));
+    assert.ok(k.scale[2] < 0.6 * k.scale[0], 'flattened');
+    assert.ok(k.params.radius < 0.2 * hr);
+  }
+  assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name.startsWith('sucker-')));
+});
+
+test('L43 seahorse neck rings: radius about 1.04x the neck tube, node kept', () => {
+  const s = buildScene({ ...base(), headFamily: 'Syngnathidae' }, 'fresh');
+  const nr = part(s.parts, 'neck').params.radius;
+  const rings = s.parts.filter((p) => p.name.startsWith('neck-ring-'));
+  assert.ok(rings.length >= 3);
+  assert.equal(NECK_RING_RADIUS_MULT, 1.04);
+  for (const r of rings) assert.ok(Math.abs(r.params.radiusTop / nr - 1.04) < 0.01 && r.params.radiusTop > nr);
+});
+
+test('L43 badge colour: --ok is #2b7043 and gives at least 4.5:1 against white', () => {
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const m = /--ok:\s*(#[0-9a-fA-F]{6})/.exec(css);
+  assert.equal(m?.[1]?.toLowerCase(), '#2b7043');
+  const lin = (c: number): number => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+  const hex = m![1]!;
+  const L = 0.2126 * lin(parseInt(hex.slice(1, 3), 16)) + 0.7152 * lin(parseInt(hex.slice(3, 5), 16)) + 0.0722 * lin(parseInt(hex.slice(5, 7), 16));
+  assert.ok(1.05 / (L + 0.05) >= 4.5);
 });
