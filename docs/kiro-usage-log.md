@@ -321,3 +321,21 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (j) Wilted sucker spacing is capped at 0.060H, so the last sucker of the longer pushed B arms ends at about 85% of the arc length instead of 90%.
 
 **Verification status**: `npm test` passes in the sandbox (200 of 200, 0 failed; was 197). `scene3d.ts` type-checks with `tsc --strict` (no `three` import involved). The build and the real render were not run here, so the look (arm curl, sucker size on screen, head and body balance) is unverified and merge-side.
+
+## L56: seahorse flush belly plates and coiled tail (design v2.17)
+
+**Why**: The user looked at the render and said the belly plates (`neck-plate-*`) look like pimples, and proposed adding the curled tail that marks a seahorse. The tail is a user-proposed feature; the GPT reference image does not contain it. Branch `feat/l56-seahorse-tail-v2-17`, from `main`. Syngnathidae only.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.17, tasks.md 9.32, README test count):
+- Plate protrusion 0.006H (spec range 0.004 to 0.008H) to `SEAHORSE_PLATE_PROTRUSION` = 0.0008H (limit 0.001H). Position, count, width and colour unchanged.
+- New `buildSeahorseTail`: `tail` tube (radius 0.045H to 0.012H via `radiusProfile`) plus `tail-tip` sphere, head primary colour, body-side part (no head group).
+
+**Interpretations and deviations from the brief**:
+(a) The brief gives no side for the tail. The root is placed 35 degrees from straight back toward +x (the default camera side, azimuth 37), at 0.24H, so part of the coil is visible beside the body and the coil plane faces the camera. It is not on the exact mid line.
+(b) The tail height is absolute in H (not relative to the body), so it stays above the ground when the wilted body is squashed; the root distance follows the actual body ellipsoid.
+(c) Coil diameter is the centre-line diameter (about 0.17H); with the tube thickness the outer extent is larger. The coil overlaps itself slightly near the thick part.
+(d) The lowest tube surface is about 0.03H above y = 0, which is at or above the foot contact.
+(e) The tail ignores the posture lean (tilt about z, at most 12 degrees); the 0.04H root burial absorbs it.
+(f) `nominalHeight` still adds the head pivot to every tube; the tail is far below the crown, so framing is unchanged.
+
+**Verification status**: `npm test` passes in the sandbox (202 of 202, 0 failed; was 200). Build, full `tsc` and the real render were not run (dependencies for `vite/client` types are not installed here), so the look is unverified and merge-side.

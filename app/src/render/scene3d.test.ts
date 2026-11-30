@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -368,7 +368,7 @@ test('L51 ventral plates: 5 to 6 flat tinted ellipsoids on the front of the neck
       if (d < best) { best = d; const tl = Math.hypot(tan[1], tan[2]); off = ((p.position[2] - c[2]) * tan[1] - (p.position[1] - c[1]) * tan[2]) / tl; }
     }
     const protrusion = (off + half - r) / H;
-    assert.ok(protrusion >= 0.003 && protrusion <= 0.009, `plate ${i} protrusion ${protrusion}`);
+    assert.ok(protrusion <= 0.001 + 2e-4 && protrusion >= -0.002, `plate ${i} protrusion ${protrusion} (L56: flush, at most 0.001H)`);
   });
 });
 
@@ -669,7 +669,7 @@ test('L51 schema: radiusProfile is the only new ScenePart field, the renderer in
   const allowed = new Set(['kind', 'name', 'position', 'scale', 'rotation', 'color', 'opacity', 'params', 'group', 'points', 'radiusProfile']);
   for (const h of HEALTHS) for (const p of SEA(h).parts) for (const k of Object.keys(p)) assert.ok(allowed.has(k), `${p.name} has field ${k}`);
   const withProfile = SEA().parts.filter((p) => p.radiusProfile !== undefined).map((p) => p.name).sort();
-  assert.deepEqual(withProfile, ['muzzle', 'neck', 'snout', 'snout-inner']);
+  assert.deepEqual(withProfile, ['muzzle', 'neck', 'snout', 'snout-inner', 'tail']);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('radiusProfile') && src.includes('radiusAt('), 'renderer reads radiusProfile');
   for (const gone of ['snout-tip', 'neck-band', 'neck-ring']) assert.ok(!SEA().parts.some((p) => p.name.includes(gone)), gone);
@@ -1403,4 +1403,62 @@ test('L55 octopus wilt: the whole new assembly hangs from the neck base and droo
   // the head sits lower with the sunk body: the mantle centre follows the neck base
   assert.ok(part(w.parts, 'body').scale[1] < part(f.parts, 'body').scale[1]);
   assert.ok(w.headGroup.pivot[1] < f.headGroup.pivot[1]);
+});
+
+// ---- L56 (design v2.17): flush belly plates and the coiled tail ----
+test('L56 tail: a tapered tube in head primary, a tip sphere, a body-side part, root buried, above ground, coil diameter, visible beside the body', () => {
+  const s = SEA();
+  const H = seaH(s);
+  const tail = part(s.parts, 'tail');
+  assert.equal(tail.kind, 'tube');
+  assert.equal(tail.group, undefined, 'not in the head group');
+  assert.equal(tail.color, base().palettes.head.primary);
+  assert.notEqual(tail.color, part(s.parts, 'body').color);
+  const prof = tail.radiusProfile as { t: number; radius: number }[];
+  assert.ok(prof[0]!.radius > prof[prof.length - 1]!.radius, 'tapers');
+  assert.ok(Math.abs(prof[0]!.radius / H - 0.045) < 1e-3 && Math.abs(prof[prof.length - 1]!.radius / H - 0.012) < 1e-3);
+  for (let i = 1; i < prof.length; i++) assert.ok(prof[i]!.radius <= prof[i - 1]!.radius);
+  const tip = part(s.parts, 'tail-tip');
+  assert.ok(Math.abs(tip.params.radius / H - 0.012) < 1e-3);
+  assert.equal(tip.color, tail.color);
+  const pts = tail.points as Vec3[];
+  assert.deepEqual(tip.position, pts[pts.length - 1]);
+  // Root: at least 0.02H inside the body surface.
+  const body = part(s.parts, 'body');
+  const [bx, by, bz] = body.scale;
+  const q = pts[0] as Vec3;
+  const e = Math.hypot(q[0] / bx, (q[1] - body.position[1]) / by, q[2] / bz);
+  assert.ok(e < 1, 'root point is inside the body');
+  const dir = Math.hypot(q[0], q[2]);
+  assert.ok((bx * Math.sqrt(1 - ((q[1] - body.position[1]) / by) ** 2) - dir) / H >= 0.02 - 1e-3, 'root buried at least 0.02H');
+  // Not below ground, even with the tube radius.
+  const rAt = (t: number): number => prof.reduce((r, p, i) => (i > 0 && t >= prof[i - 1]!.t && t <= p.t ? prof[i - 1]!.radius + ((p.radius - prof[i - 1]!.radius) * (t - prof[i - 1]!.t)) / (p.t - prof[i - 1]!.t) : r), prof[0]!.radius);
+  let acc = 0;
+  const lens = [0];
+  for (let i = 1; i < pts.length; i++) lens.push((acc += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1], pts[i]![2] - pts[i - 1]![2])));
+  pts.forEach((p, i) => assert.ok(p[1] - rAt(lens[i]! / acc) >= -1e-6, `tail point ${i} above ground`));
+  // Coil: spans 0.16 to 0.20H across (centre line, in the outward direction) and curls (the path comes back toward the body).
+  const n = [Math.sin(SEAHORSE_TAIL_AZIMUTH_RAD), -Math.cos(SEAHORSE_TAIL_AZIMUTH_RAD)];
+  const along = pts.map((p) => p[0] * n[0]! + p[2] * n[1]!);
+  const coilPts = pts.slice(6);
+  const span = (Math.max(...coilPts.map((p) => p[0] * n[0]! + p[2] * n[1]!)) - Math.min(...coilPts.map((p) => p[0] * n[0]! + p[2] * n[1]!))) / H;
+  assert.ok(span >= 0.15 && span <= 0.2, `coil diameter ${span}`);
+  assert.ok(along[along.length - 1]! < Math.max(...along) - 0.05 * H, 'curls forward, back toward the body');
+  // Visible from the default camera (azimuth 37, right vector (cos, 0, -sin)) beside the body: some of it is outside the body silhouette.
+  const az = (37 * Math.PI) / 180;
+  const screenX = (p: Vec3): number => p[0] * Math.cos(az) - p[2] * Math.sin(az);
+  assert.ok(Math.max(...pts.map(screenX)) > bx * 1.0 + 0.03 * H, 'part of the coil is beside the body');
+});
+
+test('L56 tail: wilt colour rule applies, no head droop (not in the head group), root stays inside the wilted body, other families have no tail', () => {
+  const f = SEA('fresh');
+  const w = SEA('wilted');
+  assert.equal(part(w.parts, 'tail').color, wiltColor(part(f.parts, 'tail').color));
+  assert.equal(part(w.parts, 'tail-tip').color, wiltColor(part(f.parts, 'tail-tip').color));
+  assert.equal(part(w.parts, 'tail').group, undefined);
+  const body = part(w.parts, 'body');
+  const q = (part(w.parts, 'tail').points as Vec3[])[0] as Vec3;
+  assert.ok(Math.hypot(q[0] / body.scale[0], (q[1] - body.position[1]) / body.scale[1], q[2] / body.scale[2]) < 1);
+  const other = buildScene({ ...base(), headFamily: 'Mammalia' }, 'fresh');
+  assert.ok(!other.parts.some((p) => p.name.startsWith('tail')));
 });

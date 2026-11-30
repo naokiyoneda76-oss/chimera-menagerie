@@ -104,7 +104,14 @@ export const SEAHORSE_NECK_FORWARD: readonly number[] = [0.07, 0.06, 0.04, 0.02,
 export const SEAHORSE_ASSEMBLY_SCALE = 1.1;
 export const SEAHORSE_PLATE_COUNT = 6;
 export const SEAHORSE_PLATE_SPACING = 0.04; // along the neck centre line
+export const SEAHORSE_PLATE_PROTRUSION = 0.0008; // L56 (v2.17): plate surface above the neck surface, in H (was 0.004 to 0.008; limit 0.001)
 export const SEAHORSE_PLATE_TOP_ARC = 0.285; // arc length from P0 to the highest plate
+// L56 (v2.17): coiled tail, a body-side part (not in the head group). All lengths in H (the assembly H, as the head parts).
+export const SEAHORSE_TAIL_AZIMUTH_RAD = (35 * Math.PI) / 180; // root direction, from straight back toward the +x side (the default camera side)
+export const SEAHORSE_TAIL_ROOT_Y = 0.24; // absolute height of the root centre
+export const SEAHORSE_TAIL_ROOT_BURY = 0.04; // the first control point sits this deep inside the body surface
+export const SEAHORSE_TAIL_RADIUS: readonly [number, number] = [0.045, 0.012]; // root, tip
+export const SEAHORSE_TAIL_COIL = { cn: 0.075, cy: 0.14, r0: 0.1, r1: 0.02, turns: 1.25 } as const; // coil centre (outward from the surface, height), centre-line radius start/end, turns
 export const SEAHORSE_SKULL = { c: [0.12, 0.81, 0], r: [0.2, 0.128, 0.12] } as const; // centre and semi-axes (X, Y, Z); L53: X 0.185 to 0.20 so the skull itself runs toward the snout
 export const SEAHORSE_CHEEK = { c: [0.177, 0.735, 0], r: [0.1030, 0.0653, 0.0994] } as const;
 // Crown (L53, v2.14): a low crown of five bumps along the arc from the vertex to the occiput, the rearmost one the largest.
@@ -387,6 +394,49 @@ function profileAt(profile: { t: number; radius: number }[], t: number): number 
   return profile[profile.length - 1]!.radius;
 }
 
+// L56 (v2.17): coiled tail. One variable-radius tube leaves the lower back of the body (toward the camera side), runs out and down,
+// then curls forward in a spiral of about 1.25 turns; the tip is closed by a sphere. Head primary colour, no head group.
+function buildSeahorseTail(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H: number, bodyY: number, bodyScale: Vec3): void {
+  const C = SEAHORSE_TAIL_COIL;
+  const nx = Math.sin(SEAHORSE_TAIL_AZIMUTH_RAD);
+  const nz = -Math.cos(SEAHORSE_TAIL_AZIMUTH_RAD);
+  // Body surface distance along the outward direction at the root height (ellipsoid about the body centre).
+  const u = (SEAHORSE_TAIL_ROOT_Y * H - bodyY) / bodyScale[1];
+  const ring = Math.sqrt(Math.max(0, 1 - u * u));
+  const surf = ring / Math.sqrt((nx / bodyScale[0]) ** 2 + (nz / bodyScale[2]) ** 2);
+  const at = (n: number, y: number): Vec3 => v3((surf + n * H) * nx, y * H, (surf + n * H) * nz);
+  const pts: [number, number][] = [];
+  // Lead-in: quadratic Bezier, horizontal at the root, vertical at the coil start.
+  const q0: [number, number] = [-SEAHORSE_TAIL_ROOT_BURY, SEAHORSE_TAIL_ROOT_Y];
+  const s0: [number, number] = [C.cn + C.r0, C.cy];
+  const q1: [number, number] = [s0[0], q0[1]];
+  const LEAD = 6;
+  for (let i = 0; i < LEAD; i++) {
+    const t = i / LEAD;
+    pts.push([(1 - t) ** 2 * q0[0] + 2 * (1 - t) * t * q1[0] + t * t * s0[0], (1 - t) ** 2 * q0[1] + 2 * (1 - t) * t * q1[1] + t * t * s0[1]]);
+  }
+  // Coil: starts at the outer back point moving down, then forward along the bottom, up the front, back over the top.
+  const STEPS = 16;
+  const total = C.turns * 2 * Math.PI;
+  for (let i = 0; i <= Math.round(STEPS * C.turns); i++) {
+    const f = i / Math.round(STEPS * C.turns);
+    const th = f * total;
+    const rho = C.r0 + (C.r1 - C.r0) * f;
+    pts.push([C.cn + rho * Math.cos(th), C.cy - rho * Math.sin(th)]);
+  }
+  const pos = pts.map(([n, y]) => at(n, y));
+  // Radius along the arc length: linear taper from the root to the tip.
+  const profile = [0, 0.25, 0.5, 0.75, 1].map((t) => ({ t, radius: r4((SEAHORSE_TAIL_RADIUS[0] + (SEAHORSE_TAIL_RADIUS[1] - SEAHORSE_TAIL_RADIUS[0]) * t) * H) }));
+  add({
+    kind: 'tube', name: 'tail', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
+    params: { radius: r4(SEAHORSE_TAIL_RADIUS[0] * H) }, radiusProfile: profile, points: pos.map((q) => v3(r4(q[0]), r4(q[1]), r4(q[2]))),
+  });
+  add({
+    kind: 'sphere', name: 'tail-tip', position: pos[pos.length - 1]!, scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
+    params: { radius: r4(SEAHORSE_TAIL_RADIUS[1] * H) },
+  });
+}
+
 // Seahorse head and neck (L51). All lengths in the spec are fractions of H, the full height. Spec (X, Y, Z) maps to
 // scene (z, y, x); the head group origin is the neck root P0, so part positions are relative to it.
 function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H0: number, wilted: boolean, bt: number): void {
@@ -411,7 +461,7 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
   // --- Ventral plates: flat ellipsoids on the front (belly) side of the neck only, in a subtle lighter tone of the neck colour (L54).
   const aN = 0.014; // half thickness along the neck normal
   const aH = 0.02; // half height along the neck (full height 0.04)
-  const prot = 0.006; // protrusion beyond the tube surface
+  const prot = SEAHORSE_PLATE_PROTRUSION; // L56: flush with the neck surface (was 0.006)
   for (let k = 0; k < SEAHORSE_PLATE_COUNT; k++) {
     const arc = (SEAHORSE_PLATE_TOP_ARC - SEAHORSE_PLATE_SPACING * (SEAHORSE_PLATE_COUNT - 1 - k));
     const [p, tan] = sampleCurve(neckSpec, uAtArc(neckArc, arc));
@@ -917,6 +967,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
+    buildSeahorseTail(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H * SEAHORSE_ASSEMBLY_SCALE, bodyY, bodyScale);
     pivot[2] = SEAHORSE_NECK[0]![0] * SEAHORSE_HEIGHT_PER_BODY * H; // L52: the group origin is the neck root P0, which is now ahead of the body centre
   } else if (octopus) {
     // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
