@@ -6,6 +6,9 @@ import type { CreatureModel, HealthState } from '../types.ts';
 
 export interface CreatureMount {
   dispose(): void;
+  // Optional (L64): present on the 3D mount. redraw() renders the current scene once.
+  redraw?(): void;
+  canvas?: HTMLCanvasElement;
 }
 
 export type ThreeLoader = () => Promise<{
@@ -37,6 +40,14 @@ const defaultDeps = (): MountDeps => ({
 
 let current: CreatureMount | null = null;
 let sequence = 0;
+
+// The active 3D mount as a capture source, or null when the SVG fallback is shown.
+export function currentCanvasSource(): { redraw(): void; canvas: HTMLCanvasElement } | null {
+  const m = current;
+  if (m === null || m.redraw === undefined || m.canvas === undefined) return null;
+  const redraw = m.redraw.bind(m);
+  return { redraw, canvas: m.canvas };
+}
 
 // Renders the creature into stage. A newer call supersedes an older one that is
 // still loading, so a stale mount can never overwrite a newer one.

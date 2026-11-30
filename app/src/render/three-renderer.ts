@@ -33,6 +33,8 @@ import { buildScene, type ScenePart } from './scene3d.ts';
 
 export interface ThreeCreature {
   dispose(): void;
+  redraw(): void; // L64: render the current scene once (used right before a PNG capture)
+  canvas: HTMLCanvasElement;
 }
 
 const BACKGROUND = '#14261b';
@@ -286,6 +288,8 @@ function buildCreature(
   else draw(); // single static frame
 
   return {
+    redraw: draw,
+    canvas,
     dispose(): void {
       if (disposed) return;
       disposed = true;
