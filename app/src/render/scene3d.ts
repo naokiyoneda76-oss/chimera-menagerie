@@ -237,6 +237,12 @@ export function headTint(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(0.88, l * HEAD_TINT_LIGHTNESS + 0.08));
 }
+// L54: seahorse belly plates are the neck colour (head primary) with lightness +5 points, same hue and saturation.
+export const SEAHORSE_PLATE_LIGHTNESS_DELTA = 0.05;
+export function neckPlateTone(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s, Math.min(1, l + SEAHORSE_PLATE_LIGHTNESS_DELTA));
+}
 const MUZZLE_KOALA_SCALE = 1.4; // Phascolarctos: muzzle radius multiplier
 const BEAK_CORVUS_SCALE = 1.3; // Corvus: beak radius and length multiplier
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
@@ -385,7 +391,7 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     points: SEAHORSE_NECK.map(([X, Y]) => loc(X, Y, 0)), ...head3,
   });
 
-  // --- Ventral plates: flat ellipsoids on the front (belly) side of the neck only, in the head tint.
+  // --- Ventral plates: flat ellipsoids on the front (belly) side of the neck only, in a subtle lighter tone of the neck colour (L54).
   const aN = 0.014; // half thickness along the neck normal
   const aH = 0.02; // half height along the neck (full height 0.04)
   const prot = 0.006; // protrusion beyond the tube surface
@@ -400,7 +406,7 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
     const off = r - aN + prot;
     add({
       kind: 'sphere', name: `neck-plate-${k}`, position: loc(p[0] + tY * off, p[1] - tX * off, 0),
-      scale: v3(width / 2 / aH, 1, aN / aH), rotation: v3(Math.atan2(tX, tY), 0, 0), color: col(headTint(head.primary)),
+      scale: v3(width / 2 / aH, 1, aN / aH), rotation: v3(Math.atan2(tX, tY), 0, 0), color: col(neckPlateTone(head.primary)),
       params: { radius: r4(aH * H) }, ...head3,
     });
   }
