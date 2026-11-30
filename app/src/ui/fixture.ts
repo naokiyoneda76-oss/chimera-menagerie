@@ -13,6 +13,34 @@ import manifestJson from '../data/snapshots-test/manifest.json' with { type: 'js
 // this module dynamically behind a build-time constant, so the production build
 // contains none of it: no fixture bundle, no offset provider, no test panel.
 
+const PANEL_CSS = `
+.fixture-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px dashed var(--muted);
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
+.fixture-panel h2 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.fixture-panel button {
+  padding: 4px 14px;
+  font-size: 0.9rem;
+}
+
+.fixture-panel input {
+  width: 6em;
+}
+`;
+
 export const FIXTURE_BUNDLE = {
   weather: weatherJson,
   seismic: seismicJson,
@@ -26,7 +54,7 @@ export interface Fixture {
   bundle: SnapshotBundle;
   nowUtc: () => string;
   executeFeed: typeof ExecuteFeed;
-  mountPanel: (host: HTMLElement, controller: CareLoopController) => void;
+  mountPanel: (controller: CareLoopController) => void;
 }
 
 export function createFixture(): Fixture {
@@ -66,7 +94,18 @@ export function createFixture(): Fixture {
     };
   };
 
-  const mountPanel = (host: HTMLElement, controller: CareLoopController): void => {
+  const mountPanel = (controller: CareLoopController): void => {
+    // The host element and its styles are created here, so the production page
+    // template and stylesheet carry no trace of the test panel.
+    const host = document.createElement('div');
+    host.id = 'fixture-host';
+    const footer = document.querySelector('.footer');
+    if (footer !== null && footer.parentNode !== null) footer.parentNode.insertBefore(host, footer);
+    else document.body.appendChild(host);
+    const style = document.createElement('style');
+    style.textContent = PANEL_CSS;
+    document.head.appendChild(style);
+
     const panel = document.createElement('section');
     panel.className = 'fixture-panel';
     panel.setAttribute('data-testid', 'fixture-panel');

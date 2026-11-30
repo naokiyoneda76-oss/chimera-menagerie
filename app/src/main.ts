@@ -50,7 +50,6 @@ function buildPage(root: HTMLElement): void {
   </div>
   <p id="error-note" class="error-note" role="alert" hidden></p>
   <p class="sources">Sources: Open-Meteo (weather), USGS (earthquakes), GBIF (species). Each part and its freshness is listed on the label above.</p>
-  <div id="fixture-host"></div>
   <footer class="footer"><p>Weather data by Open-Meteo.com, licensed CC-BY 4.0.</p></footer>
 </main>`
 }
@@ -146,7 +145,7 @@ async function boot(): Promise<void> {
     void controller.feed()
   })
 
-  if (fixture !== null) fixture.mountPanel(el('fixture-host'), controller)
+  if (fixture !== null) fixture.mountPanel(controller)
 
   picker.value = initialCity.id
   controller.selectCity(initialCity)
