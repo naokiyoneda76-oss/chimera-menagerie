@@ -295,3 +295,29 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Interpretation**: "+4 to 6%" read as +5 lightness points (absolute HSL L), not x1.05.
 
 **Verification status**: `npm test` passes in the sandbox (197 of 197, 0 failed). Build and real render not run; the look is unverified.
+
+
+## L55: octopus head and arms rebuilt (design v2.16)
+
+**Why**: A GPT difference consultation compared the current octopus render with a reference image and listed the head proportion, the eye position, the arm silhouette (the curl-up of the side arms above all) and the sucker structure as the gaps. This task rebuilds the Octopodidae head and arms (`feat/l55-octopus-rebuild-v2-16`, from `main`). Supervisor decision recorded in design.md: the shared weather body is not shrunk, so the octopus stays more head-and-arms heavy than the reference.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.16, tasks.md 9.31, README test count):
+- New `buildOctopusHead` replaces the v2.7 to v2.9 octopus code (single dome, six arms, flat sphere suckers) and its constants.
+- Mantle: ellipsoid (0.235, 0.210, 0.200)H at 0.79H plus a lower ellipsoid (0.17, 0.085, 0.15)H at 0.65H, same colour; siphon kept.
+- Eyes: layered white, iris, pupil, highlight on the front (+-0.105H, 0.755H, 20 degrees outward); lid in both states.
+- Arms: 8 variable-radius tubes in pairs A (side, tip curls up), B (front centre), C (front outside), D (rear), tip spheres, belly strips, 38 suckers of three parts each (B and C 7, A 5, D none).
+- H = body height / 0.6 because the body is not shrunk.
+
+**Interpretations and deviations from the brief**:
+(a) A and D control points differ from the hint values: A is stretched out (x 0.27/0.36/0.39 to 0.28/0.38/0.42) with a fifth tip point (0.43, 0.80, 0.055), because the hint values gave a total width of 0.85H, below the 0.86 to 0.94H range; D was shortened (0.13/0.25/0.34/0.40 to 0.12/0.22/0.31/0.36) so it is the shortest pair (0.393H) rather than the longest (0.47H after the root is pulled into the head).
+(b) Each arm root is pulled inward to sit 0.035H inside the lower ellipsoid, so the first control point differs from the hint (the C and D hints started 10% outside the ellipsoid).
+(c) The eye centre is solved on the pitched mantle surface so that (x, y) = (+-0.105, 0.755)H holds after the 3 degree pitch.
+(d) The lid also exists in the fresh state (the brief asks for 10 to 15% coverage "normally"); the old rule "lids only when wilted" now applies to the other families only.
+(e) Coverage is measured as the part of the eye height where the lid is in front of the eye white along the centre line: 11.5% fresh, 48.8% wilted (51% visible).
+(f) The body clearance push for the arms ignores the sideways shift of the neck base from the posture lean, so the pairs stay mirror symmetric; with a strong lean one arm can touch the body surface. It only acts on points that would otherwise be inside the body: in the fresh neutral pose nothing is moved, in the wilted pose the front arms are pushed outward (B up to 0.52H long) and under a hunched posture they spread wider.
+(g) H is not the body height: it is body height / 0.6 (body top at 0.6H), so the crown top is 1.0H and `framing.height` about 1.0H.
+(h) The spec widths and diameters of the eye layers were read as full sizes (semi-axes are half of them); layer thickness values (0.022, 0.010, 0.008 semi-axis) are mine.
+(i) The siphon keeps its old shape proportions (in mantle radii) and sits on the right side of the new mantle.
+(j) Wilted sucker spacing is capped at 0.060H, so the last sucker of the longer pushed B arms ends at about 85% of the arc length instead of 90%.
+
+**Verification status**: `npm test` passes in the sandbox (200 of 200, 0 failed; was 197). `scene3d.ts` type-checks with `tsc --strict` (no `three` import involved). The build and the real render were not run here, so the look (arm curl, sucker size on screen, head and body balance) is unverified and merge-side.
