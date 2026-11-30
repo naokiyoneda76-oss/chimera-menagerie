@@ -429,3 +429,22 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (d) "Nose centred at eye height" and "eyes at the nose's upper half" are read as: nose centre at head-centre height, eyes 0.0538H above it.
 
 **Verification status**: `npm test` passes in the sandbox (234 of 234, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --noUnusedLocals`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
+
+## L61: butterfly rebuilt (design v2.24)
+
+**Date**: 2026-12-01. Branch `feat/l61-butterfly-rebuild-v2-24`, from `main`. Insecta only (Naha, Danaus plexippus).
+
+**Why**: the creature read as an ant with antennae or an unidentifiable insect. The largest gap was that it had no wings.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.24, tasks.md 9.39, README test count): new `buildButterflyHead` and `buildButterflyWings`, selected by `isButterfly`. Four wing ellipsoids behind the head-body seam: forewing 0.27 x 0.45 x 0.042H tilted 38 degrees, hindwing 0.20 x 0.28 x 0.036H tilted 35 degrees, with orange patches and cream dots in species characteristic colour constants (`MONARCH_WING_BASE`, `_ORANGE`, `_CREAM`, the same kind of constant as the eye colours). Wings are body-side parts and do not follow the head droop, but take the wilt colour. Head 0.575H wide with two deep-buried cheek ellipsoids, no neck part. Antennae bowed up and outward, clubs D 0.10H, tip spacing 1.7 x the head width. Eyes 0.20 x 0.21H, frontal, layered. Tests 234 to 242.
+
+**Interpretations and deviations from the brief**:
+(a) H is derived from the body width (0.53H, as for the owl and raven) so the head is 2.5 x the old width at 0.575H; with this, the neutral-posture framing height is 0.994H, so H is the full height.
+(b) The hindwing leans with its bottom outward (down and outward); the brief gives only the angle (35 degrees).
+(c) The rebuild applies to every Insecta record, not only Danaus, because the family selects the head and the app has one insect. The wing colours are the monarch constants for all of them.
+(d) The forewing protrusion is checked against both the body half width (0.18H) and the head half width (0.15H); both are at least 0.13H.
+(e) Values not in the brief and chosen here: wing position (x +-0.27H, z -0.16H / -0.19H), patch and dot sizes and places, the three colour hex values, antenna radius 0.014H and shape, eye position (x +-0.13H, 14 degree yaw), head depth and cheek size.
+(f) The weather-driven `wing-N` limb cones are unchanged and are not the butterfly wings.
+(g) The L42 antenna test dropped its 0.06 head-radius check, which no longer applies to a head-height-based antenna.
+
+**Verification status**: `npm test` passes in the sandbox (242 of 242, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --noUnusedLocals`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
