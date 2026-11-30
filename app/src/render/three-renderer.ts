@@ -7,6 +7,7 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  FrontSide,
   Group,
   HemisphereLight,
   Material,
@@ -143,7 +144,7 @@ function buildCreature(
       metalness: 0,
       transparent: part.opacity < 1,
       opacity: part.opacity,
-      side: isRipple ? DoubleSide : undefined,
+      side: isRipple ? DoubleSide : FrontSide,
       depthWrite: !isRipple,
     });
     geometries.push(geometry);
@@ -192,6 +193,7 @@ function buildCreature(
   key.shadow.camera.bottom = -reach;
   key.shadow.camera.near = 0.1;
   key.shadow.camera.far = unit * 14;
+  key.shadow.camera.updateProjectionMatrix();
   scene.add(key, key.target);
 
   const fill = new DirectionalLight(0xd8e6f2, 0.7);

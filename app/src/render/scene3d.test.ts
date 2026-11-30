@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
-import { buildScene } from './scene3d.ts';
+import { buildScene, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
 import type { ScenePart } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -80,7 +80,9 @@ test('ripple count follows strength bands (0 to 3) and radius, opacity, brass co
   assert.deepEqual([0.3, 0.4, 0.6, 1].map(count), [0, 1, 2, 3]);
   const at = (size: number, colorHeat: number): ScenePart =>
     part(buildScene({ ...m, aura: { size, colorHeat, hasHalo: false, tremorAmplitude: 1 } }, 'fresh').parts, 'ripple-0');
-  assert.ok(at(0.9, 0.5).params.outerRadius > at(0.4, 0.5).params.outerRadius);
+  const outermost = (size: number): number =>
+    Math.max(...ripples(buildScene({ ...m, aura: auraAt(size) }, 'fresh').parts).map((r) => r.params.outerRadius as number));
+  assert.ok(outermost(0.9) > outermost(0.4)); // more rings reach farther, within the stage cap
   assert.ok(at(0.9, 0.9).opacity > at(0.9, 0.1).opacity);
   assert.notEqual(at(0.9, 0.9).color, at(0.9, 0.1).color);
   const [h] = hsl(at(0.9, 0.5).color);
@@ -220,3 +222,34 @@ test('limbs follow the model', () => {
   const sails = buildScene({ ...m, limbs: { type: 'sails', count: 2, sailCount: 5 } }, 'fresh').parts.filter((p) => p.name.startsWith('sail-'));
   assert.equal(sails.length, 5);
 });
+
+test('ripples stay inside the fixed stage for every strength and bulk', () => {
+  const m = base();
+  for (const size of [0.35, 0.5, 0.75, 1]) {
+    for (const bulk of [0.8, 1, 1.3]) {
+      const sc = buildScene({ ...m, bulk, aura: { size, colorHeat: 0.5, hasHalo: false, tremorAmplitude: 1 } }, 'fresh');
+      const limit = (RIPPLE_STAGE_FRACTION * sc.framing.height) / STAGE_FILL / 2;
+      for (const r of ripples(sc.parts)) {
+        assert.ok(r.params.outerRadius <= limit + 1e-3, `size ${size} bulk ${bulk} ${r.name} ${r.params.outerRadius} > ${limit}`);
+        assert.ok(r.params.innerRadius > 0 && r.params.innerRadius < r.params.outerRadius);
+      }
+    }
+  }
+});
+
+test('wilt hue shift is continuous across the warm range edges', () => {
+  const hueOf = (h: number): number => hsl(wiltColor(hslHex(h)))[0];
+  const diff = (a: number, b: number): number => Math.abs(((a - b + 540) % 360) - 180);
+  for (const edge of [60, 345]) {
+    const d = diff(hueOf(edge - 0.1), hueOf(edge + 0.1));
+    assert.ok(d < 3, `hue jump ${d} at ${edge}`);
+  }
+});
+
+function hslHex(h: number): string {
+  const c = 0.5;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const m = 0.5 - c / 2;
+  return '#' + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
+}

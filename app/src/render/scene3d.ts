@@ -69,6 +69,11 @@ export const CREST_HEIGHT_RATIO = [0.05, 0.08, 0.06] as const;
 
 // Ripple count by earthquake strength (aura.size, 0.3 to 1): below 0.35 none, then 1, 2, 3.
 export const RIPPLE_BANDS: readonly number[] = [0.35, 0.5, 0.75];
+const WILT_HUE_FADE_DEG = 15;
+// The fixed stage shows height / STAGE_FILL / 2 on each side of the creature (see three-renderer.ts).
+// Ripples are scaled down so the outermost ring stays within RIPPLE_STAGE_FRACTION of that.
+export const STAGE_FILL = 0.78;
+export const RIPPLE_STAGE_FRACTION = 0.9;
 const RIPPLE_COLD = '#8a7a3a';
 const RIPPLE_HOT = '#d4aa4a';
 
@@ -119,7 +124,10 @@ function hslToRgb(h: number, s: number, l: number): string {
 export function wiltColor(hex: string): string {
   const [h, s, l] = rgbToHsl(hex);
   const hw = h >= 345 ? h - 360 : h;
-  const shift = hw < 60 ? Math.min(WILT_WARM_HUE_SHIFT_DEG, 75 - hw) : 0;
+  // Full shift in the middle of the warm range, fading linearly to zero at both edges (-15 and 60 deg)
+  // so nearby base hues never wilt to visibly different hues.
+  const fade = hw < 60 ? Math.max(0, Math.min(1, (hw + 15) / WILT_HUE_FADE_DEG, (60 - hw) / WILT_HUE_FADE_DEG)) : 0;
+  const shift = Math.min(WILT_WARM_HUE_SHIFT_DEG, 75 - hw) * fade;
   const l2 = Math.max(l - WILT_LIGHTNESS_DELTA, Math.min(l, WILT_LIGHTNESS_FLOOR));
   return hslToRgb(hw + shift, s * WILT_SATURATION_MULT, l2);
 }
@@ -280,9 +288,13 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
   if (!wilted && a !== null) {
     const count = rippleCount(a.size);
     const color = mixHex(RIPPLE_COLD, RIPPLE_HOT, clamp01(a.colorHeat));
+    const rawOuter = (i: number): number => (1.25 + 0.9 * a.size) * (1 + 0.42 * i) * model.bulk;
+    const nom = layout(model, false);
+    const maxOuter = (RIPPLE_STAGE_FRACTION * (nom.pivotY + nom.neckLen + 2 * nom.hr)) / STAGE_FILL / 2;
+    const fit = count > 0 ? Math.min(1, maxOuter / rawOuter(count - 1)) : 1;
     for (let i = 0; i < count; i++) {
-      const outer = (1.25 + 0.9 * a.size) * (1 + 0.42 * i) * model.bulk;
-      const width = 0.06 * model.bulk;
+      const outer = rawOuter(i) * fit;
+      const width = 0.06 * model.bulk * fit;
       add({
         kind: 'ring', name: `ripple-${i}`, position: v3(0, 0.01, 0), scale: v3(1, 1, 1), rotation: v3(-Math.PI / 2, 0, 0),
         color, opacity: r4((0.2 + 0.35 * clamp01(a.colorHeat)) * (1 - 0.28 * i)),
