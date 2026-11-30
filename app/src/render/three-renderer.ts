@@ -207,7 +207,7 @@ function buildCreature(
   key.target.position.copy(target);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
-  key.shadow.radius = 4; // softer penumbra with PCFSoftShadowMap
+  key.shadow.radius = L.key.shadowRadius; // L45: 4 to 10, softer penumbra
   const reach = unit * 2;
   key.shadow.camera.left = -reach;
   key.shadow.camera.right = reach;

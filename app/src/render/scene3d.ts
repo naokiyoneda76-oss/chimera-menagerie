@@ -51,16 +51,17 @@ export interface SceneDescription {
 
 export interface LightingDescription {
   ambient: { sky: string; ground: string; intensity: number };
-  key: { color: string; intensity: number; position: Vec3; shadow: 'PCFSoft' };
+  key: { color: string; intensity: number; position: Vec3; shadow: 'PCFSoft'; shadowRadius: number };
   fill: { color: string; intensity: number; position: Vec3 };
   rim: { color: string; intensity: number; position: Vec3 };
 }
 
 // L43: stronger frontal fill and ambient so dark creatures keep a readable face and a lit lower body.
+// L45: ambient 1.25 to 1.35, key 1.9 to 1.7 and shadow radius 4 to 10 against hard shadows and a crushed lower body.
 // Positions are in units of (height / 3) relative to the creature centre.
 export const LIGHTING: LightingDescription = {
-  ambient: { sky: '#e8f1e8', ground: '#7a8470', intensity: 1.25 },
-  key: { color: '#fff0d8', intensity: 1.9, position: [-3, 5, 4], shadow: 'PCFSoft' },
+  ambient: { sky: '#e8f1e8', ground: '#7a8470', intensity: 1.35 },
+  key: { color: '#fff0d8', intensity: 1.7, position: [-3, 5, 4], shadow: 'PCFSoft', shadowRadius: 10 },
   fill: { color: '#e4eef6', intensity: 1.6, position: [3, 1.5, 5] },
   rim: { color: '#d4e8d4', intensity: 0.9, position: [1, 3, -4] },
 };
@@ -70,7 +71,7 @@ export const WILT_LIGHTNESS_DELTA = 0.1;
 export const WILT_LIGHTNESS_FLOOR = 0.45;
 export const WILT_HEAD_TILT_RAD = 0.49; // 28 degrees
 export const WILT_BODY_SCALE: Vec3 = [1.06, 0.84, 1.04];
-export const WILT_EYE_SCALE_Y = 0.35;
+export const WILT_EYE_SCALE_Y = 0.5; // L45: half-closed round eye, not a thin slit (was 0.35)
 export const WILT_WARM_HUE_SHIFT_DEG = 15;
 export const BREATHE_FRESH = { periodSeconds: 2.5, amplitude: 0.02 } as const;
 export const BREATHE_WILTED = { periodSeconds: 4.5, amplitude: 0.005 } as const;
@@ -86,7 +87,7 @@ export const SNOUT_TIP_RADIUS_RATIO = 0.045;
 export const EYE_RADIUS_RATIO = 0.04; // eye diameter 0.08 of body height (L40, target image)
 export const EYE_HIGHLIGHT_RADIUS_RATIO = 0.3; // of the eye radius
 export const NECK_RING_COUNT = 4;
-export const NECK_RING_RADIUS_MULT = 1.04; // ring radius / neck radius
+export const NECK_RING_RADIUS_MULT = 1.02; // ring radius / neck radius (L45: 1.04 to 1.02)
 export const NECK_RING_HEIGHT_RATIO = 0.011; // of body height (L44: half of the L43 0.022)
 export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
 export const SEAHORSE_BASE_TILT_RAD = (12 * Math.PI) / 180; // long axis points this far below horizontal
@@ -116,6 +117,7 @@ const WILT_HUE_FADE_DEG = 15;
 // Ripples are scaled down so the outermost ring stays within RIPPLE_STAGE_FRACTION of that.
 export const STAGE_FILL = 0.8;
 export const RIPPLE_STAGE_FRACTION = 0.9;
+export const RIPPLE_LIGHTNESS_MULT = 1.15; // L45: ripples about 15% lighter for contrast with the background
 const RIPPLE_COLD = '#8a7a3a';
 const RIPPLE_HOT = '#d4aa4a';
 
@@ -138,21 +140,31 @@ export function neckRingShade(primary: string): string {
   return hslToRgb(h, s, l * NECK_RING_LIGHTNESS);
 }
 const HEAD_TINT_LIGHTNESS = 1.35; // octopus suckers: same hue, lighter
-export const MANTLE_LIGHTNESS = 0.92; // octopus mantle: close to head primary, slightly darker, same hue
-export const ARM_LENGTH_MULT = 1.4;
 export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
-export const SUCKER_ARMS = [2, 3] as const; // front arms (nearest the camera, +x)
+export const LEG_FOOT_SQUASH = 0.5; // L45: foot sphere y scale; it rests on the ground (centre at footR x squash)
+export const OCTOPUS_ARM_COUNT = 6;
+export const OCTOPUS_DOME_STRETCH_Y = 1.35; // L45: the octopus head is one tall ellipsoid dome (y semi-axis / x semi-axis)
+export const SUCKER_ARMS = [0, 1] as const; // front-left and front-right arms (nearest the camera)
 export const SUCKERS_PER_ARM = 3;
+export const SUCKER_RADIUS_RATIO = 0.17; // of head radius at the arm root (L45: large flat discs, was 0.1)
+export const SUCKER_FLATNESS = 0.3; // disc thickness scale along its normal
+// L45 octopus arms, in the order front-left, front-right, left-outer, right-outer, back-left, back-right.
+// phi: azimuth from +z toward +x (deg); reach: horizontal reach of the arm; drop: how far it hangs (head radii);
+// curl: tip pulled in (-) or out (+); swirl: extra sideways turn at the tip (deg). Each arm differs in curvature and length.
+export const OCTOPUS_ARMS: readonly { phi: number; reach: number; drop: number; curl: number; swirl: number }[] = [
+  { phi: -38, reach: 1.55, drop: 2.3, curl: -0.1, swirl: -12 },
+  { phi: 38, reach: 1.8, drop: 2.6, curl: 0.12, swirl: 10 },
+  { phi: -92, reach: 2.45, drop: 2.0, curl: 0.2, swirl: -18 },
+  { phi: 92, reach: 2.15, drop: 2.8, curl: -0.08, swirl: 14 },
+  { phi: -148, reach: 1.95, drop: 1.8, curl: 0.05, swirl: 8 },
+  { phi: 145, reach: 1.65, drop: 2.2, curl: -0.15, swirl: -10 },
+];
 // Unit vector from the target toward the default camera (azimuth 37 deg, elevation 10 deg); suckers face it.
 const CAM_AZ = (37 * Math.PI) / 180, CAM_EL = (10 * Math.PI) / 180;
 export const SUCKER_FACING: Vec3 = [Math.cos(CAM_EL) * Math.sin(CAM_AZ), Math.sin(CAM_EL), Math.cos(CAM_EL) * Math.cos(CAM_AZ)];
 export function headTint(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(0.85, l * HEAD_TINT_LIGHTNESS + 0.05));
-}
-export function mantleShade(primary: string): string {
-  const [h, s, l] = rgbToHsl(primary);
-  return hslToRgb(h, s, l * MANTLE_LIGHTNESS);
 }
 const MUZZLE_KOALA_SCALE = 1.4; // Phascolarctos: muzzle radius multiplier
 const BEAK_CORVUS_SCALE = 1.3; // Corvus: beak radius and length multiplier
@@ -209,6 +221,11 @@ function mixHex(a: string, b: string, t: number): string {
   const ca = channels(a);
   const cb = channels(b);
   return toHex([0, 1, 2].map((i) => (ca[i] as number) + ((cb[i] as number) - (ca[i] as number)) * t) as [number, number, number]);
+}
+
+function rippleBright(hex: string): string {
+  const [h, s, l] = rgbToHsl(hex);
+  return hslToRgb(h, s, Math.min(0.9, l * RIPPLE_LIGHTNESS_MULT));
 }
 
 function rippleCount(size: number): number {
@@ -310,7 +327,10 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const endY = neckLen + shape.endY * hr;
   const endZ = shape.endZ * hr;
   // Skull centre: placed so the neck end (endY, endZ) coincides with the skull connection point.
-  const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
+  // Octopus: the whole head is one tall ellipsoid dome; its centre rises so the dome bottom stays where a round head's would be.
+  const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
+  const domeY = octopus ? OCTOPUS_DOME_STRETCH_Y : 1;
+  const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr + (domeY - 1) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
   // Skull-local (x, y, z) in absolute units to the head-group frame (tilted about x).
   const at = (x: number, y: number, z: number): Vec3 => v3(hc[0] + x, hc[1] + y * cb - z * sb, hc[2] + y * sb + z * cb);
   const axis = [0, -sb, cb] as const; // skull long axis, pointing forward and down
@@ -355,14 +375,15 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     });
   }
   add({
-    kind: 'sphere', name: 'head', position: hc, scale: v3(1, 1, stretch), rotation: skullRot,
+    kind: 'sphere', name: 'head', position: hc, scale: v3(1, domeY, stretch), rotation: skullRot,
     color: col(head.primary), params: { radius: r4(hr) }, ...head3,
   });
 
   // Eyes on the skull sides, near mid height and a little above the snout-root line, ahead of the skull centre.
-  const eyeY = 0.15;
-  const eyeZ = 0.25 * stretch;
-  const eyeX = 0.97 * Math.sqrt(1 - eyeY * eyeY - (eyeZ / stretch) ** 2);
+  // Octopus: eyes sit on the front, lower part of the dome (a face on the dome, not on a separate part).
+  const eyeY = octopus ? -0.2 : 0.15;
+  const eyeZ = octopus ? 0.4 : 0.25 * stretch;
+  const eyeX = 0.97 * Math.sqrt(1 - (eyeY / domeY) ** 2 - (eyeZ / stretch) ** 2);
   for (const side of [-1, 1]) {
     add({
       kind: 'sphere', name: side < 0 ? 'eye-left' : 'eye-right', position: at(side * eyeX * hr, eyeY * hr, eyeZ * hr),
@@ -436,21 +457,38 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     }
     case 'Octopodidae':
     case 'Cephalopoda': {
-      // Octopus head: a large rounded mantle behind and above the skull (head secondary), four short arm tubes
-      // curving down and forward from the head base (head primary), and a small siphon cone on the side.
+      // Octopus head (L45): the head sphere above is the whole head, one smooth tall dome with the eyes on its
+      // lower front. There is no separate mantle part, so no shape or colour border. Six arms fan out around the
+      // dome base (front-left, front-right, left-outer, right-outer, back-left, back-right), hang outward and then
+      // down, each with its own curvature and length, and taper to the tip. Siphon cone on the side.
       // 'Cephalopoda' is an alias: a record whose family is unknown may still arrive with class Cephalopoda.
-      add({
-        kind: 'sphere', name: 'mantle', position: at(0, 0.45 * hr, -0.55 * hr), scale: v3(1, 1.15, 1.2), rotation: skullRot,
-        color: col(mantleShade(head.primary)), params: { radius: r4(0.85 * hr) }, ...head3,
-      });
       const armR = 0.2 * hr;
-      // Arm centre line in (y, z) head radii from the head base: 1.4x the L41 length, curling down at the tip.
-      const armYZ: [number, number][] = [[-0.6, 0.3], [-0.95, 1.0], [-1.5, 1.7], [-2.25, 1.95]];
-      for (let i = 0; i < 4; i++) {
-        const sx4 = (i - 1.5) * 0.5 * hr; // spread across the width of the head base
-        const out = 1 + 0.12 * Math.abs(i - 1.5); // outer arms flare a little
-        const xs = [0.8, out, out * 1.15, out * 1.25];
-        const pts = armYZ.map(([y, z], k) => at(sx4 * (xs[k] as number), y * hr, z * hr));
+      const ybot = -domeY; // dome bottom, head radii from the dome centre
+      const bodyR = (yHead: number): number => {
+        // approximate body half-width at this head-frame height, so the arms drape over the body instead of through it
+        const yw = pivot[1] + hc[1] + yHead * hr;
+        const u = (yw - bodyY) / bodyScale[1];
+        return bodyScale[0] * Math.sqrt(Math.max(0, 1 - u * u));
+      };
+      OCTOPUS_ARMS.forEach((spec, i) => {
+        const prof: [number, number][] = [
+          [0.45, ybot + 0.35],
+          [0.45 + 0.55 * spec.reach, ybot - 0.15],
+          [spec.reach, ybot - 0.15 - 0.45 * spec.drop],
+          [spec.reach * (1 + spec.curl), ybot - 0.15 - spec.drop],
+        ];
+        const pts = prof.map(([r0, y0], k) => {
+          const f = k / 3;
+          const phi = ((spec.phi + spec.swirl * f * f) * Math.PI) / 180;
+          let y = y0;
+          let r = r0 * hr;
+          if (k > 0) {
+            r = Math.max(r, bodyR(y) + 1.2 * armR); // keep clear of the body surface
+            const floor = (armR * ARM_TIP_RADIUS_RATIO * 1.2 - pivot[1] - hc[1]) / hr; // keep the tip above the ground
+            y = Math.max(y, floor);
+          }
+          return at(Math.sin(phi) * r, y * hr, Math.cos(phi) * r);
+        });
         add({
           kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
           params: { radius: r4(armR), radiusStart: r4(armR), radiusEnd: r4(armR * ARM_TIP_RADIUS_RATIO) }, group: 'head',
@@ -461,20 +499,22 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
             const t = 0.35 + 0.2 * k;
             const [c, tan] = sampleCurve(pts, t);
             const rAt = armR * (1 + (ARM_TIP_RADIUS_RATIO - 1) * t);
-            // Outward normal: toward the default camera (azimuth 37, elevation 10), made perpendicular to the tangent (L44).
+            // Outward normal: toward the default camera (azimuth 37, elevation 10), made perpendicular to the tangent.
             const n0: Vec3 = SUCKER_FACING;
             const dot = n0[0] * tan[0] + n0[1] * tan[1] + n0[2] * tan[2];
             const tl = Math.hypot(...tan) || 1;
             const n: Vec3 = [n0[0] - (dot * tan[0]) / (tl * tl), n0[1] - (dot * tan[1]) / (tl * tl), n0[2] - (dot * tan[2]) / (tl * tl)];
             const nl = Math.hypot(...n) || 1;
+            const nx = n[0] / nl, ny = n[1] / nl, nz = n[2] / nl;
+            // Flat disc: its local z axis (the thin one) follows the outward normal. Euler XYZ: z maps to (sin y, -sin x cos y, cos x cos y).
             add({
-              kind: 'sphere', name: `sucker-${i}-${k}`, position: v3(c[0] + (n[0] / nl) * rAt * 0.95, c[1] + (n[1] / nl) * rAt * 0.95, c[2] + (n[2] / nl) * rAt * 0.95),
-              scale: v3(1, 1, 0.45), rotation: v3(0, Math.atan2(n[0], n[2]), 0),
-              color: col(headTint(head.primary)), params: { radius: r4(0.1 * hr * (1 - 0.35 * t)) }, ...head3,
+              kind: 'sphere', name: `sucker-${i}-${k}`, position: v3(c[0] + nx * rAt * 0.9, c[1] + ny * rAt * 0.9, c[2] + nz * rAt * 0.9),
+              scale: v3(1, 1, SUCKER_FLATNESS), rotation: v3(Math.atan2(-ny, nz), Math.asin(Math.max(-1, Math.min(1, nx))), 0),
+              color: col(headTint(head.primary)), params: { radius: r4(SUCKER_RADIUS_RATIO * hr * (1 - 0.25 * t)) }, ...head3,
             });
           }
         }
-      }
+      });
       // Siphon: small cone on the right side of the mantle, pointing back and outward.
       add({
         kind: 'cone', name: 'siphon', position: at(0.95 * hr, 0.1 * hr, -0.35 * hr), scale: v3(1, 1, 1),
@@ -560,12 +600,20 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   } else {
     const c = Math.max(2, l.count);
     const h = (l.type === 'long' ? 0.9 : 0.35) * model.bulk;
+    const footR = 0.13 * model.bulk;
+    const cap = footR * LEG_FOOT_SQUASH; // L45: the leg ends in a squashed sphere instead of a flat cylinder end
     for (let i = 0; i < c; i++) {
       const x = c === 1 ? 0 : (-48 + (96 * i) / (c - 1)) / 70;
+      const lx = x * bodyScale[0] * 0.7;
+      const lz = x < 0 ? 0.15 * bodyScale[0] : -0.15 * bodyScale[0];
       add({
-        kind: 'cylinder', name: `leg-${i}`, position: v3(x * bodyScale[0] * 0.7, h / 2, x < 0 ? 0.15 * bodyScale[0] : -0.15 * bodyScale[0]), scale: v3(1, 1, 1),
+        kind: 'cylinder', name: `leg-${i}`, position: v3(lx, (h + cap) / 2, lz), scale: v3(1, 1, 1),
         rotation: v3(0, 0, 0), color: col(body.secondary),
-        params: { radiusTop: r4(0.1 * model.bulk), radiusBottom: r4(0.13 * model.bulk), height: r4(h) },
+        params: { radiusTop: r4(0.1 * model.bulk), radiusBottom: r4(footR), height: r4(h - cap) },
+      });
+      add({
+        kind: 'sphere', name: `foot-${i}`, position: v3(lx, cap, lz), scale: v3(1, LEG_FOOT_SQUASH, 1), rotation: v3(0, 0, 0),
+        color: col(body.secondary), params: { radius: r4(footR) },
       });
     }
   }
@@ -574,7 +622,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const a = model.aura;
   if (!wilted && a !== null) {
     const count = rippleCount(a.size);
-    const color = mixHex(RIPPLE_COLD, RIPPLE_HOT, clamp01(a.colorHeat));
+    const color = rippleBright(mixHex(RIPPLE_COLD, RIPPLE_HOT, clamp01(a.colorHeat)));
     const rawOuter = (i: number): number => (1.25 + 0.9 * a.size) * (1 + 0.42 * i) * model.bulk;
     const maxOuter = (RIPPLE_STAGE_FRACTION * nominalTop) / STAGE_FILL / 2;
     const fit = count > 0 ? Math.min(1, maxOuter / rawOuter(count - 1)) : 1;
