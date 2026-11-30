@@ -49,7 +49,7 @@ The Kiro Web sandbox cannot reach Open-Meteo / USGS / GBIF (all fetches failed t
 - `scripts/verify-bundled-snapshot.ts` — **OK: all 7 cities resolve every slice to 'snapshot' (zero emergency)** (task 6.10 pass condition).
 Decisions informed: preset city list and species seed list confirmed final; production bundle is now normalized; follow-ups applied (raw-format tests repointed to snapshots-previous-raw/, bundled-snapshot cast removed — build and 168 tests pass).
 
-## 2026-12-01 — Phase 7 hooks and firing-verification experiments (task 7.4)
+## 2026-11-30 — Phase 7 hooks and firing-verification experiments (task 7.4)
 Hook definitions added: `.kiro/hooks/check-mcp-contracts.json`, `check-city-snapshot-coverage.json`, `check-creature-svg.json` (plus the existing `check-care-loop-recovery.json` from task 5.19). Each check also runs as a script, independent of the hook mechanism (run from `app/`):
 
 | Check | Hook file | Script equivalent |
@@ -231,3 +231,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Tests: 187 (was 184): ring tests removed; new tests for lids (wilted only), side-arm tips pointing up, tip suckers, lighting colours and shadow intensity, wilt saturation, and arm clearance from body and ground; arm, sucker and eye-floor tests updated.
 
 **Verification status**: `npm test` passes in the sandbox (187 tests). `npm ci` is blocked in the sandbox (403 from the registry), so there is no `node_modules`: `tsc`, `npm run build` and the real-render check (whether the colour split is gone, lid look, arm silhouette, shadow strength) are merge-side. The pose was checked only through scene description numbers, not by looking at a render. README.md still says 184 tests and v2.0–v2.7 (outside this round's scope).
+
+## L48: final lighting adjustment and document alignment
+
+**Why**: The supervisor measured the production snapshot scene: the octopus head is one sphere in one colour (`#629384`), with lids, 6 arms and 12 suckers all present, yet the render showed the top of the head desaturated and grey, like a hat. The hemisphere light (1.35) was washing out the upward-facing surfaces.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, README.md, docs/kiro-usage-log.md, design.md v2.9, tasks.md 9.24):
+- `LIGHTING` intensities: hemisphere 1.35 to 1.0, fill 1.6 to 1.25, key 1.7 to 1.85; rim 0.9 and all colours unchanged.
+- Octopus side arms: azimuth ±92 to ±75 degrees so arms and curled tips show on the front side of the silhouette; clearance from body and ground unchanged.
+- README: 184 to 187 tests, design revisions v2.0–v2.7 to v2.0–v2.8.
+- Date fix: the Phase 7 hooks heading said 2026-12-01 (a future date, flagged by the GPT writing review); corrected to 2026-11-30.
+- Tests: lighting pin tests updated to the new values; the outer-arm placement test now expects azimuth within 60 to 100 degrees. Count stays 187.
+
+**Verification status**: `npm test` passes in the sandbox (187 of 187). `tsc`, `npm run build` and the real-render check (whether the grey top is gone, arm silhouette) were not run here and are merge-side.

@@ -62,9 +62,9 @@ export interface LightingDescription {
 // not a shape. All light colours are now near neutral, the shadow is weaker (intensity 0.55) and the key sits higher.
 // Positions are in units of (height / 3) relative to the creature centre.
 export const LIGHTING: LightingDescription = {
-  ambient: { sky: '#e6e9e2', ground: '#2a3324', intensity: 1.35 },
-  key: { color: '#ffedd2', intensity: 1.7, position: [-2.5, 6.5, 3.5], shadow: 'PCFSoft', shadowRadius: 10, shadowIntensity: 0.55 },
-  fill: { color: '#e9e4d8', intensity: 1.6, position: [3, 1.5, 5] },
+  ambient: { sky: '#e6e9e2', ground: '#2a3324', intensity: 1.0 },
+  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCFSoft', shadowRadius: 10, shadowIntensity: 0.55 },
+  fill: { color: '#e9e4d8', intensity: 1.25, position: [3, 1.5, 5] },
   rim: { color: '#d9e4d2', intensity: 0.9, position: [1, 3, -4] },
 };
 
@@ -157,8 +157,8 @@ export const SUCKER_FLATNESS = 0.3; // disc thickness scale along its normal
 export const OCTOPUS_ARMS: readonly { phi: number; prof: readonly [number, number][]; swirl: number }[] = [
   { phi: -38, prof: [[0.75, -1.0], [1.45, -1.55], [2.0, -2.5], [2.3, -3.4]], swirl: -24 },
   { phi: 38, prof: [[0.75, -1.0], [1.5, -1.6], [2.1, -2.6], [2.4, -3.7]], swirl: 24 },
-  { phi: -92, prof: [[0.6, -1.1], [2.0, -1.75], [3.1, -3.0], [3.7, -2.15]], swirl: -4 },
-  { phi: 92, prof: [[0.6, -1.1], [2.0, -1.75], [3.0, -3.1], [3.6, -2.1]], swirl: 4 },
+  { phi: -75, prof: [[0.6, -1.1], [2.0, -1.75], [3.1, -3.0], [3.7, -2.15]], swirl: -4 },
+  { phi: 75, prof: [[0.6, -1.1], [2.0, -1.75], [3.0, -3.1], [3.6, -2.1]], swirl: 4 },
   { phi: -140, prof: [[0.55, -1.05], [1.25, -1.5], [1.7, -2.2], [1.85, -2.7]], swirl: -10 },
   { phi: 140, prof: [[0.55, -1.05], [1.2, -1.5], [1.65, -2.1], [1.8, -2.6]], swirl: 10 },
 ];
