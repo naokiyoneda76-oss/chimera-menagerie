@@ -46,10 +46,10 @@ VITE_FIXTURE=1 npm run build
 
 | Kiro feature | How we used it | Why it worked | Evidence in repo |
 | --- | --- | --- | --- |
-| Specs (.kiro/specs) | Requirements, design and tasks for the whole creature system, versioned through design revisions v2.0–v2.9 and v2.12–v2.20 (v2.10/v2.11 exist only in the unmerged PR #58) | Every session coded against the same contract | `.kiro/specs/chimera-core/` |
+| Specs (.kiro/specs) | Requirements, design and tasks for the whole creature system, versioned through design v2.28 | Every session coded against the same contract | `.kiro/specs/chimera-core/` |
 | Steering (.kiro/steering) | Four standing rule files: product.md, tech.md, structure.md, creature-design.md (the value-to-part stitching map) | Sessions inherited the same design law across 50+ sessions | `.kiro/steering/` |
 | Kiro Web agent sessions | One scoped task per session, each producing a PR verified (build + tests + screenshots) before merge | Small, reviewable steps | Merged PRs list on GitHub |
-| Custom MCP servers | weather-mcp / seismic-mcp / species-mcp in `mcp/` — built with Kiro, used by Kiro sessions to refresh the offline snapshot bundle; the app calls the APIs directly at runtime | The snapshot bundle every creature is born from was produced by these tools | `mcp/`, `.kiro/settings/mcp.json` |
+| Custom MCP servers | weather-mcp / seismic-mcp / species-mcp in `mcp/` — built with Kiro; the recorded snapshot bundle was produced by running them locally over stdio JSON-RPC (the Kiro Web sandbox cannot reach the external APIs); the app calls the APIs directly at runtime | The snapshot bundle every creature is born from was produced by these tools | `mcp/`, `.kiro/settings/mcp.json` |
 | Hooks | Four hook definitions with check scripts | Scripts run and pass; hooks did not fire on agent save in Kiro Web — recorded plainly | `.kiro/hooks/` |
 | Usage log | Every session, decision and correction logged | Claims can be audited | `docs/kiro-usage-log.md` |
 
