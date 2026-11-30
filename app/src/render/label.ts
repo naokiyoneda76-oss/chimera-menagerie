@@ -55,7 +55,8 @@ export function renderSpecimenLabel(result: FeedResult): string {
   const anySnapshot = [weather, seismic, species].some((s) => s.source === 'snapshot');
   const anyEmergency = [weather, seismic, species].some((s) => s.source === 'emergency');
   const notes: string[] = [];
-  if (anySnapshot) {
+  // A null recording date is always stated as unavailable, including when an unusable bundle left only emergency slices (Contract 2).
+  if (anySnapshot || (anyEmergency && manifestFetchedAtUtc === null)) {
     notes.push(
       manifestFetchedAtUtc === null
         ? 'Snapshot recording date unavailable.'

@@ -1,0 +1,24 @@
+[
+  {
+    "scientificName": "Hippocampus kuda Bleeker, 1852",
+    "canonicalName": "Hippocampus kuda",
+    "usageKey": 5201037,
+    "matchType": "EXACT",
+    "klass": null,
+    "family": "Syngnathidae",
+    "phylum": "Chordata",
+    "genus": "Hippocampus",
+    "resolvedAtUtc": "2026-11-30T06:49:59Z"
+  },
+  {
+    "scientificName": "Corvus corax Linnaeus, 1758",
+    "canonicalName": "Corvus corax",
+    "usageKey": 2482492,
+    "matchType": "EXACT",
+    "klass": "Aves",
+    "family": "Corvidae",
+    "phylum": "Chordata",
+    "genus": "Corvus",
+    "resolvedAtUtc": "2026-11-30T06:49:59Z"
+  }
+]

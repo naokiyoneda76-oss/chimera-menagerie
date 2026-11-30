@@ -1,0 +1,10 @@
+{
+  "bundle": "chimera-menagerie TEST FIXTURE bundle (hand-authored test data, not the production bundle)",
+  "schemaVersion": 1,
+  "fetchedAtUtc": "2026-11-28T15:09:03Z",
+  "sources": {
+    "weather": "Day 0 Open-Meteo snapshot (tokyo, reykjavik), normalized",
+    "seismic": "Day 0 USGS snapshot, normalized",
+    "species": "Day 0 GBIF species/match snapshot, normalized; resolvedAtUtc 2026-11-30T06:49:59Z is the recorded resolution instant of this fixture build"
+  }
+}

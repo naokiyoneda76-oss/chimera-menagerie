@@ -1,0 +1,22 @@
+{
+  "cities": {
+    "tokyo": {
+      "temperatureC": 12.7,
+      "humidityPct": 64,
+      "weatherCode": 0,
+      "windSpeedKmh": 4,
+      "windDirectionDeg": 243,
+      "precipitationMm": 0,
+      "observedAtUtc": "2026-11-28T15:00:00.000Z"
+    },
+    "reykjavik": {
+      "temperatureC": 1,
+      "humidityPct": 99,
+      "weatherCode": 63,
+      "windSpeedKmh": 34.2,
+      "windDirectionDeg": 358,
+      "precipitationMm": 1.5,
+      "observedAtUtc": "2026-11-28T15:00:00.000Z"
+    }
+  }
+}
