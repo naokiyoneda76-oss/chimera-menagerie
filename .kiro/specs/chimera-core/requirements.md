@@ -96,7 +96,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 4.1. WHEN generating a creature THEN the system SHALL select one scientific name from a fixed seed list of species.
 
-4.2. WHEN a scientific name is selected THEN the system SHALL resolve it using the GBIF `species/match` endpoint (NOT `species/search`).
+4.2. WHEN a scientific name is selected THEN the system SHALL resolve it using the GBIF `species/match` endpoint (NOT `species/search`). Exception: on initial load and on city change the species comes from the snapshot bundle with NO network call; live GBIF resolution happens only through the Feed action.
 
 4.3. WHEN the GBIF response includes a taxonomic `class` field THEN the system SHALL map that class to a head silhouette family (Mammalia, Aves, Reptilia, Amphibia, Actinopterygii, Cephalopoda, Insecta, Arachnida, etc.).
 
@@ -120,7 +120,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 5.2. WHEN two generation runs receive identical seismic data THEN the system SHALL produce byte-identical auras and tremor amplitudes.
 
-5.3. WHEN two generation runs receive identical species data THEN the system SHALL produce byte-identical head silhouettes and display names.
+5.3. WHEN two generation runs receive identical species data for the same city THEN the system SHALL produce byte-identical head silhouettes and display names.
 
 5.4. The system SHALL NOT use `Math.random()` or any other source of non-determinism in the generation pipeline.
 
@@ -128,9 +128,9 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 5.6. Determinism is defined over the pair (feed values, city identity): identical pairs SHALL produce byte-identical SVG.
 
-5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3, with the guarantee scoped in four layers: (1) CreatureModel fields — each part's model fields are computed only from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3; (2) SVG part fragments — under the same health state and the same render conditions, WHEN only the weather values change THEN the aura and head fragments SHALL remain byte-identical, WHEN only the seismic values change THEN the body and head fragments SHALL remain byte-identical, and WHEN only the species values change THEN the body and aura fragments SHALL remain byte-identical; (3) final rendered output — the health state, decided from ALL slices per Contract 1, MAY change the global rendering of every part at once (saturation, droop, aura visibility, animation); that is a health effect, not a leak between feeds, and is outside this guarantee; (4) the specimen ID changes when any feed changes, by design (REQ-5.8), and is not part of this guarantee.
+5.7. Each body part SHALL be generated ONLY from its own feed's seed per Contract 3, with the guarantee scoped in four layers: (1) CreatureModel fields — each part's model fields are computed only from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3; (2) SVG part fragments — under the same health state and the same render conditions, WHEN only the weather values change THEN the aura and head fragments SHALL remain byte-identical, WHEN only the seismic values change THEN the body and head fragments SHALL remain byte-identical, and WHEN only the species values change THEN the body and aura fragments SHALL remain byte-identical; (3) final rendered output — the health state, decided from ALL slices per Contract 1, MAY change the global rendering of every part at once (saturation, droop, aura visibility, animation); that is a health effect, not a leak between feeds, and is outside this guarantee; (4) the specimen ID is derived from the quantized inputs of all feeds (REQ-5.8) and is not part of this guarantee.
 
-5.8. The integrated seed (a hash of all quantized values) SHALL be used ONLY as the specimen's individual ID string; it SHALL NOT influence shape, color, or any visual property.
+5.8. The integrated seed (a hash of all quantized values) SHALL be used ONLY as the specimen's individual ID string; it SHALL NOT influence shape, color, or any visual property. The specimen ID is a deterministic identifier derived from the QUANTIZED inputs; it is NOT guaranteed to change when raw values change within the same quantization bucket, and no collision-freedom is claimed.
 
 ### REQ-6: Rendering as Generated SVG and Single Creature
 
@@ -214,7 +214,7 @@ This feature must work in-browser with no backend, no API keys, and render entir
 
 9.8. WHEN species data is fetched THEN the system SHALL record the resolution time (the time the city's scientific name was resolved via `species/match`).
 
-9.9. The system SHALL display a data-age indicator showing the age of the oldest reference timestamp, phrased 'as of X min ago' (never 'observed'); the specimen label SHALL name each timestamp's kind (weather model valid time, seismic feed generation time, species resolution time).
+9.9. The system SHALL display a data-age indicator showing the age of the oldest reference timestamp, computed from real reference times only (emergency substitution instants are excluded; if every slice is emergency, the indicator states the age is unavailable), phrased 'as of X min ago' (never 'observed'); the specimen label SHALL name each timestamp's kind (weather model valid time, seismic feed generation time, species resolution time).
 
 9.10. The 30-minute threshold is a deliberate design choice giving the demo a legible rhythm (a creature visibly ages within a viewing session). Note that 15 minutes is the model data time step while the underlying forecast models update on multi-hour cycles, so the threshold is NOT an allowance for a missed update cycle.
 
