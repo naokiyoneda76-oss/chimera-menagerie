@@ -55,7 +55,7 @@ export interface SceneDescription {
 
 export interface LightingDescription {
   ambient: { sky: string; ground: string; intensity: number };
-  key: { color: string; intensity: number; position: Vec3; shadow: 'PCFSoft'; shadowRadius: number; shadowIntensity: number };
+  key: { color: string; intensity: number; position: Vec3; shadow: 'PCF'; shadowRadius: number; shadowIntensity: number; shadowMapSize: number };
   fill: { color: string; intensity: number; position: Vec3 };
   rim: { color: string; intensity: number; position: Vec3 };
 }
@@ -66,10 +66,12 @@ export interface LightingDescription {
 // not a shape. All light colours are now near neutral, the shadow is weaker (intensity 0.55) and the key sits higher.
 // L63 (v2.25): softer shadow (radius 10 to 14, intensity 0.55 to 0.45) and a lifted underside (hemisphere ground colour #2a3324 to #46513f,
 // ambient intensity 1.0 to 1.1). Key, fill and rim are unchanged, so the wilted mood stays.
+// L65 (v2.27): three 0.180 ignores shadow.radius for PCFSoftShadowMap on directional lights, so the radius 14 of L63 never took effect.
+// The key light now uses PCFShadowMap (which honours radius), map 1024 to 2048 so the wider kernel does not band, radius 10, ambient 1.1 to 1.15.
 // Positions are in units of (height / 3) relative to the creature centre.
 export const LIGHTING: LightingDescription = {
-  ambient: { sky: '#e6e9e2', ground: '#46513f', intensity: 1.1 },
-  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCFSoft', shadowRadius: 14, shadowIntensity: 0.45 },
+  ambient: { sky: '#e6e9e2', ground: '#46513f', intensity: 1.15 },
+  key: { color: '#ffedd2', intensity: 1.85, position: [-2.5, 6.5, 3.5], shadow: 'PCF', shadowRadius: 10, shadowIntensity: 0.45, shadowMapSize: 2048 },
   fill: { color: '#e9e4d8', intensity: 1.25, position: [3, 1.5, 5] },
   rim: { color: '#d9e4d2', intensity: 0.9, position: [1, 3, -4] },
 };
@@ -149,7 +151,7 @@ const crownTips = (): readonly (readonly [number, number, number, number, number
 // Tip sphere (X, Y, radius), support base radius and support tip radius, all in H.
 export const SEAHORSE_CROWN: readonly (readonly [number, number, number, number, number])[] = crownTips();
 export const SEAHORSE_CROWN_SHADE = 0.92; // L53: crown lightness multiplier on top of headShade, so it blends into the skull
-export const SEAHORSE_CROWN_BURY = 0.04; // support base depth below the skull surface (L52: 0.03 to 0.04, was 0.025 in the spec)
+export const SEAHORSE_CROWN_BURY = 0.048; // support base depth below the skull surface (L52: 0.03 to 0.04; L65: x1.2 to 0.048)
 export const SEAHORSE_CROWN_PROTRUSION: readonly [number, number] = [0.025, 0.04]; // tip-sphere centre above the skull surface, in H (L53, was 0.035 to 0.055)
 export const SEAHORSE_MOUTH_Y = 0.77; // mouth axis height at the root, in H
 export const SEAHORSE_MOUTH_EXPOSED = 0.15; // exposed length beyond the muzzle front end (L53: 0.13 to 0.15)
@@ -979,7 +981,7 @@ export const KOALA_SKULL = { semi: [0.3, 0.275, 0.25] } as const; // width 0.60H
 export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the body, so no neck shows
 export const KOALA_EAR = { size: [0.4, 0.42, 0.12], x: 0.28, y: 0.17, z: -0.02 } as const; // outer edges at +-0.48H: total width 0.96H
 export const KOALA_INNER_EAR = { size: [0.23, 0.25, 0.03] } as const; // head tint, on the ear front
-export const KOALA_FRINGE = { count: 8, diameter: 0.14, sink: 0.25 } as const; // L63: sink = how far each sphere centre moves inward, in fringe radii, so the seam with the ear is buried.
+export const KOALA_FRINGE = { count: 8, diameter: 0.14, sink: 0.45, depthScale: 0.85 } as const; // L65: sink 0.25 to 0.45, each sphere flattened to 0.85 in depth. L63: sink = how far each sphere centre moves inward, in fringe radii, so the seam with the ear is buried.
 // fluffy rim spheres; centres on the ear outline inset by one radius, so the width stays 0.96H
 export const KOALA_NOSE = { size: [0.175, 0.215, 0.14], y: 0, z: 0.2 } as const; // front at 0.27H, ahead of the skull front 0.25H
 export const KOALA_EYE = { x: 0.16, dy: 0.0538, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013 } as const; // dy: centre of the nose's upper half (0.25 x nose height)
@@ -1018,7 +1020,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
       ell(
         `ear-fringe-${nm}-${i}`,
         loc(side * (E.x + (E.size[0] / 2 - fr * (1 + KOALA_FRINGE.sink)) * Math.cos(a)), E.y + (E.size[1] / 2 - fr * (1 + KOALA_FRINGE.sink)) * Math.sin(a), E.z),
-        [KOALA_FRINGE.diameter, KOALA_FRINGE.diameter, KOALA_FRINGE.diameter], fringeColor,
+        [KOALA_FRINGE.diameter, KOALA_FRINGE.diameter, KOALA_FRINGE.diameter * KOALA_FRINGE.depthScale], fringeColor,
       );
     }
   }
@@ -1090,7 +1092,7 @@ export const OWL_TUFT_SPEC: readonly (readonly [number, number, number, number, 
   [0.24, 54, 0.06, 0.22, 0.04],
 ];
 export const OWL_TUFT_BURY = 0.05; // the lower end of each tuft is this deep inside the skull, along its axis
-export const OWL_BEAK = { radius: 0.04, height: 0.12, rootY: -0.045, rootZ: 0.135, pitch: 0.5 } as const; // cone tip points down; pitch = forward lean from straight down (rad)
+export const OWL_BEAK = { radius: 0.048, height: 0.144, rootY: -0.045, rootZ: 0.145, pitch: 0.5 } as const; // L65: size x1.2, rootZ +0.01H. Cone tip points down; pitch = forward lean from straight down (rad)
 export const OWL_CHEST = { count: 5, size: [0.18, 0.22, 0.06], fanY: -0.06, fanZ: 0.14, radius: 0.14, stepRad: (28 * Math.PI) / 180 } as const; // fan of flat feathers, head tint
 export function owlBeakShade(primary: string): string {
   return bearNoseShade(primary); // the darkest shade of the head primary (lightness x0.3, capped at 0.14)

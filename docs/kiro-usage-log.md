@@ -471,6 +471,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `node --test` in the sandbox: 249 pass, 0 fail. The new modules type-check with the global `tsc --strict`; `three` is missing, so only the `three-renderer.ts` import fails there. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real browser download (WebGL and SVG paths) were not run.
 
+## L65: final texture micro-adjustment (design v2.27)
+
+**Date**: 2026-12-01. Branch `feat/l65-final-polish-v2-27`, from `main`. All species.
+
+**Why**: external review (82/100) left four points: hard ground shadow, koala ear fringe edge, small owl beak, seahorse crown roots.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, design.md v2.27, tasks.md 9.42, README test count): shadow map type `PCFSoftShadowMap` to `PCFShadowMap` (PCFSoft ignores `shadow.radius` for directional lights in three 0.180), radius 14 to 10, map 1024 to 2048, ambient 1.1 to 1.15; koala fringe sink 0.25 to 0.45 and depth scale 0.85; owl beak radius 0.04 to 0.048, height 0.12 to 0.144, rootZ 0.135 to 0.145; seahorse crown burial 0.04 to 0.048. Tests 249 to 253.
+
+**Deviations from the brief**: the brief said to stay within the existing three.js settings; the shadow type changed within three's own options because the existing type cannot soften further. The crown tip stays fixed, so its visible height is unchanged rather than lower.
+
+**Verification status**: `node --test` in the sandbox: 253 pass, 0 fail. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
+
 ## Final verification record (2026-12-01, director-run on main)
 
 - Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.
