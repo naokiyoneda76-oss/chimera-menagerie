@@ -96,25 +96,32 @@ export const SEAHORSE_EYE_YAW_RAD = (18 * Math.PI) / 180; // eye normal turned f
 export const SEAHORSE_LID_LIFT = 0.4; // wilted lid centre above the eye centre, in eye radii (L47 generic value 0.25 covered more than 60% of this eye)
 // Neck: (X, Y, r) control points of one variable-radius Catmull-Rom tube. P0 is inside the body, P4 inside the skull.
 export const SEAHORSE_NECK: readonly (readonly [number, number, number])[] = [
-  [0.0, 0.47, 0.12], [-0.035, 0.53, 0.09], [-0.065, 0.6, 0.066], [-0.055, 0.67, 0.065], [0.015, 0.74, 0.075],
+  [0.07, 0.47, 0.12], [0.025, 0.53, 0.09], [-0.025, 0.6, 0.066], [-0.035, 0.67, 0.065], [0.015, 0.74, 0.075],
 ];
+// L52 (v2.13): the neck control points P0..P3 moved forward (+X) by these amounts relative to v2.12 (P4 unchanged), so the neck curve is not hidden by the body.
+export const SEAHORSE_NECK_FORWARD: readonly number[] = [0.07, 0.06, 0.04, 0.02, 0];
+// L52: the whole head and neck assembly is enlarged by this factor about the neck root P0 (which is also the head group pivot).
+export const SEAHORSE_ASSEMBLY_SCALE = 1.1;
 export const SEAHORSE_PLATE_COUNT = 6;
 export const SEAHORSE_PLATE_SPACING = 0.04; // along the neck centre line
 export const SEAHORSE_PLATE_TOP_ARC = 0.285; // arc length from P0 to the highest plate
-export const SEAHORSE_SKULL = { c: [0.12, 0.81, 0], r: [0.16, 0.135, 0.125] } as const; // centre and semi-axes (X, Y, Z)
-export const SEAHORSE_CHEEK = { c: [0.177, 0.745, 0], r: [0.112, 0.071, 0.108] } as const;
+export const SEAHORSE_SKULL = { c: [0.12, 0.81, 0], r: [0.185, 0.128, 0.12] } as const; // centre and semi-axes (X, Y, Z)
+export const SEAHORSE_CHEEK = { c: [0.177, 0.735, 0], r: [0.1030, 0.0653, 0.0994] } as const;
 // Crown: tip sphere (X, Y, radius), support base radius and support tip radius, all in H.
 export const SEAHORSE_CROWN: readonly (readonly [number, number, number, number, number])[] = [
-  [0.15, 0.965, 0.022, 0.03, 0.017],
-  [0.048, 0.975, 0.025, 0.036, 0.018],
-  [-0.047, 0.91, 0.027, 0.038, 0.02],
-  [-0.1, 0.81, 0.023, 0.028, 0.016],
+  [0.152, 0.973, 0.0176, 0.03, 0.013],
+  [0.048, 0.975, 0.02, 0.036, 0.014],
+  [-0.058, 0.916, 0.0216, 0.038, 0.015],
+  [-0.1, 0.81, 0.0184, 0.028, 0.013],
 ];
-export const SEAHORSE_CROWN_BURY = 0.03; // support base depth below the skull surface (at least 0.025)
+export const SEAHORSE_CROWN_BURY = 0.04; // support base depth below the skull surface (L52: 0.03 to 0.04, was 0.025 in the spec)
+export const SEAHORSE_CROWN_PROTRUSION: readonly [number, number] = [0.035, 0.055]; // tip-sphere centre above the skull surface, in H (L52)
 export const SEAHORSE_MOUTH_Y = 0.77; // mouth axis height at the root, in H
 export const SEAHORSE_MOUTH_EXPOSED = 0.13; // exposed length
 export const SEAHORSE_MOUTH_BURY = 0.035; // root depth inside the skull and cheek
-export const SEAHORSE_MOUTH_PROFILE: readonly (readonly [number, number])[] = [[0, 0.06], [0.25, 0.047], [0.5, 0.03], [0.75, 0.032], [1, 0.0425]];
+export const SEAHORSE_MOUTH_PROFILE: readonly (readonly [number, number])[] = [[0, 0.06], [0.25, 0.047], [0.5, 0.03], [0.75, 0.032], [1, 0.036]];
+export const SEAHORSE_MOUTH_OPENING = 0.038; // opening diameter in H (L52, was about 0.050)
+export const SEAHORSE_LIP_TUBE = 0.0035; // lip tube radius in H (L52, was 0.005)
 export const SEAHORSE_MOUTH_DEPTH = 0.025; // opening depth
 export const SEAHORSE_EYE = { c: [0.175, 0.81, 0.102], ball: [0.05, 0.055, 0.026], iris: [0.037, 0.039, 0.012], pupil: [0.025, 0.027, 0.008], highlight: 0.009, irisForward: 0.008 } as const;
 const EYE_BALL_COLOR = '#e9e6dc';
@@ -279,9 +286,10 @@ export function sampleCurve(pts: Vec3[], t: number): [Vec3, Vec3] {
 
 type AddPart = (p: Omit<ScenePart, 'opacity' | 'params'> & { opacity?: number; params?: Record<string, number> }) => void;
 
-// Dark warm colour for the inside of the mouth: the head shade darkened once more, hue pulled halfway toward orange.
+// Warm colour for the inside of the mouth: lightness midway between the head shade and that shade darkened once more (L52, was the darker one), hue pulled halfway toward orange.
 export function mouthInnerColor(primary: string): string {
-  const [h, s, l] = rgbToHsl(headShade(headShade(primary)));
+  const [h, s, l2] = rgbToHsl(headShade(headShade(primary)));
+  const l = (l2 + rgbToHsl(headShade(primary))[2]) / 2; // L52: midway between the head shade and the old darker tone, so the opening is not a dark disc
   const d = ((20 - h + 540) % 360) - 180; // shortest signed hue distance toward 20 degrees
   return hslToRgb(h + d * 0.5, Math.max(s, 0.35), l);
 }
@@ -324,9 +332,12 @@ function profileAt(profile: { t: number; radius: number }[], t: number): number 
 
 // Seahorse head and neck (L51). All lengths in the spec are fractions of H, the full height. Spec (X, Y, Z) maps to
 // scene (z, y, x); the head group origin is the neck root P0, so part positions are relative to it.
-function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H: number, wilted: boolean, bt: number): void {
+function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H0: number, wilted: boolean, bt: number): void {
   const head3 = { group: 'head' as const };
-  const loc = (X: number, Y: number, Z: number): Vec3 => v3(Z * H, (Y - SEAHORSE_NECK_ROOT_Y) * H, X * H);
+  // L52: the assembly is enlarged about P0, which is the head group origin, so every offset and size is multiplied by the scale.
+  const H = H0 * SEAHORSE_ASSEMBLY_SCALE;
+  const P0x = SEAHORSE_NECK[0]![0];
+  const loc = (X: number, Y: number, Z: number): Vec3 => v3(Z * H, (Y - SEAHORSE_NECK_ROOT_Y) * H, (X - P0x) * H);
   const prim = col(head.primary);
 
   // --- Neck: one variable-radius tube, no cylinders and no rings.
@@ -388,23 +399,24 @@ function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: Cre
   });
   // Opening: a rounded lip, a dark warm inner wall and a floor 0.025H below the tip. Not a flush black disc.
   const inner = col(mouthInnerColor(head.primary));
+  const oR = SEAHORSE_MOUTH_OPENING / 2; // opening radius
   const back = (d: number): [number, number] => [tipPt[0] - dir[0] * d, tipPt[1] - dir[1] * d];
   const cavA = back(0.002);
   const cavB = back(SEAHORSE_MOUTH_DEPTH);
   add({
     kind: 'tube', name: 'snout-inner', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: inner,
-    params: { radius: r4(0.0412 * H) }, radiusProfile: [{ t: 0, radius: r4(0.0412 * H) }, { t: 1, radius: r4(0.035 * H) }],
+    params: { radius: r4(oR * 1.08 * H) }, radiusProfile: [{ t: 0, radius: r4(oR * 1.08 * H) }, { t: 1, radius: r4(oR * H) }],
     points: [loc(cavA[0], cavA[1], 0), loc(...back((0.002 + SEAHORSE_MOUTH_DEPTH) / 2), 0), loc(cavB[0], cavB[1], 0)], ...head3,
   });
   const floor = back(SEAHORSE_MOUTH_DEPTH + 0.003);
   add({
     kind: 'cylinder', name: 'snout-floor', position: loc(floor[0], floor[1], 0), scale: v3(1, 1, 1), rotation: v3(Math.PI / 2 + mt, 0, 0), color: inner,
-    params: { radiusTop: r4(0.0352 * H), radiusBottom: r4(0.0352 * H), height: r4(0.006 * H) }, ...head3,
+    params: { radiusTop: r4(oR * H), radiusBottom: r4(oR * H), height: r4(0.006 * H) }, ...head3,
   });
   const lip = back(0.004);
   add({
     kind: 'torus', name: 'snout-lip', position: loc(lip[0], lip[1], 0), scale: v3(1, 1, 1), rotation: v3(mt, 0, 0), color: prim,
-    params: { radius: r4(0.0378 * H), tube: r4(0.005 * H) }, ...head3,
+    params: { radius: r4((oR + SEAHORSE_LIP_TUBE) * H), tube: r4(SEAHORSE_LIP_TUBE * H) }, ...head3,
   });
 
   // --- Crown: four tapered supports (thick base buried in the skull) ending in tip spheres, vertex to occiput.
@@ -553,6 +565,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
+    pivot[2] = SEAHORSE_NECK[0]![0] * SEAHORSE_HEIGHT_PER_BODY * H; // L52: the group origin is the neck root P0, which is now ahead of the body centre
   } else {
     const cb = Math.cos(bt);
     const sb = Math.sin(bt);

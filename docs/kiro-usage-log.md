@@ -257,3 +257,18 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `npm test` passes in the sandbox (194 of 194; was 187 on `main`). `npm ci` is blocked in the sandbox (403 from the registry), so `tsc`, `npm run build` and the real render were not run: the look was only checked through numbers and a rough ASCII side projection of the description, not a three.js render. These are merge-side.
 
+
+## L52: seahorse head blind-read improvements (design v2.13)
+
+**Why**: The L51 render, shown without the species name to a fresh GPT conversation, returned the seahorse as the first candidate ("strong") for the first time (head 78 points, whole body 61 points). The reader named five reasons it could not be called at a glance. This task fixes only those five, in the Syngnathidae builder (`feat/l52-seahorse-blindread-v2-13`, from `main`).
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.13, tasks.md 9.28, README test count):
+- Mouth: tip radius 0.0425H to 0.036H, opening diameter 0.050H to 0.038H, lip tube 0.005H to 0.0035H, opening colour brighter (lightness midway between head shade and the old darker tone).
+- Crown: tip spheres 0.8x, support tips thinner, protrusion 0.035 to 0.055H, burial 0.025H to 0.04H; count and layout kept.
+- Skull (0.185, 0.128, 0.120)H, cheek x0.92 and centre Y 0.735H.
+- Neck control points P0 to P3 forward by 0.07, 0.06, 0.04, 0.02H; pivot z follows P0 so the wilt droop still turns about the neck root.
+- Whole head and neck assembly 1.10x about P0.
+
+**Deviations from the brief**: (a) crown tips 0 and 2 moved slightly (0.15, 0.965) to (0.152, 0.973) and (-0.047, 0.91) to (-0.058, 0.916), because with the new skull the original centres were only 0.030H and 0.0255H off the surface, below the requested 0.035 to 0.055H; (b) support tip radii lowered to 0.013 to 0.015H so the 0.8x spheres stay larger than their supports; (c) the crown top rises to about 1.045H, so `framing.height` grows about 4.5% (accepted as a small change); (d) burial of 0.04H is measured along the support axis; to the nearest skull point it is 0.037 to 0.040H.
+
+**Verification status**: `npm test` passes in the sandbox (196 of 196; was 194). `tsc`, build and the real render were not run here (no `node_modules`), so the visual result is unverified and merge-side.
