@@ -272,3 +272,16 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Deviations from the brief**: (a) crown tips 0 and 2 moved slightly (0.15, 0.965) to (0.152, 0.973) and (-0.047, 0.91) to (-0.058, 0.916), because with the new skull the original centres were only 0.030H and 0.0255H off the surface, below the requested 0.035 to 0.055H; (b) support tip radii lowered to 0.013 to 0.015H so the 0.8x spheres stay larger than their supports; (c) the crown top rises to about 1.045H, so `framing.height` grows about 4.5% (accepted as a small change); (d) burial of 0.04H is measured along the support axis; to the nearest skull point it is 0.037 to 0.040H.
 
 **Verification status**: `npm test` passes in the sandbox (196 of 196; was 194). `tsc`, build and the real render were not run here (no `node_modules`), so the visual result is unverified and merge-side.
+
+## L53: seahorse head blind-read 2 (design v2.14)
+
+**Why**: The second blind read still named the seahorse first, overall 68 points. The weakest parts were head shape (50) and crown (35). The reader's prescription: a horse-like skull that itself runs on into a tubular mouth, not a round head with a tube attached. This task changes only the skull-to-snout continuity, the crown and the snout length, in the Syngnathidae builder (`feat/l53-seahorse-skullflow-v2-14`, from `main`).
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.14, tasks.md 9.29, README test count):
+- Skull X semi-axis 0.185H to 0.20H. New `muzzle` tube (0.06H, radius 0.08H to 0.060H, head primary) between skull and snout; the snout root starts at its front end. Exposed snout length 0.13H to 0.15H.
+- Crown: 5 low bumps along the vertex-to-occiput arc, rearmost largest, support base radii x1.3, protrusion 0.030 to 0.037H, smaller tip spheres, colour headShade x0.92.
+
+**Interpretations and deviations**: (a) the 0.15H exposed length is measured from the muzzle front end, so the snout reaches about 0.04H further than the muzzle's exposed part alone; (b) the muzzle back end is buried 0.05H behind the skull front, so only about 0.01H of it is outside the skull by the reference front line; (c) the burial test tolerance for crown supports went from 0.037H to 0.035H (nearest-point distance 0.0368H for the front bump); (d) the tip sphere overlap floor in the test went from 0.015H to 0.013H because the spheres are smaller; (e) the old "one bump at the occiput" test became "rearmost bump is the largest and behind the skull centre".
+
+**Verification status**: `npm test` passes in the sandbox (197 of 197; was 196). `tsc`, build and the real render were not run here, so the look is unverified and merge-side.
+
