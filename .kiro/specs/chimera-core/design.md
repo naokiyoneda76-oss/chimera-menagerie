@@ -310,11 +310,11 @@ function loadSnapshot(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHO
 
 Implements Contract 2:
 1. Import the four bundled JSON files from `'../data/snapshots/'` as JSON modules (Vite bundles them into the built JS).
-2. Extract the city's weather slice: `weatherData.cities[city.id]` (throws if missing).
+2. Extract the city's weather slice: `weatherData.cities[city.id]` (if the key is missing, that feed alone is substituted per step 7 — loadSnapshot does not throw for a missing or invalid slice).
 3. Extract the shared seismic slice: entire `seismic.json`.
-4. Extract the species slice: `speciesData.find(r => r.canonicalName === city.speciesName)` (throws if no match).
+4. Extract the species slice: `speciesData.find(r => r.canonicalName === city.speciesName)` (if there is no match, that feed alone is substituted per step 7).
 5. Validate ONLY the normalized schema (never run live normalizers on bundle data).
-6. Build `FeedSlices`: each slice has `source: 'snapshot'`, `referenceTimeUtc` from the slice's own recorded timestamp (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `manifestFetchedAtUtc`).
+6. Build `FeedSlices`: each slice has `source: 'snapshot'`, `referenceTimeUtc` from the slice's own recorded timestamp (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `speciesValues.resolvedAtUtc`).
 7. If any slice is missing/invalid, substitute the emergency constant for that feed with `source: 'emergency'` and `referenceTimeUtc: new Date().toISOString()`.
 
 **care/state.ts**:
@@ -339,7 +339,7 @@ async function executeFeed(city: CityPreset): Promise<FeedResult>;
 3. Call `generateCreature(slices, city)` → model.
 4. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`, where `manifestFetchedAtUtc` comes from the `loadSnapshot` return value. The renderer will apply wilt.
 
-Final rescue: if `loadSnapshot` throws, build slices from `EMERGENCY_FEED_VALUES` with `source: 'emergency'`, evaluate as `'emergency'`, generate and return.
+Final rescue: `loadSnapshot` substitutes per-feed for missing or invalid slices and throws ONLY if the bundle itself is structurally unusable (not an object carrying the four documents). Only in that case does displayFromSnapshot build all three slices from `EMERGENCY_FEED_VALUES` with `source: 'emergency'`, evaluate as `'emergency'`, generate and return.
 
 **executeFeed** (the Feed action, the ONLY live-fetch path):
 1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName)])`.
@@ -415,11 +415,11 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
    ```
    Vite bundles these into the built JS; after the page has loaded, no network request is needed. These imports form the default `bundle` argument; tests pass fixture imports instead (see the signature in the care/ section).
 
-2. Extract the city's weather slice: `weatherData.cities[city.id]` (throws if key is missing).
+2. Extract the city's weather slice: `weatherData.cities[city.id]` (if the key is missing, that feed alone is substituted per step 7 below — loadSnapshot does not throw for a missing or invalid slice).
 
 3. Extract the shared seismic slice: entire `seismicData` (applies to all cities).
 
-4. Extract the species slice: `speciesData.find(record => record.canonicalName === city.speciesName)` (throws if no match).
+4. Extract the species slice: `speciesData.find(record => record.canonicalName === city.speciesName)` (if there is no match, that feed alone is substituted per step 7 below).
 
 5. Validate ONLY the normalized schema per Contract 2 (never run the live-API normalizers on bundle data):
    - **WeatherValues**: required fields `temperatureC`, `humidityPct`, `weatherCode`, `windSpeedKmh`, `windDirectionDeg`, `precipitationMm`, `observedAtUtc` (all present and correctly typed).
