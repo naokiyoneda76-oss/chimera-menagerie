@@ -14,7 +14,11 @@
     "check:care-loop-recovery": "node --test src/care/recovery.test.ts",
     "check:hooks": "npm run check:mcp-contracts && npm run check:city-snapshot-coverage && npm run check:creature-svg && npm run check:care-loop-recovery"
   },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
   "devDependencies": {
+    "@types/three": "^0.180.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.0"
   }

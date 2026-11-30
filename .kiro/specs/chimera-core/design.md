@@ -26,11 +26,15 @@ app/src/
 │   ├── weather.ts         # fetchWeather(city) + normalizeWeather(response)
 │   ├── seismic.ts         # fetchSeismic() + normalizeSeismic(response)
 │   └── species.ts         # resolveSpecies(scientificName, nowProvider) + normalizeSpecies(response)
+├── ui/
+│   └── creature-view.ts   # detectWebGL, chooseRenderer, mountCreature (dynamic import of three-renderer, SVG fallback)
 ├── creature/
 │   ├── seed.ts            # deriveWeatherSeed / deriveSeismicSeed / deriveSpeciesSeed (one independent seed per feed) + mulberry32 PRNG
 │   └── generate.ts        # generateCreature(values, city) → CreatureModel
 ├── render/
-│   ├── svg.ts             # renderSvg(model, health) → SVG string with wilt applied
+│   ├── scene3d.ts         # buildScene(model, health) → pure, JSON-able scene description (no three, no DOM)
+│   ├── three-renderer.ts  # mountThreeCreature(container, model, health): the only importer of 'three'
+│   ├── svg.ts             # renderSvg(model, health) → SVG string; fallback when WebGL is unavailable
 │   └── label.ts           # renderSpecimenLabel(result) → HTML fragment
 └── care/
     ├── snapshot.ts        # pure loader: loadSnapshot(city, bundle, nowUtc) takes the bundle and the clock as arguments (imports no JSON, reads no clock)
@@ -272,9 +276,20 @@ Per-part responsibility (Contract 3):
 - **Per-part palettes (Contract 3)**: palettes are per-part, not one shared palette. Body, limbs and pattern colors are derived from the weather seed (body plan and mood select within the weather palette); head colors are tones derived from the species seed; aura colors derive from the seismic seed. The only elements shared across parts are line style and rendering language.
 - **Health state** (computed separately) → saturation, droop shape changes, aura visibility, animation on/off — ALL applied by the renderer from the health state alone; `generateCreature` does not model wilt and takes no health input.
 
-Determinism guarantee: identical (feed values, city identity) → identical `CreatureModel`; byte-identical SVG is guaranteed only under identical (feed values, city identity, health state, render conditions). No `Math.random()` anywhere.
+Determinism guarantee: identical (feed values, city identity) → identical `CreatureModel`; identical `(model, health)` → identical scene description from `buildScene` (deep-equal, JSON round-trip safe). Byte-identical SVG applies to the fallback renderer only (`render/svg.ts`, identical model and health). No `Math.random()` anywhere.
 
-### render/ (SVG and Label)
+### render/ (3D scene, SVG fallback and Label)
+
+**render/scene3d.ts**: `buildScene(model: CreatureModel, health: HealthState): SceneDescription` is pure and returns plain JSON-able parts (kind, name, position, scale, rotation, color `#rrggbb`, opacity, extra params). It imports neither `three` nor DOM globals, uses no `Math.random` and no clock. Composition is whole-first: a body sphere on the ground (scale from bulk and posture factors, tilted by the posture angle), a head sphere embedded about 22% into the top of the body, a collar torus at the junction, glossy eyes, and a head variant by `headFamily` (Syngnathidae: tubular snout and crest; Mammalia: ears; Aves: beak; every other family and unknown strings: head and eyes only). Limbs follow `model.limbs`. The aura is rendered as torus rings (plus an outer halo ring when `hasHalo`).
+
+**render/three-renderer.ts**: the only module that imports `three`; it is loaded by `ui/creature-view.ts` through dynamic `import()`. `mountThreeCreature` turns the scene description into meshes, with background `#14261b`, ground `#1a3020` receiving shadows, a hemisphere light, a shadow-casting directional light and a rim light. The canvas has `role="img"`, and its `aria-label` is set with `setAttribute` (never through HTML). Animation: breathing by mood period (fresh only) and a tiny tremor from the aura tremor amplitude (fresh with aura only). Both are disabled under `prefers-reduced-motion: reduce`, in which case a single static frame is drawn. `dispose` cancels the frame loop and releases geometries, materials and the renderer.
+
+**ui/creature-view.ts**: `detectWebGL` and `chooseRenderer` decide between `'three'` and `'svg'`; `mountCreature` falls back to `renderSvg` when WebGL is missing, the import fails or construction throws.
+
+**render/svg.ts** is kept as the WebGL-unavailable fallback and keeps the rules below. The REQ-9.2 posture rule holds in both renderers: fresh renders the natural posture as-is, and wilt is applied on top.
+
+**3D wilt rules** (health !== 'fresh'): whole creature scaleY 0.93, head tilted forward 0.18 rad and sunk slightly, eyes scaleY 0.35, every colour lerped toward gray by 0.45 then brightness x0.82, no aura, no breathing, tremor 0.
+
 
 **render/svg.ts**:
 ```typescript
@@ -406,9 +421,9 @@ Malformed payload = failure: the normalizers validate required fields and throw 
 **Common path after slices are resolved**:
 - `FeedSlices` → `evaluateHealth(slices, now)` → `HealthState`
 - `FeedSlices` + `city` → `generateCreature(slices, city)` → `CreatureModel`
-- `model` + `health` → `renderSvg(model, health)` → SVG string (wilt applied by renderer)
+- `model` + `health` → `mountCreature` → three.js canvas (wilt applied by `buildScene`), or `renderSvg(model, health)` → SVG string when WebGL is unavailable
 - `result` → `renderSpecimenLabel(result)` → HTML label
-- `main.ts` injects SVG and label into DOM, updates data-age indicator. Ages are computed from the `evaluatedAtUtc` carried by the controller's `onUpdate` notification (the same instant used for that update's health evaluation), never from a separately read clock.
+- `main.ts` mounts the creature view (canvas or fallback SVG) and injects the label into DOM, updates data-age indicator. Ages are computed from the `evaluatedAtUtc` carried by the controller's `onUpdate` notification (the same instant used for that update's health evaluation), never from a separately read clock.
 
 **Re-evaluation (periodic, no network)**:
 - `reevaluate(current, now)` recomputes health from displayed slices' reference times. The candidate health passes Contract 1's monotonic guard (it can only stay the same or get worse, never improve). If health worsens, returns a new `FeedResult` with the SAME `CreatureModel` and only `health` updated (no creature regeneration; the renderer applies wilt from the health state). If unchanged, returns `current` (data-age indicator text still refreshes). The timer and the visibility handler live in the care controller, and both are suspended while a Feed is in progress (Contract 1).
@@ -504,7 +519,7 @@ The quantized values are combined using FNV-1a hash to produce a single u32 seed
 
 ## Rendering
 
-**render/svg.ts** renders `CreatureModel` + `HealthState` to inline SVG.
+**render/scene3d.ts** + **render/three-renderer.ts** render `CreatureModel` + `HealthState` as a three.js 3D scene. **render/svg.ts** renders the same inputs to inline SVG and serves as the fallback when WebGL is unavailable.
 
 **Visual elements**:
 - Stitch seams at part joins (dashed seam lines or patch edges where body, head, aura, and limbs connect).
@@ -586,7 +601,7 @@ Emergency slices are always labeled as "built-in placeholder data" in the specim
 
 The implementation must satisfy these properties (verified by the hooks and testable by inspection):
 
-**(a) Determinism**: Identical `(slices: FeedSlices, city: CityPreset)` inputs to `generateCreature` → byte-identical `CreatureModel` → byte-identical SVG (when rendered with the same `HealthState`). No `Math.random()` anywhere in generation.
+**(a) Determinism**: Identical `(slices: FeedSlices, city: CityPreset)` inputs to `generateCreature` → byte-identical `CreatureModel` → identical scene description (with the same `HealthState`); byte-identical SVG for the fallback renderer. No `Math.random()` anywhere in generation.
 
 **(b) Per-part independence**: Changing one feed's values leaves the other feeds' parts byte-identical. Example: changing only `slices.weather.values` leaves `model.aura` and `model.headFamily` / `model.displayName` byte-identical. This is the Contract 3 guarantee that each part is generated ONLY from its own feed's values — the quantized seed derived from them and that feed's categorical fields — per Contract 3.
 
@@ -624,11 +639,11 @@ Mapping each requirement from `requirements.md` to the design section(s) that re
 | REQ-3 (Seismic Mapping to Aura and Tremor) | Seed derivation and generation (seismic seed quantization), creature/generate.ts (aura size, colorHeat, halo, tremorAmplitude from seismic seed), Correctness properties (d) |
 | REQ-4 (Species Mapping to Head Silhouette and Name) | Seed derivation and generation (species seed, head family fallback chain, display name), creature/generate.ts (headFamily, displayName), Correctness properties (e) |
 | REQ-5 (Determinism and Per-Part Independence) | Seed derivation and generation (quantization rules, integrated seed), creature/generate.ts (pure function), Correctness properties (a, b) |
-| REQ-6 (Rendering as Generated SVG and Single Creature) | render/svg.ts (inline SVG, no external assets, no canvas), Architecture (types.ts CreatureModel, one creature at a time) |
+| REQ-6 (Rendering as Generated SVG and Single Creature) | render/scene3d.ts + render/three-renderer.ts (3D canvas), render/svg.ts (inline SVG fallback, no external assets), Architecture (types.ts CreatureModel, one creature at a time) |
 | REQ-7 (Per-Part Provenance and Specimen Label) | render/label.ts (`renderSpecimenLabel`), Rendering (specimen label content, source states, reference-time kinds, bundle recording date, emergency placeholder note) |
 | REQ-8 (Feed Action) | care/feed.ts (`executeFeed`), feeds/ (fetch and normalize functions), Data Flow (executeFeed entry point) |
 | REQ-9 (Health State and Recovery) | care/state.ts (`evaluateHealth`, `reevaluate`), Health Evaluation (Contract 1 decision table, reference-time definitions, re-evaluation without network access), types.ts (reference time semantics) |
-| REQ-10 (Wilted Rendering) | render/svg.ts (wilt shape changes), Rendering (wilt rendering responsibility per Contract 3), Correctness properties (health state drives saturation, posture, droop, aura visibility, idle animation) |
+| REQ-10 (Wilted Rendering) | render/scene3d.ts and render/svg.ts (wilt shape changes), Rendering (wilt rendering responsibility per Contract 3), Correctness properties (health state drives saturation, posture, droop, aura visibility, idle animation) |
 | REQ-11 (Snapshot Fallback) | care/snapshot.ts (`loadSnapshot`), care/feed.ts (`executeFeed` per-feed fallback), Emergency constants (EMERGENCY_FEED_VALUES), Snapshot Loading (bundle format, validation, emergency substitution), Correctness properties (f) |
 | REQ-12 (Periodic Re-evaluation) | care/state.ts (`reevaluate`), Health Evaluation (re-evaluation rules), Data Flow (re-evaluation path) |
 | REQ-13 (Fetch Robustness) | feeds/ (8-second timeout, payload validation), care/feed.ts (race guard: monotonic request sequence), Error handling (fetch failures, snapshot validation failures) |

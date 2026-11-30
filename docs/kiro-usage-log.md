@@ -80,3 +80,15 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 ### Check results at time of writing
 `npm run check:hooks` passes; `npm test` in `app/` (120 tests), `mcp/tests/contract.test.ts` and `scripts/refresh-snapshot-bundle.test.ts` pass.
+
+## Switch to three.js whole-first 3D rendering
+
+**Why**: A spike compared part-by-part SVG drawing with a whole-first three.js composition (body sphere, head embedded in the body, collar, aura rings). The whole-first 3D version was clearly more cohesive, so it was adopted.
+
+**Scope**: Only creature drawing changed. The care loop, specimen label, copy and fixture are untouched. `app/src/render/scene3d.ts` (`buildScene`) is a pure scene description. `app/src/render/three-renderer.ts` is the only importer of `three` (`mountThreeCreature`). `app/src/ui/creature-view.ts` provides `detectWebGL`, `chooseRenderer` and `mountCreature`, and `main.ts` calls `mountCreature`.
+
+**Fallback**: `render/svg.ts` is kept and used through `renderSvg` when WebGL is unavailable or the 3D module fails to load or mount. The `check:creature-svg` check still guards it.
+
+**Determinism**: identical (model, health) gives an identical scene description. Byte-identical SVG applies to the fallback only.
+
+**Verification status**: `three` could not be installed in the sandbox (no network), so `three-renderer.ts` was written against the three 0.180 API and not compiled there. `three` and `@types/three` are declared in `app/package.json`, and `package-lock.json` must be regenerated and the final build (`npm run build`) verified on the merge side.
