@@ -80,7 +80,26 @@ interface SpeciesValues {
   family: string | null;
   phylum: string | null;
   genus: string | null;
-  resolvedAtUtc: string | null; // instant of the species/match resolution; null only for the emergency constant
+  resolvedAtUtc: string; // instant of the species/match resolution (non-null)
+}
+
+// Intermediate type produced by normalizeSpecies (never reads a clock); same fields as SpeciesValues, resolvedAtUtc not yet stamped
+interface SpeciesDraft {
+  scientificName: string;
+  canonicalName: string;
+  usageKey: number;
+  matchType: string;
+  klass: string | null;
+  family: string | null;
+  phylum: string | null;
+  genus: string | null;
+  resolvedAtUtc: string | null;
+}
+
+// The built-in emergency species constant (never resolved)
+interface EmergencySpeciesValues {
+  resolvedAtUtc: null;
+  // all other fields are the emergency constants
 }
 
 // Feed slice wrapper with source and reference time
@@ -94,7 +113,7 @@ interface FeedSlice<T> {
 interface FeedSlices {
   weather: FeedSlice<WeatherValues>;
   seismic: FeedSlice<SeismicValues>;
-  species: FeedSlice<SpeciesValues>;
+  species: FeedSlice<SpeciesValues | EmergencySpeciesValues>;
 }
 
 // Snapshot bundle (Contract 2): the four parsed snapshot JSON documents
@@ -214,7 +233,7 @@ Normalization rules:
 ```typescript
 async function resolveSpecies(scientificName: string, nowProvider: () => string): Promise<SpeciesValues>;
 // Replaces the normalized record's resolvedAtUtc (null) with nowProvider() called at the moment its own fetch settles, before returning (Contract 1 interface rule).
-function normalizeSpecies(response: any): SpeciesValues;
+function normalizeSpecies(response: any): SpeciesDraft;
 ```
 
 Normalization rules:
@@ -229,7 +248,7 @@ Normalization rules:
 ```typescript
 function deriveWeatherSeed(weather: WeatherValues): number;
 function deriveSeismicSeed(seismic: SeismicValues): number;
-function deriveSpeciesSeed(species: SpeciesValues): number;
+function deriveSpeciesSeed(species: SpeciesValues | EmergencySpeciesValues): number;
 function mulberry32(seed: number): () => number; // Seeded PRNG
 ```
 
@@ -310,7 +329,7 @@ Displays:
 
 **care/constants.ts**:
 ```typescript
-export const EMERGENCY_FEED_VALUES: { weather: WeatherValues; seismic: SeismicValues; species: SpeciesValues };
+export const EMERGENCY_FEED_VALUES: { weather: WeatherValues; seismic: SeismicValues; species: EmergencySpeciesValues };
 ```
 
 Hard-coded plausible values used when a snapshot slice is missing/invalid. Guarantees the creature area is never blank.
@@ -538,7 +557,7 @@ WHEN `health === 'fresh'`:
 {
   temperatureC: 15,
   humidityPct: 50,
-  weatherCode: 1, // clear
+  weatherCode: 1, // cloud (per Contract 2's table)
   windSpeedKmh: 5, // calm
   windDirectionDeg: 0, // north
   precipitationMm: 0, // none
@@ -556,7 +575,7 @@ WHEN `health === 'fresh'`:
 }
 ```
 
-**SpeciesValues** (emergency):
+**EmergencySpeciesValues** (emergency):
 ```typescript
 {
   scientificName: 'Felis catus',

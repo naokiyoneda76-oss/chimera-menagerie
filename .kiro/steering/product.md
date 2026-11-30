@@ -26,7 +26,7 @@ One line: "This creature is alive because the planet is."
 
 ## Who it is for, and the daily ritual
 
-The intended user is anyone who glances at the planet's state once a day. The creature is a living almanac: each morning it is born wilted from the latest recorded snapshot of the real Earth (weather, seismic activity, species data), and feeding it live data is a small daily care ritual. Because the inputs are the real planet's data, no two days produce the same creature, and a day when the Earth is stormy or a feed is down is visibly a different day.
+The intended user is anyone who glances at the planet's state once a day. The creature is a living almanac: it is born wilted from the recorded snapshot of the real Earth (weather, seismic activity, species data), and feeding it live data is a small daily care ritual. The creature is generated deterministically from the day's real data, so it reflects the day as it actually was: stormy days, quiet days and outage days look different, and similar days may honestly produce similar creatures. The snapshot the creature is born from is the recording bundled with the current release of the app, refreshed whenever a new bundle is generated and shipped, not automatically every morning.
 
 ## The judge's 90 seconds
 
@@ -35,7 +35,7 @@ The intended first-run experience, using only the mechanics described above:
 2. One press of Feed.
 3. The creature revives in color, posture and motion as fresh live data arrives.
 4. The source/freshness display shows where each part came from.
-5. The test clock (in the demo build) fast-forwards 30 minutes to show the wilt, and a second Feed revives it again.
+5. The test clock (in the demo build) fast-forwards 31 minutes (past the 30-minute boundary) to show the wilt, and a second Feed revives it again. The demo build uses stubbed feed responses and the test clock for this walkthrough.
 
 ## Out of scope
 These are explicitly cut for the 3-day plan:
