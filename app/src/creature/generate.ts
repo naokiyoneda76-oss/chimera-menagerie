@@ -14,6 +14,23 @@ import {
   quantizeSeismic,
   quantizeWeather,
 } from './seed.ts';
+import {
+  APPENDAGE_HUE_DEG,
+  APPENDAGE_LIGHTNESS_DELTA,
+  BODY_BASE_HSL,
+  CORAL_HSL,
+  HEAD_HUE_LEAN_DEG,
+  HEAD_HUE_SEED_DEG,
+  HEAD_LIGHTNESS_DELTA,
+  HEAD_SATURATION_DELTA,
+  HEAT_FULL_C,
+  HEAT_PULL_MAX,
+  HEAT_START_C,
+  LIGHT_PART_LIGHTNESS_DELTA,
+  LIGHT_PART_SATURATION_DELTA,
+  RAVEN_HSL,
+  type Hsl,
+} from './color-rules.ts';
 
 type Palette = { primary: string; secondary: string; accent: string };
 
@@ -49,7 +66,7 @@ function makePalette(baseHue: number, sat: number, light: number, rng: () => num
   };
 }
 
-// --- Weather seed: body plan, bulk, posture, mood, limbs, pattern, body palette ---
+// --- Weather seed: body plan, bulk, posture, mood, limbs, pattern, body palette (fixed base per plan, heat pull) ---
 
 const BODY_PLAN: Record<BodyPlanClass, CreatureModel['bodyPlan']> = {
   clear: 'smooth',
@@ -60,18 +77,20 @@ const BODY_PLAN: Record<BodyPlanClass, CreatureModel['bodyPlan']> = {
   thunderstorm: 'jagged',
 };
 
-const BODY_HUE: Record<CreatureModel['bodyPlan'], number> = {
-  smooth: 45,
-  puffy: 200,
-  blurred: 150,
-  droplet: 215,
-  crystalline: 185,
-  jagged: 275,
-};
-
 type WeatherPart = Pick<CreatureModel, 'bodyPlan' | 'bulk' | 'posture' | 'postureTiltDeg' | 'mood' | 'limbs' | 'pattern'> & {
   palette: Palette;
+  bodyHsl: Hsl; // the body colour after the heat pull; the parent of the head colours
 };
+
+// Share (0 to HEAT_PULL_MAX) by which the body colour is pulled toward coral. Integer temperature, so it is deterministic.
+export function heatPull(temperatureC: number): number {
+  return HEAT_PULL_MAX * clamp((temperatureC - HEAT_START_C) / (HEAT_FULL_C - HEAT_START_C), 0, 1);
+}
+
+function towardCoral(base: Hsl, k: number): Hsl {
+  const dh = ((CORAL_HSL[0] - base[0] + 540) % 360) - 180; // shortest signed hue distance
+  return [(base[0] + dh * k + 360) % 360, base[1] + (CORAL_HSL[1] - base[1]) * k, base[2] + (CORAL_HSL[2] - base[2]) * k];
+}
 
 function weatherPart(w: WeatherValues): WeatherPart {
   const q = quantizeWeather(w);
@@ -107,9 +126,15 @@ function weatherPart(w: WeatherValues): WeatherPart {
 
   const pattern = q.precipBucket === 0 ? 'plain' : q.precipBucket === 1 ? 'speckles' : 'stripes';
 
-  const moodShift = { bright: [15, 8], calm: [0, 0], gloomy: [-10, -12], electric: [20, 0] }[mood];
-  const palette = makePalette(BODY_HUE[bodyPlan], 55 + moodShift[0], 52 + moodShift[1], rng);
-  return { bodyPlan, bulk, posture, postureTiltDeg, mood, limbs, pattern, palette };
+  // L69: the body colour is the fixed base of its body plan, pulled toward coral when hot. Mood no longer shifts saturation or lightness.
+  const bodyHsl = towardCoral(BODY_BASE_HSL[bodyPlan], heatPull(q.temperatureC));
+  const [bh, bs, bl] = bodyHsl;
+  const palette: Palette = {
+    primary: hsl(bh, bs, bl),
+    secondary: hsl(bh + APPENDAGE_HUE_DEG, bs, bl - APPENDAGE_LIGHTNESS_DELTA), // legs
+    accent: hsl(bh - APPENDAGE_HUE_DEG, bs, bl + APPENDAGE_LIGHTNESS_DELTA), // wings and sails
+  };
+  return { bodyPlan, bulk, posture, postureTiltDeg, mood, limbs, pattern, palette, bodyHsl };
 }
 
 // --- Seismic seed: aura (size, heat, halo, tremor), aura palette ---
@@ -134,7 +159,7 @@ function seismicPart(s: SeismicValues): { aura: CreatureModel['aura']; palette: 
   };
 }
 
-// --- Species seed: head family, display name inputs, head palette ---
+// --- Species seed: head family, display name inputs; the head palette is derived from the body colour (L69) ---
 
 const present = (s: string | null): s is string => s !== null && s.trim() !== '';
 
@@ -156,26 +181,44 @@ function headFamilyOf(sp: SpeciesValues | EmergencySpeciesValues): string {
   return 'Generic';
 }
 
-function speciesPart(sp: SpeciesValues | EmergencySpeciesValues, cityLabel: string): {
+function speciesPart(sp: SpeciesValues | EmergencySpeciesValues, cityLabel: string, bodyHsl: Hsl): {
   headFamily: string;
   genus: string | null;
   displayName: string;
   palette: Palette;
 } {
   const rng = stream(deriveSpeciesSeed(sp), 'species');
-  const baseHue = Math.floor(rng() * 360);
+  const headFamily = headFamilyOf(sp);
+  const genus = present(sp.genus) ? sp.genus.trim() : null;
   return {
-    headFamily: headFamilyOf(sp),
-    genus: present(sp.genus) ? sp.genus.trim() : null,
+    headFamily,
+    genus,
     displayName: `${present(sp.genus) ? sp.genus : sp.canonicalName} ${cityLabel}`,
-    palette: makePalette(baseHue, 45, 58, rng),
+    palette: headFamily === 'Aves' && genus === 'Corvus' ? ravenPalette() : headPalette(bodyHsl, (rng() * 2 - 1) * HEAD_HUE_SEED_DEG),
   };
+}
+
+// Head colours from the body colour. The seed only gives hueMicro (within +-HEAD_HUE_SEED_DEG); everything else is fixed.
+function headPalette(body: Hsl, hueMicro: number): Palette {
+  const hh = body[0] + HEAD_HUE_LEAN_DEG + hueMicro;
+  const hs = body[1] + HEAD_SATURATION_DELTA;
+  const hl = body[2] + HEAD_LIGHTNESS_DELTA;
+  return {
+    primary: hsl(hh, hs, hl),
+    secondary: hsl(body[0] + APPENDAGE_HUE_DEG, body[1], body[2] - APPENDAGE_LIGHTNESS_DELTA), // ears, muzzle
+    accent: hsl(hh, hs + LIGHT_PART_SATURATION_DELTA, hl + LIGHT_PART_LIGHTNESS_DELTA), // light part (generic beak)
+  };
+}
+
+// Corvus keeps its dark blue-grey species colours; the weather colour shows on the body surface only.
+function ravenPalette(): Palette {
+  return { primary: hsl(...RAVEN_HSL.primary), secondary: hsl(...RAVEN_HSL.secondary), accent: hsl(...RAVEN_HSL.accent) };
 }
 
 export function generateCreature(slices: FeedSlices, city: CityPreset): CreatureModel {
   const weather = weatherPart(slices.weather.values);
   const seismic = seismicPart(slices.seismic.values);
-  const species = speciesPart(slices.species.values, city.label);
+  const species = speciesPart(slices.species.values, city.label, weather.bodyHsl);
   return {
     bodyPlan: weather.bodyPlan,
     bulk: weather.bulk,

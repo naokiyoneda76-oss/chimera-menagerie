@@ -1,6 +1,7 @@
 import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
+import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -340,6 +341,12 @@ export const SEAHORSE_PLATE_LIGHTNESS_DELTA = 0.05;
 export function neckPlateTone(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(1, l + SEAHORSE_PLATE_LIGHTNESS_DELTA));
+}
+// L69 (v2.30): light parts (owl facial disc and chest, bear and koala inner ear, bear muzzle) are the head primary with lightness
+// +16 points and saturation -15 points (rule ranges: +12 to +20 and -10 to -20). The octopus suckers keep headTint (species exception).
+export function lightPartTone(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, clamp01(s + LIGHT_PART_SATURATION_DELTA / 100), clamp01(l + LIGHT_PART_LIGHTNESS_DELTA / 100));
 }
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
 
@@ -1009,13 +1016,13 @@ function buildBearHead(add: AddPart, col: (hex: string) => string, head: Creatur
   const I = BEAR_INNER_EAR;
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, prim);
-    ell(`ear-inner-${nm}`, loc(side * E.x, E.y + I.lift, E.z + E.size[2] / 2 - I.thickness / 2 + I.forward), [I.diameter, I.diameter, I.thickness], col(headTint(head.primary)));
+    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, col(head.secondary));
+    ell(`ear-inner-${nm}`, loc(side * E.x, E.y + I.lift, E.z + E.size[2] / 2 - I.thickness / 2 + I.forward), [I.diameter, I.diameter, I.thickness], col(lightPartTone(head.secondary)));
   }
 
   // Muzzle (about twice the old size) with a separate dark nose on the front of its upper half.
   const Z = BEAR_MUZZLE;
-  ell('muzzle', loc(0, Z.y, Z.z), Z.size, col(headTint(head.primary)));
+  ell('muzzle', loc(0, Z.y, Z.z), Z.size, col(lightPartTone(head.primary)));
   const N = BEAR_NOSE;
   ell('nose', loc(0, N.y, N.z), N.size, col(bearNoseShade(head.primary)));
 
@@ -1091,11 +1098,11 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
   const E = KOALA_EAR;
   const I = KOALA_INNER_EAR;
   const fr = KOALA_FRINGE.diameter / 2;
-  const fringeColor = col(mixHex(head.primary, headTint(head.primary), 0.5));
+  const fringeColor = col(mixHex(head.secondary, lightPartTone(head.secondary), 0.5));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, prim);
-    ell(`ear-inner-${nm}`, loc(side * E.x, E.y, E.z + E.size[2] / 2 - I.size[2] / 2 + 0.004), I.size, col(headTint(head.primary)));
+    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, col(head.secondary));
+    ell(`ear-inner-${nm}`, loc(side * E.x, E.y, E.z + E.size[2] / 2 - I.size[2] / 2 + 0.004), I.size, col(lightPartTone(head.secondary)));
     for (let i = 0; i < KOALA_FRINGE.count; i++) {
       const a = ((i + 0.5) * 2 * Math.PI) / KOALA_FRINGE.count;
       ell(
@@ -1154,7 +1161,7 @@ function buildBearTail(add: AddPart, col: (hex: string) => string, body: Creatur
   const ring = Math.sqrt(1 - u * u);
   add({
     kind: 'sphere', name: 'tail', position: v3(0, bodyY + u * bodyScale[1], -ring * bodyScale[2]), scale: v3(1, 1, 1), rotation: v3(0, 0, 0),
-    color: col(headShade(body.primary)), params: { radius: r4((BEAR_TAIL.diameter / 2) * Hb) },
+    color: col(headShade(body.secondary)), params: { radius: r4((BEAR_TAIL.diameter / 2) * Hb) },
   });
 }
 
@@ -1203,7 +1210,7 @@ function buildOwlHead(add: AddPart, col: (hex: string) => string, head: Creature
     });
   };
   const prim = col(head.primary);
-  const tint = col(headTint(head.primary));
+  const tint = col(lightPartTone(head.primary));
   ell('head', loc(0, 0, 0), S, prim, v3(0, 0, 0), true);
 
   // Facial disc: two flat ellipsoids side by side, head tint; they overlap at the centre line into a heart-shaped base.
@@ -1436,14 +1443,14 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
 }
 
 // Folded wings: one flat teardrop-like ellipsoid on each body side, long axis nearly fore-aft, tip behind and below the body centre. Not part of the head
-// group and not a leg (legs come from the limbs). Colour: the body primary's darker shade.
-function buildRavenWings(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], Hc: number, bodyScale: Vec3, bodyY: number): void {
+// group and not a leg (legs come from the limbs). Colour: the species' dark blue-grey (head secondary, L69), not the weather colour.
+function buildRavenWings(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], Hc: number, bodyScale: Vec3, bodyY: number): void {
   const W = CORVUS_WING;
   for (const side of [-1, 1]) {
     add({
       kind: 'sphere', name: side < 0 ? 'folded-wing-left' : 'folded-wing-right',
       position: v3(side * bodyScale[0] * W.xFrac, bodyY + W.dy * Hc, W.z * Hc),
-      scale: v3(1, W.size[1] / W.size[0], W.size[2] / W.size[0]), rotation: v3(W.pitch, 0, -side * W.lean), color: col(headShade(body.primary)),
+      scale: v3(1, W.size[1] / W.size[0], W.size[2] / W.size[0]), rotation: v3(W.pitch, 0, -side * W.lean), color: col(head.secondary),
       params: { radius: r4((W.size[0] / 2) * Hc) },
     });
   }
@@ -1737,7 +1744,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     // L59 (v2.21): Corvus head rebuilt in units of H (derived from the body width); no neck tube, a thick connector bridges head and body.
     const Hc = (2 * sx) / CORVUS_BODY_WIDTH_PER_H;
     buildRavenHead(add, col, head, H, Hc, sx, sy, wilted, close);
-    buildRavenWings(add, col, body, Hc, bodyScale, bodyY);
+    buildRavenWings(add, col, head, Hc, bodyScale, bodyY);
   } else if (isButterfly(model)) {
     // L61 (v2.24): Insecta rebuilt in units of H (derived from the body width): four wings, a wide head fused with its cheeks, no neck part.
     const Hb = (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H;

@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -1514,7 +1514,7 @@ test('L57 bear: inner ears are 0.12H flat ellipsoids in front of each ear in a l
     near(f[0], 0.12, 0.002); near(f[1], 0.12, 0.002);
     assert.ok(f[2] < 0.04, 'flat');
     assert.ok(inn.position[2] > ear.position[2], 'in front of the ear centre');
-    assert.equal(inn.color, headTint(m.palettes.head.primary));
+    assert.equal(inn.color, lightPartTone(m.palettes.head.secondary));
     assert.ok(hsl(inn.color)[2] > hsl(m.palettes.head.primary)[2]);
   }
 });
@@ -1536,7 +1536,7 @@ test('L57 bear: muzzle is 0.27 x 0.21 x 0.18 H; the nose is a separate, darkest-
   assert.ok(hsl(nose.color)[2] <= 0.14 + 0.01, String(hsl(nose.color)));
   assert.notEqual(nose.color, mz.color);
   // L57b (v2.19): the muzzle is a light tint of the head primary, brighter than the skull.
-  assert.equal(mz.color, headTint(m.palettes.head.primary));
+  assert.equal(mz.color, lightPartTone(m.palettes.head.primary));
   assert.ok(hsl(mz.color)[2] > hsl(part(s.parts, 'head').color)[2]);
   // Generic Mammalia muzzle size is unchanged (radius 0.4 head radii).
   assert.equal(part(buildScene(withSpecies({ klass: 'Mammalia', family: 'Felidae', genus: 'Felis' }), 'fresh').parts, 'muzzle').scale[0], 1);
@@ -1589,14 +1589,14 @@ test('L57 bear: head is 0.60H wide, with no neck, overlapping the body by 0.175 
   assert.equal(BEAR_EAR.size[0], 0.2);
 });
 
-test('L57 bear: a small round tail (0.11H, body dark shade) sits half buried on the lower back', () => {
+test('L57 bear: a small round tail (0.11H, dark shade of the body appendage colour) sits half buried on the lower back', () => {
   const s = BEAR();
   const m = ursus();
   const t = part(s.parts, 'tail');
   assert.equal(t.group, undefined);
   assert.equal(t.kind, 'sphere');
   near(full(s, t)[0], 0.11, 0.002);
-  assert.equal(t.color, headShade(m.palettes.body.primary));
+  assert.equal(t.color, headShade(m.palettes.body.secondary));
   assert.ok(hsl(t.color)[2] < hsl(m.palettes.body.primary)[2]);
   const b = part(s.parts, 'body');
   assert.ok(t.position[2] < 0, 'behind');
@@ -1659,7 +1659,7 @@ test('L58 owl: two facial discs 0.32 x 0.31 x 0.13 H at +-0.135H, a light head t
     const f = owlFull(s, d);
     near(f[0], 0.32, 0.002); near(f[1], 0.31, 0.002); near(f[2], 0.13, 0.002);
     near(owlRel(s, d)[0], side * 0.135, 0.002);
-    assert.equal(d.color, headTint(m.palettes.head.primary));
+    assert.equal(d.color, lightPartTone(m.palettes.head.primary));
     assert.ok(hsl(d.color)[2] > hsl(sk.color)[2]);
     // No step: over the whole disc footprint the disc surface is at most 0.04H ahead of the skull surface (thin rim only); at the eye line it emerges by 0 to 0.02H.
     const S = OWL_SKULL.semi;
@@ -1795,7 +1795,7 @@ test('L58 owl: five flat chest feathers in a fan, head tint, in front over the h
   for (const p of fs) {
     assert.equal(p.kind, 'sphere');
     assert.equal(p.group, 'head');
-    assert.equal(p.color, headTint(m.palettes.head.primary));
+    assert.equal(p.color, lightPartTone(m.palettes.head.primary));
     const f = owlFull(s, p);
     assert.ok(f[2] < 0.5 * f[0], 'flat');
     const c = owlRel(s, p);
@@ -1965,7 +1965,7 @@ test('L59 raven: eyes are D 0.11H, centres +-0.16H (spacing 0.32H), layered whit
   near(rvRel(s, part(s.parts, 'eye-right'))[0] - rvRel(s, part(s.parts, 'eye-left'))[0], 0.32, 0.004);
 });
 
-test('L59 raven: two folded wings on the body sides, dark body shade, large and flat, tip behind and below the body centre, separate from the legs', () => {
+test('L59 raven: two folded wings on the body sides, dark blue-grey head secondary (L69), large and flat, tip behind and below the body centre, separate from the legs', () => {
   for (const h of ['fresh', 'stale'] as HealthState[]) {
     const s = RAVEN(h);
     const m = corvus();
@@ -1974,7 +1974,7 @@ test('L59 raven: two folded wings on the body sides, dark body shade, large and 
       const w = part(s.parts, side < 0 ? 'folded-wing-left' : 'folded-wing-right');
       assert.equal(w.group, undefined);
       assert.equal(w.kind, 'sphere');
-      assert.equal(w.color, h === 'fresh' ? headShade(m.palettes.body.primary) : wiltColor(headShade(m.palettes.body.primary)));
+      assert.equal(w.color, h === 'fresh' ? m.palettes.head.secondary : wiltColor(m.palettes.head.secondary));
       assert.ok(hsl(w.color)[2] < hsl(body.color)[2] || h !== 'fresh');
       assert.ok(Math.sign(w.position[0]) === side && Math.abs(w.position[0]) > 0.7 * body.scale[0], 'on the body side');
       const f = rvFull(s, w);
@@ -2079,7 +2079,7 @@ test('L60 koala: inner ear 0.23H x 0.25H in the lightest head tint on each ear f
     near(f[0], 0.23, 0.002); near(f[1], 0.25, 0.002);
     assert.ok(f[2] < 0.05, 'flat');
     assert.ok(inn.position[2] > ear.position[2], 'on the front of the ear');
-    assert.equal(inn.color, headTint(m.palettes.head.primary));
+    assert.equal(inn.color, lightPartTone(m.palettes.head.secondary));
     assert.ok(hsl(inn.color)[2] > hsl(m.palettes.head.primary)[2]);
     const fringe = s.parts.filter((p) => p.name.startsWith(`ear-fringe-${nm}-`));
     assert.equal(fringe.length, 8);
