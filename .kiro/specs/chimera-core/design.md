@@ -332,6 +332,8 @@ Implements Contract 2:
 6. Build `FeedSlices`: each slice has `source: 'snapshot'`, `referenceTimeUtc` from the slice's own recorded timestamp (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `speciesValues.resolvedAtUtc`).
 7. If any slice is missing/invalid, substitute the emergency constant for that feed with `source: 'emergency'` and `referenceTimeUtc` set to the `nowUtc` argument passed to loadSnapshot (the caller's evaluation instant) — the loader never reads the system clock.
 
+Validation follows Contract 2's validation ladder exactly (stages 0–3, defined in the Snapshot Loading section): the extraction steps above run only on documents that have passed their ladder stage — a stage-0 outer-shape failure returns all-emergency slices with `manifestFetchedAtUtc: null` before any extraction; per-document and per-record failures substitute only that feed or record; an invalid manifest `fetchedAtUtc` yields `manifestFetchedAtUtc: null` while otherwise-valid slices are kept.
+
 **care/state.ts**:
 ```typescript
 function evaluateHealth(slices: FeedSlices, nowUtc: string): HealthState;
