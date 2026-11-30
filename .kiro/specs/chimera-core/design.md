@@ -33,9 +33,9 @@ app/src/
 │   ├── svg.ts             # renderSvg(model, health) → SVG string with wilt applied
 │   └── label.ts           # renderSpecimenLabel(result) → HTML fragment
 └── care/
-    ├── snapshot.ts        # pure loader: loadSnapshot(city, bundle) takes the bundle as an argument (imports no JSON)
+    ├── snapshot.ts        # pure loader: loadSnapshot(city, bundle, nowUtc) takes the bundle and the clock as arguments (imports no JSON, reads no clock)
     ├── bundled-snapshot.ts # imports the four production snapshot JSON files and exports BUNDLED_SNAPSHOT_BUNDLE (wired in Phase 6)
-    ├── feed.ts            # displayFromSnapshot(city), executeFeed(city) → FeedResult
+    ├── feed.ts            # displayFromSnapshot(city, bundle, nowUtc), executeFeed(city, bundle, nowUtc) → FeedResult
     ├── state.ts           # evaluateHealth(slices, now) → HealthState, reevaluate(current, now)
     ├── controller.ts        # CareLoopController: owns the displayed FeedResult, the operation sequence counter,
     │                          # the 60-second timer, visibility re-evaluation, and the loading flag; emits updates via callback
@@ -315,7 +315,7 @@ Hard-coded plausible values used when a snapshot slice is missing/invalid. Guara
 
 **care/snapshot.ts**:
 ```typescript
-function loadSnapshot(city: CityPreset, bundle: SnapshotBundle): { slices: FeedSlices; manifestFetchedAtUtc: string | null };
+function loadSnapshot(city: CityPreset, bundle: SnapshotBundle, nowUtc: string): { slices: FeedSlices; manifestFetchedAtUtc: string | null };
 ```
 
 `SnapshotBundle` is `{ weather, seismic, species, manifest }` — the four parsed JSON documents. snapshot.ts imports NO JSON files and receives the bundle purely as an argument; the production bundle object is assembled by `care/bundled-snapshot.ts`. Tests import the fixture JSON files from '../data/snapshots-test/' and pass them explicitly as `bundle`. This parameter is the ONLY bundle-switching mechanism; there is no environment variable or path switch.
@@ -329,7 +329,7 @@ Implements Contract 2:
 4. Extract the species slice: `speciesData.find(r => r.canonicalName === city.speciesName)` (if there is no match, that feed alone is substituted per step 7).
 5. Validate ONLY the normalized schema (never run live normalizers on bundle data).
 6. Build `FeedSlices`: each slice has `source: 'snapshot'`, `referenceTimeUtc` from the slice's own recorded timestamp (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `speciesValues.resolvedAtUtc`).
-7. If any slice is missing/invalid, substitute the emergency constant for that feed with `source: 'emergency'` and `referenceTimeUtc: new Date().toISOString()`.
+7. If any slice is missing/invalid, substitute the emergency constant for that feed with `source: 'emergency'` and `referenceTimeUtc` set to the `nowUtc` argument passed to loadSnapshot (the caller's evaluation instant) — the loader never reads the system clock.
 
 **care/state.ts**:
 ```typescript
@@ -343,7 +343,7 @@ function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
 
 **care/controller.ts** (`CareLoopController`):
 
-- The controller is constructed with `{ bundle: SnapshotBundle, nowUtc: () => string }` and passes the bundle and the provider's current value into `displayFromSnapshot` / `executeFeed`.
+- The controller is constructed with `{ bundle: SnapshotBundle, nowUtc: () => string }` and passes the bundle and the provider's current value into `displayFromSnapshot` / `executeFeed`. For a Feed, the controller samples its now-provider at COMPLETION time — when the fetch has settled and the result is being constructed — and passes that instant as executeFeed's `nowUtc` (Contract 1: applied results are evaluated at completion time, never at click/start time). That instant becomes the update's `evaluatedAtUtc`.
 - The update callback signature is `onUpdate(result, { loading, evaluatedAtUtc })`, where `evaluatedAtUtc` is the exact instant used for that update's health evaluation. The UI computes all data ages from `evaluatedAtUtc`.
 - When a Feed settles (applied, superseded, or ended abnormally), the controller always clears that operation's loading flag.
 
@@ -354,7 +354,7 @@ async function executeFeed(city: CityPreset, bundle: SnapshotBundle, nowUtc: str
 ```
 
 **displayFromSnapshot** (initial load and city change):
-1. Call `loadSnapshot(city, bundle)` to get `{ slices, manifestFetchedAtUtc }`. The `bundle` parameter is how tests inject the Phase 4 fixture bundle; production callers pass the bundle from `care/bundled-snapshot.ts`.
+1. Call `loadSnapshot(city, bundle, nowUtc)` to get `{ slices, manifestFetchedAtUtc }`. The `bundle` parameter is how tests inject the Phase 4 fixture bundle; production callers pass the bundle from `care/bundled-snapshot.ts`.
 2. Call `evaluateHealth(slices, nowUtc)` using the passed `nowUtc` (not a locally read clock) → health state (always `'stale'` or `'emergency'` per Contract 1, since slices are from snapshot).
 3. Call `generateCreature(slices, city)` → model.
 4. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`, where `manifestFetchedAtUtc` comes from the `loadSnapshot` return value. The renderer will apply wilt.
@@ -365,10 +365,10 @@ No rescue branch is needed here: `loadSnapshot` is a total function (it never th
 1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName)])`.
 2. For each feed independently, resolve per Contract 1's partial-failure rule:
    - Fulfilled → build slice with `source: 'live'`, `referenceTimeUtc` from the fetch (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `values.resolvedAtUtc`, the instant that feed's own fetch completed, recorded by the feed layer when that fetch settled — not the completion time of the whole parallel batch).
-   - Rejected (network error, timeout, malformed payload) → load snapshot slice for that city/feed via `loadSnapshot(city, bundle)` and extract that feed's slice; if snapshot slice is missing/invalid, substitute the emergency constant with `source: 'emergency'`.
-2b. Call `loadSnapshot(city, bundle)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live). A bundle failure can never discard a successfully fetched live slice, because the loader is total and is used only for per-feed fallback slices and the manifest metadata.
+   - Rejected (network error, timeout, malformed payload) → load snapshot slice for that city/feed via `loadSnapshot(city, bundle, nowUtc)` and extract that feed's slice; if snapshot slice is missing/invalid, substitute the emergency constant with `source: 'emergency'`.
+2b. Call `loadSnapshot(city, bundle, nowUtc)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live). A bundle failure can never discard a successfully fetched live slice, because the loader is total and is used only for per-feed fallback slices and the manifest metadata.
 3. Merge the three resolved slices into `FeedSlices`.
-4. Call `evaluateHealth(slices, nowUtc)` using the passed `nowUtc` → health state.
+4. Call `evaluateHealth(slices, nowUtc)` using the passed `nowUtc` → health state. For a Feed, the controller samples its now-provider at COMPLETION time — when the fetch has settled and the result is being constructed — and passes that instant as executeFeed's `nowUtc` (Contract 1: applied results are evaluated at completion time, never at click/start time). That instant becomes the update's `evaluatedAtUtc`.
 5. Call `generateCreature(slices, city)` → model.
 6. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`. The renderer will apply wilt if `health !== 'fresh'`.
 
@@ -384,9 +384,9 @@ Malformed payload = failure: the normalizers validate required fields and throw 
 
 **Two entry points**:
 
-1. **displayFromSnapshot(city)**: Initial load and city change. No network access. Builds slices from the snapshot bundle (or emergency constants if snapshot is invalid). Evaluates health (always `'stale'` or `'emergency'`). Generates creature. Applies wilt via renderer. Returns `FeedResult`.
+1. **displayFromSnapshot(city, bundle, nowUtc)**: Initial load and city change. No network access. Builds slices from the snapshot bundle (or emergency constants if snapshot is invalid). Evaluates health (always `'stale'` or `'emergency'`). Generates creature. Applies wilt via renderer. Returns `FeedResult`.
 
-2. **executeFeed(city)**: The Feed action. The ONLY live-fetch path. Fetches three feeds in parallel. Resolves each feed per Contract 1 (live → snapshot slice → emergency constant). Evaluates health. Generates creature. Applies wilt if health is not fresh. Returns `FeedResult`.
+2. **executeFeed(city, bundle, nowUtc)**: The Feed action. The ONLY live-fetch path. Fetches three feeds in parallel. Resolves each feed per Contract 1 (live → snapshot slice → emergency constant). Evaluates health. Generates creature. Applies wilt if health is not fresh. Returns `FeedResult`.
 
 **Common path after slices are resolved**:
 - `FeedSlices` → `evaluateHealth(slices, now)` → `HealthState`
@@ -424,7 +424,7 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
 
 ## Snapshot Loading (Implements Contract 2)
 
-**care/snapshot.ts**: `loadSnapshot(city: CityPreset, bundle: SnapshotBundle): { slices: FeedSlices; manifestFetchedAtUtc: string | null }`
+**care/snapshot.ts**: `loadSnapshot(city: CityPreset, bundle: SnapshotBundle, nowUtc: string): { slices: FeedSlices; manifestFetchedAtUtc: string | null }`
 
 Total function: `loadSnapshot` never throws; a structurally unusable bundle yields all-emergency slices and `manifestFetchedAtUtc: null`.
 
@@ -439,7 +439,7 @@ Total function: `loadSnapshot` never throws; a structurally unusable bundle yiel
 5. Validate ONLY the normalized schema per Contract 2 (never run the live-API normalizers on bundle data):
    - **WeatherValues**: required fields `temperatureC`, `humidityPct`, `weatherCode`, `windSpeedKmh`, `windDirectionDeg`, `precipitationMm`, `observedAtUtc` (all present and correctly typed).
    - **SeismicValues**: required fields `eventCount`, `maxMagnitude`, `anyTsunami`, `generatedAtUtc`.
-   - **SpeciesValues**: required fields `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus`, `resolvedAtUtc` (nullable ranks are valid; `resolvedAtUtc` must be present — a record missing it fails validation and that feed is substituted per step 7).
+   - **SpeciesValues**: required fields `scientificName`, `canonicalName`, `usageKey`, `matchType`, `klass`, `family`, `phylum`, `genus`, `resolvedAtUtc` (nullable ranks are valid; `resolvedAtUtc` must be present — a record missing it fails validation and that feed is substituted per step 7). For records coming from a bundle, `resolvedAtUtc` must be a non-null string: null is valid ONLY in the built-in emergency constant, which is code, not bundle data; a bundle record with `resolvedAtUtc: null` fails validation and that feed is substituted per step 7).
 
 6. Build `FeedSlices`:
    - **Weather slice**: `{ values: weatherValues, source: 'snapshot', referenceTimeUtc: weatherValues.observedAtUtc }`
@@ -448,7 +448,7 @@ Total function: `loadSnapshot` never throws; a structurally unusable bundle yiel
 
 7. If any slice is missing or fails validation, replace it with the emergency constant for that feed:
    - `source: 'emergency'`
-   - `referenceTimeUtc: new Date().toISOString()` (the moment of substitution)
+   - `referenceTimeUtc`: the `nowUtc` argument passed to loadSnapshot (the caller's evaluation instant) — the loader never reads the system clock
    - `values` from `EMERGENCY_FEED_VALUES[feed]`
 
 8. Return `{ slices, manifestFetchedAtUtc: manifestData.fetchedAtUtc }`.
@@ -543,7 +543,7 @@ WHEN `health === 'fresh'`:
   windSpeedKmh: 5, // calm
   windDirectionDeg: 0, // north
   precipitationMm: 0, // none
-  observedAtUtc: '<set at substitution time>' // current instant as UTC ISO 8601
+  observedAtUtc: '<nowUtc>' // the nowUtc argument passed to loadSnapshot (the loader never reads the system clock)
 }
 ```
 
@@ -553,7 +553,7 @@ WHEN `health === 'fresh'`:
   eventCount: 0,
   maxMagnitude: null,
   anyTsunami: false,
-  generatedAtUtc: '<set at substitution time>' // current instant as UTC ISO 8601
+  generatedAtUtc: '<nowUtc>' // the nowUtc argument passed to loadSnapshot (the loader never reads the system clock)
 }
 ```
 
