@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -1461,4 +1461,149 @@ test('L56 tail: wilt colour rule applies, no head droop (not in the head group),
   assert.ok(Math.hypot(q[0] / body.scale[0], (q[1] - body.position[1]) / body.scale[1], q[2] / body.scale[2]) < 1);
   const other = buildScene({ ...base(), headFamily: 'Mammalia' }, 'fresh');
   assert.ok(!other.parts.some((p) => p.name.startsWith('tail')));
+});
+
+// ---- L57: brown bear (Ursus) head rebuilt, design v2.18 ----
+const ursus = () => withSpecies({ canonicalName: 'Ursus arctos', klass: 'Mammalia', family: 'Ursidae', genus: 'Ursus' });
+const BEAR = (h: HealthState = 'fresh') => buildScene(ursus(), h);
+// H = full height of the creature: the body (weather) is shared, so H = body height / BEAR_BODY_TOP_PER_H.
+const bearH = (s: ReturnType<typeof buildScene>): number => (2 * part(s.parts, 'body').scale[1]) / BEAR_BODY_TOP_PER_H;
+// Full size of a part in H along x, y, z (ellipsoid: 2 x radius x scale).
+const full = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => [2 * p.params.radius * p.scale[0] / bearH(s), 2 * p.params.radius * p.scale[1] / bearH(s), 2 * p.params.radius * p.scale[2] / bearH(s)];
+const near = (a: number, b: number, tol: number, msg?: string): void => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} vs ${b}`);
+
+test('L57 bear: only Ursus Mammalia is a bear; koala and generic Mammalia keep the old head', () => {
+  assert.ok(isBear(ursus()));
+  assert.ok(!isBear(koala()));
+  const generic = withSpecies({ klass: 'Mammalia', family: 'Felidae', genus: 'Felis' });
+  for (const m of [koala(), generic]) {
+    const s = buildScene(m, 'fresh');
+    assert.equal(part(s.parts, 'ear-left').kind, 'cone');
+    assert.ok(s.parts.some((p) => p.name === 'neck'));
+    assert.ok(!s.parts.some((p) => p.name === 'tail' || p.name === 'nose' || p.name.startsWith('ear-inner')));
+  }
+});
+
+test('L57 bear: no cone ears; large round ears 0.20H x 0.21H at +-0.21H on the upper side, lower half buried', () => {
+  const s = BEAR();
+  assert.ok(!s.parts.some((p) => p.kind === 'cone'));
+  const H = bearH(s);
+  const sk = part(s.parts, 'head');
+  const pivotY = s.headGroup.pivot[1];
+  for (const side of [-1, 1]) {
+    const e = part(s.parts, side < 0 ? 'ear-left' : 'ear-right');
+    assert.equal(e.kind, 'sphere');
+    assert.equal(e.group, 'head');
+    const f = full(s, e);
+    near(f[0], 0.2, 0.002); near(f[1], 0.21, 0.002);
+    near(e.position[0] / H, side * 0.21, 0.002);
+    // centre sits in the upper half of the skull, on its surface, so the lower half of the ear is inside the skull
+    const dy = (e.position[1] - sk.position[1]) / H;
+    assert.ok(dy > 0.1 && dy < BEAR_SKULL.semi[1]);
+    const skullHalfHeightAtX = BEAR_SKULL.semi[1] * Math.sqrt(1 - (0.21 / BEAR_SKULL.semi[0]) ** 2);
+    assert.ok(dy - 0.105 < skullHalfHeightAtX - 0.05, 'ear bottom is inside the skull');
+    assert.ok(e.position[1] + pivotY > 0);
+  }
+});
+
+test('L57 bear: inner ears are 0.12H flat ellipsoids in front of each ear in a lighter head tint', () => {
+  const s = BEAR();
+  const m = ursus();
+  for (const nm of ['left', 'right']) {
+    const ear = part(s.parts, `ear-${nm}`);
+    const inn = part(s.parts, `ear-inner-${nm}`);
+    const f = full(s, inn);
+    near(f[0], 0.12, 0.002); near(f[1], 0.12, 0.002);
+    assert.ok(f[2] < 0.04, 'flat');
+    assert.ok(inn.position[2] > ear.position[2], 'in front of the ear centre');
+    assert.equal(inn.color, headTint(m.palettes.head.primary));
+    assert.ok(hsl(inn.color)[2] > hsl(m.palettes.head.primary)[2]);
+  }
+});
+
+test('L57 bear: muzzle is 0.27 x 0.21 x 0.18 H; the nose is a separate, darkest-shade part on the upper front of the muzzle', () => {
+  const s = BEAR();
+  const m = ursus();
+  const mz = part(s.parts, 'muzzle');
+  const f = full(s, mz);
+  near(f[0], 0.27, 0.002); near(f[1], 0.21, 0.002); near(f[2], 0.18, 0.002);
+  const nose = part(s.parts, 'nose');
+  assert.notEqual(nose, mz);
+  const nf = full(s, nose);
+  near(nf[0], 0.11, 0.002); near(nf[1], 0.078, 0.002); near(nf[2], 0.07, 0.002);
+  assert.ok(nose.position[1] > mz.position[1], 'upper half of the muzzle');
+  assert.ok(nose.position[2] > mz.position[2], 'in front');
+  assert.equal(nose.color, bearNoseShade(m.palettes.head.primary));
+  assert.ok(hsl(nose.color)[2] < hsl(headShade(m.palettes.head.primary))[2], 'darker than the head shade');
+  assert.ok(hsl(nose.color)[2] <= 0.14 + 0.01, String(hsl(nose.color)));
+  assert.notEqual(nose.color, mz.color);
+  // Koala and generic Mammalia muzzle size is unchanged (radius 0.4 head radii).
+  assert.equal(part(buildScene(koala(), 'fresh').parts, 'muzzle').scale[0], 1);
+});
+
+test('L57 bear: eyes are 0.224H apart, about 0.085H across, with white, iris, pupil and highlight layers', () => {
+  const s = BEAR();
+  const H = bearH(s);
+  const l = part(s.parts, 'eye-left');
+  const r = part(s.parts, 'eye-right');
+  near((r.position[0] - l.position[0]) / H, 0.224, 0.002);
+  near(full(s, l)[0], 0.085, 0.002);
+  for (const nm of ['left', 'right']) {
+    for (const n of [`eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`]) assert.ok(s.parts.some((p) => p.name === n), n);
+  }
+  assert.ok(part(s.parts, 'eye-iris-left').position[2] > l.position[2]);
+  assert.ok(part(s.parts, 'eye-pupil-left').position[2] > part(s.parts, 'eye-iris-left').position[2]);
+  // eyes are in front of the skull centre, in the front half
+  assert.ok(l.position[2] > part(s.parts, 'head').position[2] + 0.15 * H);
+});
+
+test('L57 bear: head is 0.60H wide, with no neck, overlapping the body by 0.175 to 0.215H', () => {
+  const s = BEAR();
+  const H = bearH(s);
+  const sk = part(s.parts, 'head');
+  near(2 * sk.params.radius * sk.scale[0] / H, 0.6, 0.002);
+  assert.ok(!s.parts.some((p) => p.name === 'neck'));
+  const bodyTop = 2 * part(s.parts, 'body').scale[1];
+  const headBottom = s.headGroup.pivot[1] + sk.position[1] - (sk.params.radius * sk.scale[1]);
+  const overlap = (bodyTop - headBottom) / H;
+  assert.ok(overlap >= 0.175 && overlap <= 0.215, String(overlap));
+  // the tops of the ears reach the full height H
+  const earTop = Math.max(...['ear-left', 'ear-right'].map((n) => { const e = part(s.parts, n); return s.headGroup.pivot[1] + e.position[1] + e.params.radius * e.scale[1]; }));
+  near(earTop / H, 1, 0.01);
+  near(s.framing.height / H, 1, 0.02);
+  assert.equal(BEAR_EAR.size[0], 0.2);
+});
+
+test('L57 bear: a small round tail (0.11H, body dark shade) sits half buried on the lower back', () => {
+  const s = BEAR();
+  const m = ursus();
+  const t = part(s.parts, 'tail');
+  assert.equal(t.group, undefined);
+  assert.equal(t.kind, 'sphere');
+  near(full(s, t)[0], 0.11, 0.002);
+  assert.equal(t.color, headShade(m.palettes.body.primary));
+  assert.ok(hsl(t.color)[2] < hsl(m.palettes.body.primary)[2]);
+  const b = part(s.parts, 'body');
+  assert.ok(t.position[2] < 0, 'behind');
+  assert.ok(t.position[1] < b.position[1], 'lower half of the body');
+  // centre on the body surface: half buried
+  const u = (t.position[1] - b.position[1]) / b.scale[1];
+  near(Math.hypot(t.position[2] / b.scale[2], u), 1, 0.01);
+  assert.ok(t.position[1] - t.params.radius > 0, 'above the ground');
+});
+
+test('L57 bear: wilt composes (colours, droop, eye scale and lids), deterministic, framing health-independent', () => {
+  const f = BEAR('fresh');
+  const w = BEAR('stale');
+  assert.deepEqual(BEAR('fresh'), f);
+  assert.equal(f.framing.height, w.framing.height);
+  assert.equal(w.wilted, true);
+  assert.equal(w.headGroup.tilt, WILT_HEAD_TILT_RAD);
+  assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
+  for (const nm of ['left', 'right']) {
+    assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
+    assert.ok(part(w.parts, `eye-${nm}`).scale[1] < part(f.parts, `eye-${nm}`).scale[1]);
+  }
+  for (const n of ['head', 'ear-left', 'ear-inner-left', 'muzzle', 'nose', 'tail']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
+  assert.deepEqual(f.parts.map((p) => p.name).sort(), BEAR('fresh').parts.map((p) => p.name).sort());
 });
