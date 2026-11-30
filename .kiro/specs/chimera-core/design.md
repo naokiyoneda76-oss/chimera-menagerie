@@ -33,7 +33,8 @@ app/src/
 │   ├── svg.ts             # renderSvg(model, health) → SVG string with wilt applied
 │   └── label.ts           # renderSpecimenLabel(result) → HTML fragment
 └── care/
-    ├── snapshot.ts        # loadSnapshot(city) → FeedSlices from bundled JSON + emergency constants
+    ├── snapshot.ts        # pure loader: loadSnapshot(city, bundle) takes the bundle as an argument (imports no JSON)
+    ├── bundled-snapshot.ts # imports the four production snapshot JSON files and exports BUNDLED_SNAPSHOT_BUNDLE (wired in Phase 6)
     ├── feed.ts            # displayFromSnapshot(city), executeFeed(city) → FeedResult
     ├── state.ts           # evaluateHealth(slices, now) → HealthState, reevaluate(current, now)
     ├── controller.ts        # CareLoopController: owns the displayed FeedResult, the operation sequence counter,
@@ -101,7 +102,7 @@ interface SnapshotBundle {
   weather: { cities: Record<string, WeatherValues> };
   seismic: SeismicValues;
   species: SpeciesValues[];
-  manifest: { fetchedAtUtc: string };
+  manifest: { bundle: string; schemaVersion: number; fetchedAtUtc: string; sources: { weather: string; seismic: string; species: string } };
 }
 
 // Health state (Contract 1)
@@ -113,7 +114,7 @@ interface FeedResult {
   health: HealthState;
   cityId: string;
   model: CreatureModel;
-  manifestFetchedAtUtc: string; // bundle recording date from loadSnapshot (display metadata)
+  manifestFetchedAtUtc: string | null; // bundle recording date from loadSnapshot (display metadata)
 }
 
 // Creature model (output of generateCreature)
@@ -311,13 +312,15 @@ Hard-coded plausible values used when a snapshot slice is missing/invalid. Guara
 
 **care/snapshot.ts**:
 ```typescript
-function loadSnapshot(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHOT_BUNDLE): { slices: FeedSlices; manifestFetchedAtUtc: string };
+function loadSnapshot(city: CityPreset, bundle: SnapshotBundle): { slices: FeedSlices; manifestFetchedAtUtc: string | null };
 ```
 
-`SnapshotBundle` is `{ weather, seismic, species, manifest }` — the four parsed JSON documents. The default value is the bundled imports from '../data/snapshots/'. Tests import the fixture JSON files from '../data/snapshots-test/' and pass them explicitly as `bundle`. This parameter is the ONLY bundle-switching mechanism; there is no environment variable or path switch.
+`SnapshotBundle` is `{ weather, seismic, species, manifest }` — the four parsed JSON documents. snapshot.ts imports NO JSON files and receives the bundle purely as an argument; the production bundle object is assembled by `care/bundled-snapshot.ts`. Tests import the fixture JSON files from '../data/snapshots-test/' and pass them explicitly as `bundle`. This parameter is the ONLY bundle-switching mechanism; there is no environment variable or path switch.
+
+`loadSnapshot` NEVER throws: if the bundle is structurally unusable (not an object carrying the four documents), it returns all three slices from `EMERGENCY_FEED_VALUES` with `source: 'emergency'` and `manifestFetchedAtUtc: null`.
 
 Implements Contract 2:
-1. Import the four bundled JSON files from `'../data/snapshots/'` as JSON modules (Vite bundles them into the built JS).
+1. The bundle arrives as the `bundle` argument; this module imports no JSON. Production callers pass the object assembled by `care/bundled-snapshot.ts` (which imports the four files from '../data/snapshots/'); tests pass fixture imports.
 2. Extract the city's weather slice: `weatherData.cities[city.id]` (if the key is missing, that feed alone is substituted per step 7 — loadSnapshot does not throw for a missing or invalid slice).
 3. Extract the shared seismic slice: entire `seismic.json`.
 4. Extract the species slice: `speciesData.find(r => r.canonicalName === city.speciesName)` (if there is no match, that feed alone is substituted per step 7).
@@ -335,28 +338,34 @@ function reevaluate(current: FeedResult, nowUtc: string): FeedResult;
 
 `reevaluate`: Re-computes health from `current.slices` with the new `nowUtc`, without network access. Only the all-live case can change state this way (fresh → stale when a reference time crosses 30 minutes). If the health state changes, regenerates the creature with the same slices and returns a new `FeedResult`; otherwise returns `current` unchanged.
 
+**care/controller.ts** (`CareLoopController`):
+
+- The controller is constructed with `{ bundle: SnapshotBundle, nowUtc: () => string }` and passes the bundle and the provider's current value into `displayFromSnapshot` / `executeFeed`.
+- The update callback signature is `onUpdate(result, { loading, evaluatedAtUtc })`, where `evaluatedAtUtc` is the exact instant used for that update's health evaluation. The UI computes all data ages from `evaluatedAtUtc`.
+- When a Feed settles (applied, superseded, or ended abnormally), the controller always clears that operation's loading flag.
+
 **care/feed.ts**:
 ```typescript
-function displayFromSnapshot(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHOT_BUNDLE): FeedResult;
-async function executeFeed(city: CityPreset, bundle: SnapshotBundle = BUNDLED_SNAPSHOT_BUNDLE): Promise<FeedResult>;
+function displayFromSnapshot(city: CityPreset, bundle: SnapshotBundle, nowUtc: string): FeedResult;
+async function executeFeed(city: CityPreset, bundle: SnapshotBundle, nowUtc: string): Promise<FeedResult>;
 ```
 
 **displayFromSnapshot** (initial load and city change):
-1. Call `loadSnapshot(city, bundle)` to get `{ slices, manifestFetchedAtUtc }`. The `bundle` parameter is how tests inject the Phase 4 fixture bundle; production callers use the default.
-2. Call `evaluateHealth(slices, now)` → health state (always `'stale'` or `'emergency'` per Contract 1, since slices are from snapshot).
+1. Call `loadSnapshot(city, bundle)` to get `{ slices, manifestFetchedAtUtc }`. The `bundle` parameter is how tests inject the Phase 4 fixture bundle; production callers pass the bundle from `care/bundled-snapshot.ts`.
+2. Call `evaluateHealth(slices, nowUtc)` using the passed `nowUtc` (not a locally read clock) → health state (always `'stale'` or `'emergency'` per Contract 1, since slices are from snapshot).
 3. Call `generateCreature(slices, city)` → model.
 4. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`, where `manifestFetchedAtUtc` comes from the `loadSnapshot` return value. The renderer will apply wilt.
 
-Final rescue: `loadSnapshot` substitutes per-feed for missing or invalid slices and throws ONLY if the bundle itself is structurally unusable (not an object carrying the four documents). Only in that case does displayFromSnapshot build all three slices from `EMERGENCY_FEED_VALUES` with `source: 'emergency'`, evaluate as `'emergency'`, generate and return.
+No rescue branch is needed here: `loadSnapshot` is a total function (it never throws), so a structurally unusable bundle simply yields all-emergency slices with `manifestFetchedAtUtc: null`, which evaluate to 'emergency'.
 
 **executeFeed** (the Feed action, the ONLY live-fetch path):
 1. Fetch all three feeds in parallel with 8-second timeouts: `Promise.allSettled([fetchWeather(city), fetchSeismic(), resolveSpecies(city.speciesName)])`.
 2. For each feed independently, resolve per Contract 1's partial-failure rule:
    - Fulfilled → build slice with `source: 'live'`, `referenceTimeUtc` from the fetch (weather: `observedAtUtc`; seismic: `generatedAtUtc`; species: `values.resolvedAtUtc`, the instant that feed's own fetch completed, recorded by the feed layer when that fetch settled — not the completion time of the whole parallel batch).
    - Rejected (network error, timeout, malformed payload) → load snapshot slice for that city/feed via `loadSnapshot(city, bundle)` and extract that feed's slice; if snapshot slice is missing/invalid, substitute the emergency constant with `source: 'emergency'`.
-2b. Call `loadSnapshot(city, bundle)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live).
+2b. Call `loadSnapshot(city, bundle)` once per invocation: it supplies the fallback slices used above AND the `manifestFetchedAtUtc` carried in the returned FeedResult (display metadata, available even when all three feeds succeed live). A bundle failure can never discard a successfully fetched live slice, because the loader is total and is used only for per-feed fallback slices and the manifest metadata.
 3. Merge the three resolved slices into `FeedSlices`.
-4. Call `evaluateHealth(slices, now)` → health state.
+4. Call `evaluateHealth(slices, nowUtc)` using the passed `nowUtc` → health state.
 5. Call `generateCreature(slices, city)` → model.
 6. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`. The renderer will apply wilt if `health !== 'fresh'`.
 
@@ -412,16 +421,11 @@ const ageMinutes = (Date.parse(nowUtc) - Date.parse(slice.referenceTimeUtc)) / 6
 
 ## Snapshot Loading (Implements Contract 2)
 
-**care/snapshot.ts**: `loadSnapshot(city: CityPreset): { slices: FeedSlices; manifestFetchedAtUtc: string }`
+**care/snapshot.ts**: `loadSnapshot(city: CityPreset, bundle: SnapshotBundle): { slices: FeedSlices; manifestFetchedAtUtc: string | null }`
 
-1. Import the four bundled JSON files from `'../data/snapshots/'` as JSON modules:
-   ```typescript
-   import weatherData from '../data/snapshots/weather.json';
-   import seismicData from '../data/snapshots/seismic.json';
-   import speciesData from '../data/snapshots/species.json';
-   import manifestData from '../data/snapshots/manifest.json';
-   ```
-   Vite bundles these into the built JS; after the page has loaded, no network request is needed. These imports form the default `bundle` argument; tests pass fixture imports instead (see the signature in the care/ section).
+Total function: `loadSnapshot` never throws; a structurally unusable bundle yields all-emergency slices and `manifestFetchedAtUtc: null`.
+
+1. The bundle arrives as the `bundle` argument; this module imports no JSON. Production callers pass the object assembled by `care/bundled-snapshot.ts` (which imports the four files from '../data/snapshots/'); tests pass fixture imports.
 
 2. Extract the city's weather slice: `weatherData.cities[city.id]` (if the key is missing, that feed alone is substituted per step 7 below — loadSnapshot does not throw for a missing or invalid slice).
 
