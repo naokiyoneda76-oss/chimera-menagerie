@@ -280,32 +280,6 @@ input:focus-visible {
   color: var(--muted);
 }
 
-.fixture-panel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border: 1px dashed var(--muted);
-  border-radius: 6px;
-  font-size: 0.85rem;
-}
-
-.fixture-panel h2 {
-  margin: 0;
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.fixture-panel button {
-  padding: 4px 14px;
-  font-size: 0.9rem;
-}
-
-.fixture-panel input {
-  width: 6em;
-}
-
 .footer {
   text-align: center;
   font-size: 0.85rem;
