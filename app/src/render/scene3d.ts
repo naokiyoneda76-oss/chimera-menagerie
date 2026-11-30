@@ -87,14 +87,29 @@ export const NECK_RADIUS_RATIO = 0.1; // of body height
 export const NECK_ROOT_SINK = 0.06; // neck base sits this fraction of body height inside the body top
 export const EGG_TOP_TAPER = 0.14;
 export const EGG_BOTTOM_FULL = 0.06;
-export const SNOUT_LENGTH_RATIO = 0.32; // of body height
+export const SEAHORSE_NECK_RADIUS_RATIO = 0.055; // L49: Syngnathidae neck tube radius, of body height (other families keep NECK_RADIUS_RATIO)
+export const NECK_BAND_COUNT = 3; // L49: near-flush colour bands on the seahorse neck (not rings)
+const NECK_BAND_RADIUS_MULT = 1.02; // of the neck radius
+const NECK_BAND_HEIGHT_RATIO = 0.006; // of body height
+const NECK_BAND_LIGHTNESS = 0.94; // multiplies the lightness of headShade(head primary)
+export const SNOUT_LENGTH_RATIO = 0.36; // of body height (L49: 0.32 to 0.36)
 export const SNOUT_ROOT_RADIUS_RATIO = 0.075;
 export const SNOUT_TIP_RADIUS_RATIO = 0.045;
 export const EYE_RADIUS_RATIO = 0.04; // eye diameter 0.08 of body height (L40, target image)
 export const EYE_HIGHLIGHT_RADIUS_RATIO = 0.3; // of the eye radius
-export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
-export const SEAHORSE_BASE_TILT_RAD = (12 * Math.PI) / 180; // long axis points this far below horizontal
-const CREST_LEAN_RAD = 0.2;
+export const SKULL_STRETCH = 1.5; // Syngnathidae skull length along its axis, relative to its width (L49: 1.35 to 1.5)
+export const SEAHORSE_BASE_TILT_RAD = (9 * Math.PI) / 180; // long axis points this far below horizontal (L50: 12 to 9 degrees)
+export const SEAHORSE_NECK_RISE_RATIO = 0.155; // L50: extra neck rise of the Syngnathidae head, of body height (visible neck about 0.30 H)
+export const SEAHORSE_NECK_VISIBLE_RATIO = 0.3; // L50: target visible neck length, skull bottom above the body top, of body height
+export const SKULL_RADIUS_MULT = 0.92; // L49: Syngnathidae skull radius, of the head radius
+export const SKULL_Y_SCALE = 0.85; // L49: Syngnathidae skull is lower
+export const CHEEK_RADIUS_MULT = 0.7 * 1.15; // L49: cheek ellipsoid radius, of the head radius (was 0.7)
+const CHEEK_X_SCALE = 1.24; // cheek half-width = 0.805 x 1.24 = 1.0 head radius, so the head with cheeks keeps 0.4335 of the body width
+const SNOUT_DISC_RADIUS_MULT = 0.7 * 0.8; // L49: dark mouth disc, of the snout tip radius (was 0.7, now x0.8)
+const SNOUT_RIM_RADIUS_MULT = 1.0; // of the snout tip radius
+const SNOUT_RIM_HEIGHT_RATIO = 0.012; // of body height
+const CREST_SHADE_LIGHTNESS = 0.9; // multiplies the lightness of headShade(head primary)
+const CREST_LEAN_BACK = 0.3; // stems lean toward the back by this much of their length
 
 interface HeadShape {
   stretch: number; // skull length / width
@@ -105,11 +120,14 @@ interface HeadShape {
 }
 const DEFAULT_HEAD_SHAPE: HeadShape = { stretch: 1, tilt: 0, conn: [-0.7, 0], endY: 0.3, endZ: 0.03 };
 const HEAD_SHAPES: Record<string, HeadShape> = {
-  Syngnathidae: { stretch: SKULL_STRETCH, tilt: SEAHORSE_BASE_TILT_RAD, conn: [-0.5, -1.08], endY: 1.0, endZ: 1.7 },
+  Syngnathidae: { stretch: SKULL_STRETCH, tilt: SEAHORSE_BASE_TILT_RAD, conn: [-0.5, -1.08], endY: 1.0, endZ: 2.2 },
   Mammalia: { stretch: 1.15, tilt: 0.12, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
   Aves: { stretch: 1.12, tilt: 0.14, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
 };
-export const CREST_KNOB_RADIUS_RATIO = [0.025, 0.04, 0.032] as const; // round knobs, graded in size (of body height)
+// L49: four round knobs in a fan on the rear-upper skull, centre largest (of body height).
+export const CREST_KNOB_RADIUS_RATIO = [0.026, 0.04, 0.04, 0.026] as const;
+const CREST_FAN_AZIMUTH_DEG = [-38, -13, 13, 38] as const; // left to right, from straight back
+const CREST_FAN_POLAR_DEG = [62, 50, 50, 62] as const; // from straight up toward the back (outer knobs lower: an arc)
 const CREST_STEM_LENGTH_RATIO = 0.03; // visible stem length (of body height)
 const CREST_STEM_RADIUS_RATIO = 0.013;
 
@@ -137,6 +155,11 @@ export function headShade(primary: string): string {
   return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
 }
 const HEAD_SHADE_LIGHTNESS = 0.7;
+// A further lightness multiple of headShade (L49 neck bands and coronet).
+export function headShadeBy(primary: string, mult: number): string {
+  const [h, s, l] = rgbToHsl(headShade(primary));
+  return hslToRgb(h, s, Math.min(1, l * mult));
+}
 const HEAD_TINT_LIGHTNESS = 1.5; // octopus suckers: same hue, lighter (L47: 1.35 to 1.5)
 export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
 export const LEG_FOOT_SQUASH = 0.5; // L45: foot sphere y scale; it rests on the ground (centre at footR x squash)
@@ -250,6 +273,40 @@ export function sampleCurve(pts: Vec3[], t: number): [Vec3, Vec3] {
   return [[f(0, 0), f(0, 1), f(0, 2)], [f(1, 0), f(1, 1), f(1, 2)]];
 }
 
+// Point and tangent (y, z, dy, dz) of the neck curve at t in 0..1, evaluated like three's CatmullRomCurve3
+// (open, centripetal), so the L49 neck bands sit on the rendered tube. The neck lies in the x = 0 plane.
+function neckCurveAt(pts: readonly Vec3[], t: number): [number, number, number, number] {
+  const n = pts.length - 1;
+  const p = n * t;
+  let i = Math.floor(p);
+  let w = p - i;
+  if (w === 0 && i === n - 1) { i = n - 2; w = 1; }
+  const q = (k: number): [number, number] => [(pts[k] as Vec3)[1], (pts[k] as Vec3)[2]];
+  const p1 = q(i);
+  const p2 = q(i + 1);
+  const p0: [number, number] = i > 0 ? q(i - 1) : [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]];
+  const p3: [number, number] = i + 2 <= n ? q(i + 2) : [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
+  const dist = (a: [number, number], b: [number, number]): number => {
+    const v = Math.sqrt(Math.hypot(a[0] - b[0], a[1] - b[1]));
+    return v < 1e-4 ? 1 : v;
+  };
+  const dt0 = dist(p0, p1);
+  const dt1 = dist(p1, p2);
+  const dt2 = dist(p2, p3);
+  const out: number[] = [];
+  const dout: number[] = [];
+  for (let k = 0; k < 2; k++) {
+    const x0 = p0[k] as number, x1 = p1[k] as number, x2 = p2[k] as number, x3 = p3[k] as number;
+    const t1 = ((x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1) * dt1;
+    const t2 = ((x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2) * dt1;
+    const c2 = -3 * x1 + 3 * x2 - 2 * t1 - t2;
+    const c3 = 2 * x1 - 2 * x2 + t1 + t2;
+    out.push(x1 + t1 * w + c2 * w * w + c3 * w * w * w);
+    dout.push(t1 + 2 * c2 * w + 3 * c3 * w * w);
+  }
+  return [out[0] as number, out[1] as number, dout[0] as number, dout[1] as number];
+}
+
 // Geometry shared by the scene and the fixed framing, independent of health.
 function layout(model: CreatureModel, wilted: boolean): { sx: number; sy: number; bodyHeight: number; hr: number; neckLen: number; pivotY: number } {
   const sx = model.bulk * POSTURE_X[model.posture];
@@ -327,13 +384,15 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const cb = Math.cos(bt);
   const sb = Math.sin(bt);
   const stretch = shape.stretch;
-  const endY = neckLen + shape.endY * hr;
+  const endY = neckLen + shape.endY * hr + (model.headFamily === 'Syngnathidae' ? SEAHORSE_NECK_RISE_RATIO * H : 0);
   const endZ = shape.endZ * hr;
   // Skull centre: placed so the neck end (endY, endZ) coincides with the skull connection point.
   // Octopus: the whole head is one tall ellipsoid dome; its centre rises so the dome bottom stays where a round head's would be.
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
-  const domeY = octopus ? OCTOPUS_DOME_STRETCH_Y : 1;
-  const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr + (domeY - 1) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
+  const seahorse = model.headFamily === 'Syngnathidae';
+  const domeY = octopus ? OCTOPUS_DOME_STRETCH_Y : seahorse ? SKULL_Y_SCALE : 1;
+  const sr = seahorse ? SKULL_RADIUS_MULT * hr : hr; // skull radius
+  const hc: Vec3 = v3(0, endY - (shape.conn[0] * cb - shape.conn[1] * sb) * hr + (octopus ? domeY - 1 : 0) * hr, endZ - (shape.conn[0] * sb + shape.conn[1] * cb) * hr);
   // Skull-local (x, y, z) in absolute units to the head-group frame (tilted about x).
   const at = (x: number, y: number, z: number): Vec3 => v3(hc[0] + x, hc[1] + y * cb - z * sb, hc[2] + y * sb + z * cb);
   const axis = [0, -sb, cb] as const; // skull long axis, pointing forward and down
@@ -344,18 +403,34 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
 
   // Curved neck: four points, base at the pivot, rising and arcing forward (+z) and ending at the rear-lower skull.
   // Seahorse: the arc leans forward so it is visible from the 37 degree camera (z grows faster than y near the end).
-  const neckPts: Vec3[] = model.headFamily === 'Syngnathidae'
-    ? [v3(0, 0, 0), v3(0, endY * 0.55, 0.18 * endZ), v3(0, endY * 0.92, 0.6 * endZ), v3(0, endY, endZ)]
+  // L49 seahorse: thinner and leaning further forward, so the silhouette waist is narrow.
+  const neckPts: Vec3[] = seahorse
+    ? [v3(0, 0, 0), v3(0, endY * 0.5, 0.05 * endZ), v3(0, endY * 0.85, 0.55 * endZ), v3(0, endY, endZ)]
     : [v3(0, 0, 0), v3(0, endY * 0.4, -0.1 * endZ), v3(0, endY * 0.75, 0.3 * endZ), v3(0, endY, endZ)];
   add({
     kind: 'tube', name: 'neck', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
-    params: { radius: r4(NECK_RADIUS_RATIO * H) }, group: 'head',
+    params: { radius: r4((seahorse ? SEAHORSE_NECK_RADIUS_RATIO : NECK_RADIUS_RATIO) * H) }, group: 'head',
     points: neckPts,
   });
+  if (seahorse) {
+    // L49: three colour bands, almost flush with the tube (radius x1.02, 0.006 H high), a shade darker than the head.
+    // Not rings: no relief. Placed on the rendered curve (centripetal Catmull-Rom, as CatmullRomCurve3).
+    const neckR = r4(SEAHORSE_NECK_RADIUS_RATIO * H);
+    for (let i = 0; i < NECK_BAND_COUNT; i++) {
+      const t = 0.25 + 0.25 * i; // along the curve (L50: spread over the longer neck), clear of the body root and the skull
+      const [py, pz, ty, tz] = neckCurveAt(neckPts, t);
+      add({
+        kind: 'cylinder', name: `neck-band-${i}`, position: v3(0, py, pz), scale: v3(1, 1, 1), rotation: v3(Math.atan2(tz, ty), 0, 0),
+        color: col(headShadeBy(head.primary, NECK_BAND_LIGHTNESS)),
+        params: { radiusTop: r4(neckR * NECK_BAND_RADIUS_MULT), radiusBottom: r4(neckR * NECK_BAND_RADIUS_MULT), height: r4(NECK_BAND_HEIGHT_RATIO * H) },
+        group: 'head',
+      });
+    }
+  }
   // L47: no segment rings on any neck; the neck is a smooth tube only.
   add({
     kind: 'sphere', name: 'head', position: hc, scale: v3(1, domeY, stretch), rotation: skullRot,
-    color: col(head.primary), params: { radius: r4(hr) }, ...head3,
+    color: col(head.primary), params: { radius: r4(sr) }, ...head3,
   });
 
   // Eyes on the skull sides, near mid height and a little above the snout-root line, ahead of the skull centre.
@@ -365,9 +440,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const eyeX = 0.97 * Math.sqrt(1 - (eyeY / domeY) ** 2 - (eyeZ / stretch) ** 2);
   for (const side of [-1, 1]) {
     const eyeR = EYE_RADIUS_RATIO * H;
-    const eyeCx = side * eyeX * hr;
+    const eyeCx = side * eyeX * sr;
     add({
-      kind: 'sphere', name: side < 0 ? 'eye-left' : 'eye-right', position: at(eyeCx, eyeY * hr, eyeZ * hr),
+      kind: 'sphere', name: side < 0 ? 'eye-left' : 'eye-right', position: at(eyeCx, eyeY * sr, eyeZ * sr),
       scale: v3(1, wilted ? WILT_EYE_SCALE_Y : 1, 1), rotation: skullRot,
       color: col(EYE_COLOR), params: { radius: r4(eyeR) }, ...head3,
     });
@@ -375,7 +450,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
       // Eyelid: a flat sphere in the head colour over the upper half of the eye, so the eye reads as half-closed skin.
       add({
         kind: 'sphere', name: side < 0 ? 'lid-left' : 'lid-right',
-        position: at(eyeCx + side * WILT_LID_OUT * eyeR, eyeY * hr + WILT_LID_LIFT * eyeR, eyeZ * hr),
+        position: at(eyeCx + side * WILT_LID_OUT * eyeR, eyeY * sr + WILT_LID_LIFT * eyeR, eyeZ * sr),
         scale: v3(1, WILT_LID_SCALE_Y, 1), rotation: skullRot, color: col(head.primary),
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
@@ -385,7 +460,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const off = (wilted ? [side * 0.45 * eyeR, -0.3 * eyeR, 0.75 * eyeR] : [side * 0.55, 0.6, 0.55].map((c) => (c * d) / 0.964)) as [number, number, number];
     add({
       kind: 'sphere', name: side < 0 ? 'eye-highlight-left' : 'eye-highlight-right',
-      position: at(eyeCx + off[0], eyeY * hr + off[1], eyeZ * hr + off[2]),
+      position: at(eyeCx + off[0], eyeY * sr + off[1], eyeZ * sr + off[2]),
       scale: v3(1, wilted ? WILT_EYE_SCALE_Y : 1, 1), rotation: skullRot, color: col(EYE_HIGHLIGHT_COLOR),
       params: { radius: r4(EYE_HIGHLIGHT_RADIUS_RATIO * eyeR) }, ...head3,
     });
@@ -394,50 +469,69 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   switch (model.headFamily) {
     case 'Syngnathidae': {
       // Cheek and jaw: a pronounced ellipsoid in the same material, bulging below and beside the snout root
-      // and overlapping the lower skull (declared contact), so the head reads as a face, not a ball plus a tube.
+      // and overlapping the rear-lower skull (declared contact), so the head reads as a face, not a ball plus a tube.
       add({
-        kind: 'sphere', name: 'cheek', position: at(0, -0.55 * hr, 0.1 * hr), scale: v3(1.12, 0.9, 1.5), rotation: skullRot,
-        color: col(head.primary), params: { radius: r4(0.7 * hr) }, ...head3,
+        kind: 'sphere', name: 'cheek', position: at(0, -0.55 * sr, -0.1 * sr), scale: v3(CHEEK_X_SCALE, 0.9, 1.5), rotation: skullRot,
+        color: col(head.primary), params: { radius: r4(CHEEK_RADIUS_MULT * hr) }, ...head3,
       });
       // Snout continues the skull axis from the front end.
       const len = SNOUT_LENGTH_RATIO * H;
-      const root = at(0, 0, (stretch - 0.06) * hr);
+      const tipR = SNOUT_TIP_RADIUS_RATIO * H;
+      const root = at(0, 0, (stretch - 0.06) * sr);
       const mid = along(root, len / 2);
       add({
         kind: 'cylinder', name: 'snout', position: mid, scale: v3(1, 1, 1), rotation: axisRot,
         color: col(head.primary),
-        params: { radiusTop: r4(SNOUT_TIP_RADIUS_RATIO * H), radiusBottom: r4(SNOUT_ROOT_RADIUS_RATIO * H), height: r4(len) },
+        params: { radiusTop: r4(tipR), radiusBottom: r4(SNOUT_ROOT_RADIUS_RATIO * H), height: r4(len) },
         ...head3,
       });
-      // Dark tip disc, nearly flush with the snout end (a closed cap cannot be hollowed without extra geometry).
-      const tip = along(root, len - 0.003 * H);
+      // L49 mouth: a short rim in headShade colour at the snout end, and inside it a smaller dark disc (the opening),
+      // so the end reads as a mouth, not a bare nozzle.
+      const rimH = SNOUT_RIM_HEIGHT_RATIO * H;
+      add({
+        kind: 'cylinder', name: 'snout-rim', position: along(root, len - rimH / 2 + 0.001 * H), scale: v3(1, 1, 1), rotation: axisRot,
+        color: col(headShade(head.primary)),
+        params: { radiusTop: r4(tipR * SNOUT_RIM_RADIUS_MULT), radiusBottom: r4(tipR * SNOUT_RIM_RADIUS_MULT), height: r4(rimH) },
+        ...head3,
+      });
+      const tip = along(root, len - 0.003 * H + 0.002 * H);
       add({
         kind: 'cylinder', name: 'snout-tip', position: tip, scale: v3(1, 1, 1), rotation: axisRot, color: col(EYE_COLOR),
-        params: { radiusTop: r4(SNOUT_TIP_RADIUS_RATIO * H * 0.7), radiusBottom: r4(SNOUT_TIP_RADIUS_RATIO * H * 0.7), height: r4(0.008 * H) },
+        params: { radiusTop: r4(tipR * SNOUT_DISC_RADIUS_MULT), radiusBottom: r4(tipR * SNOUT_DISC_RADIUS_MULT), height: r4(0.008 * H) },
         ...head3,
       });
-      // Three round crest knobs (short stem plus sphere) on the rear-upper skull, leaning back, stems buried in the skull.
+      // L49 coronet: four round knobs (short stem plus sphere) in a fan arc on the rear-upper skull, centre largest,
+      // seen from the front-oblique and the back. Each stem leans out along the surface normal (and back), buried in the skull.
       CREST_KNOB_RADIUS_RATIO.forEach((ratio, i) => {
-        const theta = ((40 + 18 * i) * Math.PI) / 180; // from straight up toward the back
-        const py = Math.cos(theta) * hr;
-        const pz = -Math.sin(theta) * stretch * hr;
-        const nl = Math.hypot(Math.cos(theta), Math.sin(theta) / stretch);
-        const alpha = Math.atan2(Math.sin(theta) / stretch / nl, Math.cos(theta) / nl) + CREST_LEAN_RAD; // lean from +y toward -z
-        const dy = Math.cos(alpha);
-        const dz = -Math.sin(alpha);
+        const th = ((CREST_FAN_POLAR_DEG[i] as number) * Math.PI) / 180;
+        const ph = ((CREST_FAN_AZIMUTH_DEG[i] as number) * Math.PI) / 180;
+        const d = [Math.sin(th) * Math.sin(ph), Math.cos(th), -Math.sin(th) * Math.cos(ph)] as const; // unit, skull frame
+        const a = sr; // skull semi-axes
+        const b = sr * domeY;
+        const c = sr * stretch;
+        const surf = [a * d[0], b * d[1], c * d[2]] as const;
+        const nrm = [d[0] / a, d[1] / b, d[2] / c];
+        const nl = Math.hypot(...nrm);
+        const dir0 = [nrm[0] as number / nl, nrm[1] as number / nl, nrm[2] as number / nl - CREST_LEAN_BACK];
+        const dl = Math.hypot(...dir0);
+        const u = [dir0[0] as number / dl, dir0[1] as number / dl, dir0[2] as number / dl] as const; // skull frame
+        const hy = u[1] * cb - u[2] * sb; // to the head frame (pitched by the base tilt)
+        const hz = u[1] * sb + u[2] * cb;
         const buried = 0.012 * H;
         const stemLen = CREST_STEM_LENGTH_RATIO * H;
         const knobR = ratio * H;
-        const sc = (d: number): Vec3 => at(0, py + dy * d, pz + dz * d); // point d along the lean from the surface
+        const sc = (k: number): Vec3 => at(surf[0] + u[0] * k, surf[1] + u[1] * k, surf[2] + u[2] * k);
+        const shade = col(headShadeBy(head.primary, CREST_SHADE_LIGHTNESS));
         add({
-          kind: 'cylinder', name: `crest-stem-${i}`, position: sc((stemLen - buried) / 2), scale: v3(1, 1, 1), rotation: v3(bt - alpha, 0, 0),
-          color: col(headShade(head.primary)),
+          kind: 'cylinder', name: `crest-stem-${i}`, position: sc((stemLen - buried) / 2), scale: v3(1, 1, 1),
+          rotation: v3(Math.atan2(hz, hy), 0, Math.asin(-u[0])), // +y axis onto the stem direction
+          color: shade,
           params: { radiusTop: r4(CREST_STEM_RADIUS_RATIO * H), radiusBottom: r4(CREST_STEM_RADIUS_RATIO * H), height: r4(stemLen + buried) },
           ...head3,
         });
         add({
           kind: 'sphere', name: `crest-${i}`, position: sc(stemLen + 0.6 * knobR), scale: v3(1, 1, 1), rotation: skullRot,
-          color: col(headShade(head.primary)), params: { radius: r4(knobR) }, ...head3,
+          color: shade, params: { radius: r4(knobR) }, ...head3,
         });
       });
       break;

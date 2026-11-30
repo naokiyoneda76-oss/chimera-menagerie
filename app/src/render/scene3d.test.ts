@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { NECK_RADIUS_RATIO } from './scene3d.ts';
+import { NECK_RADIUS_RATIO, SEAHORSE_NECK_RADIUS_RATIO, NECK_BAND_COUNT, SEAHORSE_BASE_TILT_RAD, SEAHORSE_NECK_VISIBLE_RATIO, headShadeBy } from './scene3d.ts';
 import { sampleCurve, buildScene, headShade, SUCKER_FACING, headTint, LIGHTING, ARM_TIP_RADIUS_RATIO, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, SUCKER_TIP_ARMS, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -146,7 +146,13 @@ test('head: 0.4335x body width (0.51 x 0.85), clear of the body, only the neck r
   const s = buildScene(m, 'fresh');
   const body = part(s.parts, 'body');
   const head = part(s.parts, 'head');
-  assert.ok(Math.abs((2 * head.params.radius) / (2 * body.scale[0]) - 0.4335) < 1e-3);
+  // L49: a seahorse skull is 0.92 of the head radius; its cheeks (half-width 1.0 head radius) keep the head width at 0.4335.
+  const sea = m.headFamily === 'Syngnathidae';
+  assert.ok(Math.abs((2 * head.params.radius) / (2 * body.scale[0]) - 0.4335 * (sea ? 0.92 : 1)) < 1e-3);
+  if (sea) {
+    const cheek = part(s.parts, 'cheek');
+    assert.ok(Math.abs((2 * cheek.params.radius * cheek.scale[0]) / (2 * body.scale[0]) - 0.4335) < 2e-3);
+  }
   assert.equal(head.group, 'head');
   const bodyTop = body.position[1] + body.scale[1];
   const headBottom = s.headGroup.pivot[1] + head.position[1] - 1.1 * head.params.radius; // skull is tilted, 1.1 covers its lowest point
@@ -154,7 +160,7 @@ test('head: 0.4335x body width (0.51 x 0.85), clear of the body, only the neck r
   const neck = part(s.parts, 'neck');
   assert.equal(neck.kind, 'tube');
   assert.ok(neck.points && neck.points.length === 4);
-  assert.ok(Math.abs(neck.params.radius - 0.1 * 2 * body.scale[1]) < 1e-3);
+  assert.ok(Math.abs(neck.params.radius - (sea ? SEAHORSE_NECK_RADIUS_RATIO : NECK_RADIUS_RATIO) * 2 * body.scale[1]) < 1e-3);
   assert.deepEqual(neck.points?.[0], [0, 0, 0]); // the root sits at the pivot, inside the body top
   assert.ok(s.headGroup.pivot[1] < bodyTop && s.headGroup.pivot[1] > body.position[1]);
   // Egg body: narrower top, fuller bottom.
@@ -195,9 +201,9 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   const head = part(s.parts, 'head');
   const bt = s.headGroup.baseTilt;
   // Skull: non-uniform scale (long axis z) and the base tilt, 12 degrees (L41), allowed 0.15 to 0.30 rad.
-  assert.ok(head.scale[2] / head.scale[0] > 1.3 && head.scale[0] === head.scale[1], `skull scale ${head.scale}`);
+  assert.ok(Math.abs(head.scale[2] / head.scale[0] - 1.5) < 1e-3 && head.scale[1] === 0.85, `skull scale ${head.scale}`);
   assert.ok(bt >= 0.15 && bt <= 0.30, `base tilt ${bt}`);
-  assert.ok(Math.abs(bt - (12 * Math.PI) / 180) < 1e-3);
+  assert.ok(Math.abs(bt - (9 * Math.PI) / 180) < 1e-3);
   assert.equal(s.wilted, false);
   assert.equal(s.headGroup.tilt, 0);
   assert.deepEqual(head.rotation, [bt, 0, 0]);
@@ -206,7 +212,7 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   assert.equal(cheek.color, head.color);
   assert.ok(cheek.params.radius < head.params.radius);
   const rel = [0, 1, 2].map((i) => cheek.position[i] as number - (head.position[i] as number));
-  assert.ok(Math.hypot(...rel) < head.params.radius * 1.35 + cheek.params.radius, 'cheek overlaps skull');
+  assert.ok(Math.hypot(...rel) < head.params.radius * 1.5 + cheek.params.radius, 'cheek overlaps skull');
   const axisY = -Math.sin(bt);
   const axisZ = Math.cos(bt);
   assert.ok((rel[1] as number) < 0, 'cheek sits below the skull centre');
@@ -215,7 +221,7 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   // Snout: long, thin, along the skull axis from the front end.
   const snout = part(s.parts, 'snout');
   assert.equal(snout.group, 'head');
-  assert.ok(Math.abs(snout.params.height / H - 0.32) < 0.005);
+  assert.ok(Math.abs(snout.params.height / H - 0.36) < 0.005);
   assert.ok(Math.abs(snout.params.radiusBottom / H - 0.075) < 0.002 && Math.abs(snout.params.radiusTop / H - 0.045) < 0.002);
   assert.ok(Math.abs(snout.rotation[0] - Math.PI / 2 - bt) < 1e-3); // axis = skull axis, pitched down by the base tilt
   const front = [head.position[1] + axisY * head.params.radius * head.scale[2], head.position[2] + axisZ * head.params.radius * head.scale[2]];
@@ -223,21 +229,22 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   assert.ok(Math.hypot(root[0] as number - (front[0] as number), root[1] as number - (front[1] as number)) < 0.1 * H, 'snout starts at the front of the skull');
   assert.ok(snout.position[1] <= head.position[1] && snout.position[2] > head.position[2]); // forward, not up
   assert.ok(lum(part(s.parts, 'snout-tip').color) < 40);
-  // Crest: three round knobs (short stem + sphere) behind the skull centre, graded in size, in a head colour (never the accent).
+  // Crest (L49): four round knobs (short stem + sphere) in a fan behind the skull centre, centre largest, in a head colour (never the accent).
   const crest = s.parts.filter((p) => /^crest-\d$/.test(p.name));
   const stems = s.parts.filter((p) => p.name.startsWith('crest-stem-'));
-  assert.equal(crest.length, 3);
-  assert.equal(stems.length, 3);
-  assert.deepEqual(crest.map((c) => c.kind), ['sphere', 'sphere', 'sphere']);
-  assert.deepEqual(stems.map((c) => c.kind), ['cylinder', 'cylinder', 'cylinder']);
+  assert.equal(crest.length, 4);
+  assert.equal(stems.length, 4);
+  assert.deepEqual(crest.map((c) => c.kind), ['sphere', 'sphere', 'sphere', 'sphere']);
+  assert.deepEqual(stems.map((c) => c.kind), ['cylinder', 'cylinder', 'cylinder', 'cylinder']);
   const kr = crest.map((c) => c.params.radius / H);
-  assert.ok(new Set(kr.map((k) => k.toFixed(3))).size === 3 && Math.max(...kr) > 1.4 * Math.min(...kr), `knob sizes ${kr}`);
+  assert.ok(Math.max(...kr) > 1.4 * Math.min(...kr) && Math.max(kr[1] as number, kr[2] as number) === Math.max(...kr), `knob sizes ${kr}`);
+  assert.ok(crest.some((c) => c.position[0] < 0) && crest.some((c) => c.position[0] > 0), 'knobs fan out to both sides');
   assert.ok(crest.every((c) => c.position[2] < head.position[2] && c.position[1] > head.position[1] - 0.1 * head.params.radius));
   // Palette (L41): skull, cheek and snout use head primary, crest knobs and stems use a darker shade of head primary.
   const hp = base().palettes.head;
   assert.equal(head.color, hp.primary);
   assert.equal(part(s.parts, 'snout').color, hp.primary);
-  assert.ok([...crest, ...stems].every((c) => c.color === headShade(hp.primary)));
+  assert.ok([...crest, ...stems].every((c) => c.color === headShadeBy(hp.primary, 0.9)));
   // Eyes: diameter 0.055 H to 0.07 H, on the sides, mid height and above the snout root, ahead of the skull centre.
   for (const e of ['eye-left', 'eye-right']) {
     const eye = part(s.parts, e);
@@ -326,7 +333,7 @@ test('palette: snout and crest are drawn with the head palette, not the body pal
   const { primary, secondary } = m.palettes.head;
   assert.equal(part(s.parts, 'head').color, primary);
   assert.equal(part(s.parts, 'snout').color, primary);
-  for (const n of ['crest-0', 'crest-1', 'crest-2']) assert.equal(part(s.parts, n).color, headShade(primary));
+  for (const n of ['crest-0', 'crest-1', 'crest-2', 'crest-3']) assert.equal(part(s.parts, n).color, headShadeBy(primary, 0.9));
   assert.notEqual(secondary, headShade(primary));
   // The shade is a primary-derived colour: same hue, lower lightness.
   const [h0, , l0] = hsl(primary);
@@ -802,4 +809,44 @@ test('L47 octopus pose: front arms split left/right, side arms flare wide and cu
       });
     }
   }
+});
+
+test('L50 seahorse: long neck (visible about 0.30 H), base tilt 9 degrees, no belly patch on any family', () => {
+  assert.equal(SEAHORSE_BASE_TILT_RAD, (9 * Math.PI) / 180);
+  const s = withFamily('Syngnathidae');
+  const body = part(s.parts, 'body');
+  const H = 2 * body.scale[1];
+  const head = part(s.parts, 'head');
+  const skullBottom = s.headGroup.pivot[1] + head.position[1] - head.params.radius * head.scale[1];
+  const visible = (skullBottom - (body.position[1] + body.scale[1])) / H;
+  assert.ok(Math.abs(visible - SEAHORSE_NECK_VISIBLE_RATIO) < 0.03, `visible neck ${visible} H`);
+  const pts = part(s.parts, 'neck').points as Vec3[];
+  assert.ok((pts[3] as Vec3)[2] > 0 && (pts[3] as Vec3)[1] > 0.3 * H, 'neck rises and holds the head forward');
+  for (const f of ['Syngnathidae', 'Mammalia', 'Aves', 'Octopodidae', 'Zzz']) {
+    assert.ok(!withFamily(f).parts.some((p) => p.name === 'belly-patch'), f);
+  }
+});
+
+test('L49 seahorse: thin neck, three flush colour bands, mouth rim, four-knob coronet', () => {
+  const s = withFamily('Syngnathidae');
+  const H = 2 * part(s.parts, 'body').scale[1];
+  assert.equal(SEAHORSE_NECK_RADIUS_RATIO, 0.055);
+  const neck = part(s.parts, 'neck');
+  assert.ok(Math.abs(neck.params.radius / H - SEAHORSE_NECK_RADIUS_RATIO) < 1e-3);
+  // Waist: neck diameter against the body width stays under 0.35.
+  assert.ok((2 * neck.params.radius) / (2 * part(s.parts, 'body').scale[0]) < 0.35);
+  const hp = base().palettes.head.primary;
+  assert.equal(NECK_BAND_COUNT, 3);
+  for (let i = 0; i < 3; i++) {
+    const band = part(s.parts, `neck-band-${i}`);
+    assert.equal(band.kind, 'cylinder');
+    assert.ok(Math.abs(band.params.radiusTop / neck.params.radius - 1.02) < 0.01);
+    assert.ok(Math.abs(band.params.height / H - 0.006) < 0.001);
+    assert.equal(band.color, headShadeBy(hp, 0.94));
+  }
+  const rim = part(s.parts, 'snout-rim');
+  assert.equal(rim.color, headShade(hp));
+  assert.ok(part(s.parts, 'snout-tip').params.radiusTop < rim.params.radiusTop, 'dark opening sits inside the rim');
+  assert.equal(s.parts.filter((p) => /^crest-\d$/.test(p.name)).length, 4);
+  assert.ok(withFamily('Mammalia').parts.every((p) => !p.name.startsWith('neck-band') && p.name !== 'snout-rim'));
 });
