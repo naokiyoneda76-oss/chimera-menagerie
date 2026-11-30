@@ -162,15 +162,15 @@ The tasks in this file are executed in the order written. The order is one-direc
 
 ## Phase 7 — Hooks
 
-- [ ] 7.1 Create `.kiro/hooks/check-mcp-contracts.json` defining a hook with a file-save trigger on `mcp/*/src/**/*.ts`, `.kiro/settings/mcp.json`, `app/src/types.ts`. The hook boots each server from `mcp.json`, compares `tools/list` names and input schemas with the contracts in tech.md, calls tools with external APIs stubbed to fixed responses, and asserts the return shapes match the contracts. On failure, exit non-zero and print the offending tool name and field. (tech.md Hooks)
+- [x] 7.1 Create `.kiro/hooks/check-mcp-contracts.json` defining a hook with a file-save trigger on `mcp/*/src/**/*.ts`, `.kiro/settings/mcp.json`, `app/src/types.ts`. The hook boots each server from `mcp.json`, compares `tools/list` names and input schemas with the contracts in tech.md, calls tools with external APIs stubbed to fixed responses, and asserts the return shapes match the contracts. On failure, exit non-zero and print the offending tool name and field. (tech.md Hooks)
 
-- [ ] 7.2 Create `.kiro/hooks/check-city-snapshot-coverage.json` defining a hook with a file-save trigger on `app/src/data/cities.ts`, `app/src/care/snapshot.ts`. The hook verifies: every preset `city.id` has a `weather.json` key; every `city.speciesName` matches exactly one `species.json` record; manifest batch is consistent. On failure, exit non-zero and print the offending city and field. (tech.md Hooks)
+- [x] 7.2 Create `.kiro/hooks/check-city-snapshot-coverage.json` defining a hook with a file-save trigger on `app/src/data/cities.ts`, `app/src/care/snapshot.ts`. The hook verifies: every preset `city.id` has a `weather.json` key; every `city.speciesName` matches exactly one `species.json` record; manifest batch is consistent. On failure, exit non-zero and print the offending city and field. (tech.md Hooks)
 
-- [ ] 7.3 Create `.kiro/hooks/check-creature-svg.json` defining a hook with a file-save trigger on `app/src/creature/seed.ts`, `app/src/creature/generate.ts`, `app/src/render/svg.ts`. The hook tests: determinism (same inputs twice → byte-identical SVG), empty seismic → no aura and tremor 0, `klass: null` → head generated via family/phylum fallback. On failure, exit non-zero and print the offending test case and diff. (tech.md Hooks)
+- [x] 7.3 Create `.kiro/hooks/check-creature-svg.json` defining a hook with a file-save trigger on `app/src/creature/seed.ts`, `app/src/creature/generate.ts`, `app/src/render/svg.ts`. The hook tests: determinism (same inputs twice → byte-identical SVG), empty seismic → no aura and tremor 0, `klass: null` → head generated via family/phylum fallback. On failure, exit non-zero and print the offending test case and diff. (tech.md Hooks)
 
 Note: the `check-care-loop-recovery` hook definition is created in task 5.19, as the final task of the care-loop phase, after every function and test it exercises exists.
 
-- [ ] 7.4 Firing-verification experiments: confirm by experiment which triggers actually fire in this Kiro version (agent file save; post-task execution). Record the results in `docs/kiro-usage-log.md`. Any check whose trigger cannot be relied on also exists as an npm script. Documents must not claim a hook fires until its experiment passes. (tech.md Hooks) This includes the check-care-loop-recovery hook created in task 5.19.
+- [x] 7.4 Firing-verification experiments: confirm by experiment which triggers actually fire in this Kiro version (agent file save; post-task execution). Record the results in `docs/kiro-usage-log.md`. Any check whose trigger cannot be relied on also exists as an npm script. Documents must not claim a hook fires until its experiment passes. (tech.md Hooks) This includes the check-care-loop-recovery hook created in task 5.19.
 
 ---
 
