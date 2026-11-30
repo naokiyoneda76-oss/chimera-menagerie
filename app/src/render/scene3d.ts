@@ -65,7 +65,7 @@ export const EGG_BOTTOM_FULL = 0.06;
 export const SNOUT_LENGTH_RATIO = 0.32; // of body height
 export const SNOUT_ROOT_RADIUS_RATIO = 0.075;
 export const SNOUT_TIP_RADIUS_RATIO = 0.045;
-export const EYE_RADIUS_RATIO = 0.0275; // eye diameter 0.055 of body height
+export const EYE_RADIUS_RATIO = 0.0325; // eye diameter 0.065 of body height (specimen style, allowed 0.055 to 0.07)
 export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
 export const SEAHORSE_BASE_TILT_RAD = (20 * Math.PI) / 180; // long axis points this far below horizontal
 const CREST_LEAN_RAD = 0.2;
@@ -85,7 +85,9 @@ const HEAD_SHAPES: Record<string, HeadShape> = {
   Mammalia: { stretch: 1.15, tilt: 0.12, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
   Aves: { stretch: 1.12, tilt: 0.14, conn: [-0.7, -0.2], endY: 0.3, endZ: 0.03 },
 };
-export const CREST_HEIGHT_RATIO = [0.05, 0.08, 0.06] as const;
+export const CREST_KNOB_RADIUS_RATIO = [0.025, 0.04, 0.032] as const; // round knobs, graded in size (of body height)
+const CREST_STEM_LENGTH_RATIO = 0.03; // visible stem length (of body height)
+const CREST_STEM_RADIUS_RATIO = 0.013;
 
 // Ripple count by earthquake strength (aura.size, 0.3 to 1): below 0.35 none, then 1, 2, 3.
 export const RIPPLE_BANDS: readonly number[] = [0.35, 0.5, 0.75];
@@ -232,8 +234,8 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
     color: col(head.primary), params: { radius: r4(hr) }, ...head3,
   });
 
-  // Eyes on the skull sides, on the snout-root line, a little ahead of the skull centre.
-  const eyeY = 0.05;
+  // Eyes on the skull sides, near mid height and a little above the snout-root line, ahead of the skull centre.
+  const eyeY = 0.15;
   const eyeZ = 0.25 * stretch;
   const eyeX = 0.97 * Math.sqrt(1 - eyeY * eyeY - (eyeZ / stretch) ** 2);
   for (const side of [-1, 1]) {
@@ -246,10 +248,11 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
 
   switch (model.headFamily) {
     case 'Syngnathidae': {
-      // Cheek and jaw: a smaller ellipsoid in the same material, overlapping the rear-lower skull (declared contact).
+      // Cheek and jaw: a pronounced ellipsoid in the same material, bulging below and beside the snout root
+      // and overlapping the lower skull (declared contact), so the head reads as a face, not a ball plus a tube.
       add({
-        kind: 'sphere', name: 'cheek', position: at(0, -0.5 * hr, -0.55 * hr), scale: v3(1, 0.9, 1.25), rotation: skullRot,
-        color: col(head.primary), params: { radius: r4(0.62 * hr) }, ...head3,
+        kind: 'sphere', name: 'cheek', position: at(0, -0.55 * hr, 0.1 * hr), scale: v3(1.12, 0.9, 1.5), rotation: skullRot,
+        color: col(head.primary), params: { radius: r4(0.7 * hr) }, ...head3,
       });
       // Snout continues the skull axis from the front end.
       const len = SNOUT_LENGTH_RATIO * H;
@@ -268,18 +271,28 @@ export function buildScene(model: CreatureModel, health: HealthState): SceneDesc
         params: { radiusTop: r4(SNOUT_TIP_RADIUS_RATIO * H * 0.7), radiusBottom: r4(SNOUT_TIP_RADIUS_RATIO * H * 0.7), height: r4(0.008 * H) },
         ...head3,
       });
-      // Three crest cones on the rear-upper skull, leaning back, bases buried in the skull.
-      CREST_HEIGHT_RATIO.forEach((ratio, i) => {
+      // Three round crest knobs (short stem plus sphere) on the rear-upper skull, leaning back, stems buried in the skull.
+      CREST_KNOB_RADIUS_RATIO.forEach((ratio, i) => {
         const theta = ((40 + 18 * i) * Math.PI) / 180; // from straight up toward the back
         const py = Math.cos(theta) * hr;
         const pz = -Math.sin(theta) * stretch * hr;
         const nl = Math.hypot(Math.cos(theta), Math.sin(theta) / stretch);
         const alpha = Math.atan2(Math.sin(theta) / stretch / nl, Math.cos(theta) / nl) + CREST_LEAN_RAD; // lean from +y toward -z
-        const h = ratio * H;
-        const c = at(0, py + Math.cos(alpha) * 0.3 * h, pz - Math.sin(alpha) * 0.3 * h);
+        const dy = Math.cos(alpha);
+        const dz = -Math.sin(alpha);
+        const buried = 0.012 * H;
+        const stemLen = CREST_STEM_LENGTH_RATIO * H;
+        const knobR = ratio * H;
+        const sc = (d: number): Vec3 => at(0, py + dy * d, pz + dz * d); // point d along the lean from the surface
         add({
-          kind: 'cone', name: `crest-${i}`, position: c, scale: v3(1, 1, 1), rotation: v3(bt - alpha, 0, 0),
-          color: col(head.secondary), params: { radius: r4(0.03 * H), height: r4(h) }, ...head3,
+          kind: 'cylinder', name: `crest-stem-${i}`, position: sc((stemLen - buried) / 2), scale: v3(1, 1, 1), rotation: v3(bt - alpha, 0, 0),
+          color: col(head.secondary),
+          params: { radiusTop: r4(CREST_STEM_RADIUS_RATIO * H), radiusBottom: r4(CREST_STEM_RADIUS_RATIO * H), height: r4(stemLen + buried) },
+          ...head3,
+        });
+        add({
+          kind: 'sphere', name: `crest-${i}`, position: sc(stemLen + 0.6 * knobR), scale: v3(1, 1, 1), rotation: skullRot,
+          color: col(head.secondary), params: { radius: r4(knobR) }, ...head3,
         });
       });
       break;

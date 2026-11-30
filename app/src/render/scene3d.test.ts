@@ -174,7 +174,7 @@ test('headFamily variants differ and unknown falls back to head and eyes', () =>
   const ave = names('Aves');
   const gen = names('Zzz');
   assert.equal(new Set([syn, mam, ave, gen]).size, 4);
-  assert.ok(syn.includes('snout:cylinder') && syn.includes('crest-0:cone'));
+  assert.ok(syn.includes('snout:cylinder') && syn.includes('crest-0:sphere') && syn.includes('crest-stem-0:cylinder'));
   assert.ok(mam.includes('ear-left') && mam.includes('ear-right'));
   assert.ok(ave.includes('beak:cone'));
   assert.ok(gen.includes('head:sphere') && gen.includes('eye-left') && !gen.includes('snout') && !gen.includes('beak') && !gen.includes('ear'));
@@ -206,8 +206,9 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   assert.ok(Math.hypot(...rel) < head.params.radius * 1.35 + cheek.params.radius, 'cheek overlaps skull');
   const axisY = -Math.sin(bt);
   const axisZ = Math.cos(bt);
-  assert.ok(rel[1] as number * axisY + (rel[2] as number) * axisZ < 0, 'cheek sits behind the skull centre'); // rear
   assert.ok((rel[1] as number) < 0, 'cheek sits below the skull centre');
+  assert.ok(cheek.params.radius >= 0.6 * head.params.radius, 'cheek is pronounced');
+  assert.ok(cheek.scale[0] > 1, 'cheek bulges sideways');
   // Snout: long, thin, along the skull axis from the front end.
   const snout = part(s.parts, 'snout');
   assert.equal(snout.group, 'head');
@@ -219,17 +220,23 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   assert.ok(Math.hypot(root[0] as number - (front[0] as number), root[1] as number - (front[1] as number)) < 0.1 * H, 'snout starts at the front of the skull');
   assert.ok(snout.position[1] <= head.position[1] && snout.position[2] > head.position[2]); // forward, not up
   assert.ok(lum(part(s.parts, 'snout-tip').color) < 40);
-  // Crest: three cones on the rear-upper skull, behind its centre, in a head colour (never the complementary accent).
-  const crest = s.parts.filter((p) => p.name.startsWith('crest-'));
+  // Crest: three round knobs (short stem + sphere) behind the skull centre, graded in size, in a head colour (never the accent).
+  const crest = s.parts.filter((p) => /^crest-\d$/.test(p.name));
+  const stems = s.parts.filter((p) => p.name.startsWith('crest-stem-'));
   assert.equal(crest.length, 3);
-  assert.deepEqual(crest.map((c) => c.kind), ['cone', 'cone', 'cone']);
-  [0.05, 0.08, 0.06].forEach((r, i) => assert.ok(Math.abs((crest[i] as ScenePart).params.height / H - r) < 0.002));
+  assert.equal(stems.length, 3);
+  assert.deepEqual(crest.map((c) => c.kind), ['sphere', 'sphere', 'sphere']);
+  assert.deepEqual(stems.map((c) => c.kind), ['cylinder', 'cylinder', 'cylinder']);
+  const kr = crest.map((c) => c.params.radius / H);
+  assert.ok(new Set(kr.map((k) => k.toFixed(3))).size === 3 && Math.max(...kr) > 1.4 * Math.min(...kr), `knob sizes ${kr}`);
   assert.ok(crest.every((c) => c.position[2] < head.position[2] && c.position[1] > head.position[1] - 0.1 * head.params.radius));
-  assert.ok(crest.every((c) => c.color === head.color || c.color === part(s.parts, 'snout').color));
-  // Eyes: small (diameter 0.055 H), on the sides, ahead of the skull centre.
+  assert.ok([...crest, ...stems].every((c) => c.color === head.color || c.color === part(s.parts, 'snout').color));
+  // Eyes: diameter 0.055 H to 0.07 H, on the sides, mid height and above the snout root, ahead of the skull centre.
   for (const e of ['eye-left', 'eye-right']) {
     const eye = part(s.parts, e);
-    assert.ok(Math.abs((2 * eye.params.radius) / H - 0.055) < 0.002);
+    const d = (2 * eye.params.radius) / H;
+    assert.ok(d >= 0.055 - 0.001 && d <= 0.07 + 0.001, `eye diameter ${d}`);
+    assert.ok(eye.position[1] >= head.position[1] - 0.001, 'eye at or above skull mid height');
     assert.ok(Math.abs(eye.position[0]) > 0.6 * head.params.radius);
   }
   assert.ok(part(s.parts, 'eye-left').position[0] < 0 && part(s.parts, 'eye-right').position[0] > 0);
