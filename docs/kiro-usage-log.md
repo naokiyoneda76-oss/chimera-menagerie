@@ -448,3 +448,11 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 (g) The L42 antenna test dropped its 0.06 head-radius check, which no longer applies to a head-height-based antenna.
 
 **Verification status**: `npm test` passes in the sandbox (242 of 242, 0 failed). The three `check:*` scripts pass. `scene3d.ts` type-checks with the global `tsc --strict --noUncheckedIndexedAccess --noUnusedLocals`. `node_modules` is not installed, so the project `tsc`, `npm run build` and the real render were not run. The look is unverified.
+
+## Final verification record (2026-12-01, director-run on main)
+
+- Build: `npm run build` (tsc + vite) — success. Tests: `npm test` — 242 passed / 0 failed. Production dist contains zero "fixture" occurrences.
+- Deployed build: GitHub Pages serves index hash kw5P9kMA (main at design v2.24), published from an isolated clone.
+- Live revival on the deployed build (Fukuoka, 2026-12-01 01:03–01:05 JST): before — Wilted (stale data), "Data as of 513 min ago", all three feeds snapshot (recorded 2026-11-30T07:36:02.762Z), Specimen ID 208d734c. After Feed — Fresh, "Data as of 5 min ago", all three feeds live, message "Revived: all three feeds returned live data with every reference time within 30 minutes.", Specimen ID c4daa83b. Screenshots: docs/evidence/revival-fukuoka-before-1.png, docs/evidence/revival-fukuoka-after-1.png.
+- Partial-failure observation (same session): three earlier Feed attempts revived seismic and species only; weather fell back to its snapshot and the UI reported exactly that ("Wilted because a feed failed: weather fell back to its recorded snapshot. Live: earthquakes, species"). A reload and retry achieved the full revival.
+- Species readability (blind reads, image only, unprimed conversations, 2026-11-30–12-01): seahorse — first candidate in three consecutive reads plus an independent Gemini check by the project owner; octopus 90/100 first candidate; bear first candidate; owl 85/100 first candidate; raven first candidate after the beak rebuild (first round failed: platypus); koala 90/100 first candidate; butterfly first candidate.
