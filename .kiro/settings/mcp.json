@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "weather-mcp": {
+      "command": "node",
+      "args": ["mcp/weather-mcp/src/index.ts"],
+      "env": {},
+      "disabled": false
+    },
+    "seismic-mcp": {
+      "command": "node",
+      "args": ["mcp/seismic-mcp/src/index.ts"],
+      "env": {},
+      "disabled": false
+    },
+    "species-mcp": {
+      "command": "node",
+      "args": ["mcp/species-mcp/src/index.ts"],
+      "env": {},
+      "disabled": false
+    }
+  }
+}
