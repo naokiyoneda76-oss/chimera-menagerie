@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, SUCKER_FACING, headTint, LIGHTING, ARM_TIP_RADIUS_RATIO, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, SUCKER_TIP_ARMS, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, SUCKER_FACING, headTint, neckPlateTone, LIGHTING, ARM_TIP_RADIUS_RATIO, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, SUCKER_TIP_ARMS, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARMS, OCTOPUS_ARM_COUNT, OCTOPUS_DOME_STRETCH_Y, SUCKER_ARMS, SUCKER_RADIUS_RATIO, SUCKER_FLATNESS, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -297,7 +297,12 @@ test('L51 ventral plates: 5 to 6 flat tinted ellipsoids on the front of the neck
   const axis = neck.points as Vec3[];
   plates.forEach((p, i) => {
     assert.equal(p.kind, 'sphere');
-    assert.equal(p.color, headTint(hp));
+    assert.equal(p.color, neckPlateTone(hp));
+    const [ph, ps, pl] = hsl(p.color), [nh, ns, nl] = hsl(hp);
+    assert.ok(pl - nl >= 0.04 - 0.01 && pl - nl <= 0.06 + 0.01, `plate lightness delta ${pl - nl}`); // +5 points, 8-bit rounding slack
+    assert.ok(Math.abs(ph - nh) < 3 || ns < 0.05, 'same hue');
+    assert.ok(Math.abs(ps - ns) < 0.05, 'same saturation');
+    assert.ok(pl < hsl(headTint(hp))[2], 'much subtler than the old tint');
     const height = (2 * p.params.radius * p.scale[1]) / H;
     const width = (2 * p.params.radius * p.scale[0]) / H;
     assert.ok(height >= 0.035 - 1e-3 && height <= 0.045 + 1e-3, `height ${height}`);

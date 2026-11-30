@@ -285,3 +285,13 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 
 **Verification status**: `npm test` passes in the sandbox (197 of 197; was 196). `tsc`, build and the real render were not run here, so the look is unverified and merge-side.
 
+
+## L54: seahorse belly plate tone (design v2.15)
+
+**Why**: The third blind read returned the seahorse as the first candidate ("strong"); the platypus and chick readings disappeared. The only new remark: the white neck parts look like a scarf or collar, because the belly plates were too bright.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.15, tasks.md 9.30): `neck-plate-*` colour from `headTint(head.primary)` to new `neckPlateTone(head.primary)` (lightness +0.05 over head primary, hue and saturation kept). No change to plate shape, position, count, protrusion or any other part or family.
+
+**Interpretation**: "+4 to 6%" read as +5 lightness points (absolute HSL L), not x1.05.
+
+**Verification status**: `npm test` passes in the sandbox (197 of 197, 0 failed). Build and real render not run; the look is unverified.
