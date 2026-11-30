@@ -36,3 +36,15 @@ Run these from the repository root on a machine with network access (Node 22.18 
 4. `node scripts/refresh-snapshot-bundle.ts <runId>` (takes the migration branch and archives the raw files into `app/src/data/snapshots-previous-raw/`).
 5. `node scripts/verify-bundled-snapshot.ts` (must print OK).
 6. After step 4, `app/src/feeds/feeds.test.ts` and `app/src/phase0.test.ts` read the raw recordings from `app/src/data/snapshots/` and must be repointed to `app/src/data/snapshots-previous-raw/` before the app tests pass again.
+
+## 2026-11-30 — Live MCP run + first bundle migration (submission side, local environment)
+The Kiro Web sandbox cannot reach Open-Meteo / USGS / GBIF (all fetches failed there), so the live run was executed from the local environment against the same three MCP servers (stdio JSON-RPC), runId `2026-11-30T07-33-45-436Z`:
+- weather-mcp `get_current_weather` × 7 cities — all returned live normalized values (observed 2026-11-30T07:30Z); sanity-checked against the Phase 1 normalizers (shapes match).
+- weather-mcp `refresh_weather_snapshot` — staged candidates for all 7 cities.
+- seismic-mcp `get_seismic_summary` — eventCount 25, maxMagnitude 7.4, anyTsunami true (live USGS M4.5+ past-day feed).
+- seismic-mcp `refresh_seismic_snapshot` — staged (featureCount 25).
+- species-mcp `validate_species_seed_list` — **22/22 EXACT** (Hippocampus kuda included, klass null accepted per spec).
+- species-mcp `refresh_species_snapshot` — staged 22 records with resolvedAtUtc from this pass.
+- `scripts/refresh-snapshot-bundle.ts <runId>` — committed via the **migration** branch: Day-0 raw files archived to `app/src/data/snapshots-previous-raw/`, normalized bundle committed.
+- `scripts/verify-bundled-snapshot.ts` — **OK: all 7 cities resolve every slice to 'snapshot' (zero emergency)** (task 6.10 pass condition).
+Decisions informed: preset city list and species seed list confirmed final; production bundle is now normalized; follow-ups applied (raw-format tests repointed to snapshots-previous-raw/, bundled-snapshot cast removed — build and 168 tests pass).
