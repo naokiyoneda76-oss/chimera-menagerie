@@ -178,3 +178,15 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 - Tests (5 new): lighting, mantle hue, arm length/taper/suckers, ring ratio, `--ok` value and contrast.
 
 **Verification status**: `npm test` passes in the sandbox (177 tests: 172 existing plus 5 new). `npm ci` is blocked in the sandbox, so `tsc`, `npm run build` and the real-render check of lighting, tapered arms and suckers are merge-side.
+
+## L44: fine adjustments from the L43 real render check
+
+**Why**: The real render check of L43 showed the seahorse neck rings still read as a dark bellows, the octopus mantle/head colour border was still faintly visible, and the suckers sat on the inside of the arms, out of view from the default camera.
+
+**What changed** (`render/scene3d.ts`, `render/scene3d.test.ts`, design.md v2.6, tasks.md 9.20):
+- Neck rings: new `neckRingShade` (lightness x0.92, was `headShade` x0.7); `NECK_RING_HEIGHT_RATIO` 0.022 to 0.011. Radius 1.04 and count 4 kept.
+- Octopus mantle: `MANTLE_LIGHTNESS` 0.85 to 0.92.
+- Suckers: outward normal is `SUCKER_FACING` (toward the camera at azimuth 37, elevation 10), projected perpendicular to the arm tangent. Min cosine to the camera direction rose from 0.62 to 0.82 across the 6 suckers.
+- Tests (3 new, 1 adjusted): ring shade and thickness, mantle ratio, sucker facing (cosine > 0.8); the L43 ring colour assertion now uses `neckRingShade`.
+
+**Verification status**: `npm test` passes in the sandbox (180 tests: 177 existing plus 3 new). `npm ci` is blocked in the sandbox (403), so `tsc`, `npm run build` and the real-render check are merge-side.

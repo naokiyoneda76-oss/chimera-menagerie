@@ -4,7 +4,8 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { buildScene, headShade, mantleShade, headTint, LIGHTING, NECK_RING_RADIUS_MULT, ARM_TIP_RADIUS_RATIO, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
+import { NECK_RADIUS_RATIO } from './scene3d.ts';
+import { buildScene, headShade, neckRingShade, NECK_RING_HEIGHT_RATIO, MANTLE_LIGHTNESS, SUCKER_FACING, mantleShade, headTint, LIGHTING, NECK_RING_RADIUS_MULT, ARM_TIP_RADIUS_RATIO, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -349,7 +350,7 @@ test('neck: forward arc and 3 to 4 segment rings along the tangent with a darker
   for (const r of rings) {
     assert.equal(r.kind, 'cylinder');
     assert.equal(r.group, 'head');
-    assert.equal(r.color, headShade(m.palettes.head.primary));
+    assert.equal(r.color, neckRingShade(m.palettes.head.primary));
     assert.ok(r.params.radiusTop > nr && r.params.height < r.params.radiusTop, 'flat disc wider than the neck');
     const [, y, z] = r.position;
     assert.ok(y > 0 && z > 0 && y < (pts[3] as Vec3)[1] && z < (pts[3] as Vec3)[2] + 1e-3);
@@ -574,4 +575,53 @@ test('L43 badge colour: --ok is #2b7043 and gives at least 4.5:1 against white',
   const hex = m![1]!;
   const L = 0.2126 * lin(parseInt(hex.slice(1, 3), 16)) + 0.7152 * lin(parseInt(hex.slice(3, 5), 16)) + 0.0722 * lin(parseInt(hex.slice(5, 7), 16));
   assert.ok(1.05 / (L + 0.05) >= 4.5);
+});
+
+test('L44 neck rings: lightness x0.92 of the head primary, half the old thickness, radius ratio and count kept', () => {
+  const m = { ...base(), headFamily: 'Syngnathidae' };
+  const s = buildScene(m, 'fresh');
+  const rings = s.parts.filter((p) => p.name.startsWith('neck-ring-'));
+  assert.equal(rings.length, 4);
+  const [, , l0] = hsl(m.palettes.head.primary);
+  const [, , l1] = hsl(neckRingShade(m.palettes.head.primary));
+  assert.ok(Math.abs(l1 / l0 - 0.92) < 0.03, `ratio ${l1 / l0}`);
+  assert.equal(NECK_RING_HEIGHT_RATIO, 0.011);
+  const nr = part(s.parts, 'neck').params.radius;
+  for (const r of rings) {
+    assert.equal(r.color, neckRingShade(m.palettes.head.primary));
+    assert.ok(Math.abs(r.params.radiusTop / nr - 1.04) < 0.01);
+    // height = ratio x body height, neck radius = 0.1 x body height
+    assert.ok(Math.abs(r.params.height / nr - NECK_RING_HEIGHT_RATIO / NECK_RADIUS_RATIO) < 0.01);
+  }
+  assert.ok(NECK_RING_HEIGHT_RATIO <= 0.022 / 2 + 1e-9);
+});
+
+test('L44 octopus mantle lightness x0.92', () => {
+  assert.equal(MANTLE_LIGHTNESS, 0.92);
+  const p = base().palettes.head.primary;
+  const [, , l0] = hsl(p);
+  const [, , l1] = hsl(mantleShade(p));
+  assert.ok(Math.abs(l1 / l0 - 0.92) < 0.03);
+});
+
+test('L44 octopus suckers sit on the camera-facing side of the arms', () => {
+  const m = { ...base(), headFamily: 'Octopodidae' };
+  const s = buildScene(m, 'fresh');
+  const cam = SUCKER_FACING;
+  assert.ok(Math.abs(Math.hypot(...cam) - 1) < 1e-6);
+  const suckers = s.parts.filter((p) => p.name.startsWith('sucker-'));
+  assert.equal(suckers.length, 6);
+  for (const k of suckers) {
+    const [, arm] = k.name.split('-');
+    const a = part(s.parts, `arm-${arm}`);
+    const ctrl = a.points as Vec3[];
+    const pts: Vec3[] = [];
+    for (let j = 0; j < ctrl.length - 1; j++) for (let u = 0; u < 50; u++) pts.push([0, 1, 2].map((q) => ctrl[j]![q]! + (ctrl[j + 1]![q]! - ctrl[j]![q]!) * (u / 50)) as Vec3);
+    // nearest centre-line point approximates the arm axis at the sucker
+    const c = pts.reduce((b, q) => (Math.hypot(q[0] - k.position[0], q[1] - k.position[1], q[2] - k.position[2]) < Math.hypot(b[0] - k.position[0], b[1] - k.position[1], b[2] - k.position[2]) ? q : b));
+    const d: Vec3 = [k.position[0] - c[0], k.position[1] - c[1], k.position[2] - c[2]];
+    const dl = Math.hypot(...d) || 1;
+    const cos = (d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2]) / dl;
+    assert.ok(cos > 0.8, `${k.name} faces the default camera (cos ${cos.toFixed(2)})`);
+  }
 });

@@ -87,7 +87,7 @@ export const EYE_RADIUS_RATIO = 0.04; // eye diameter 0.08 of body height (L40, 
 export const EYE_HIGHLIGHT_RADIUS_RATIO = 0.3; // of the eye radius
 export const NECK_RING_COUNT = 4;
 export const NECK_RING_RADIUS_MULT = 1.04; // ring radius / neck radius
-const NECK_RING_HEIGHT_RATIO = 0.022; // of body height
+export const NECK_RING_HEIGHT_RATIO = 0.011; // of body height (L44: half of the L43 0.022)
 export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
 export const SEAHORSE_BASE_TILT_RAD = (12 * Math.PI) / 180; // long axis points this far below horizontal
 const CREST_LEAN_RAD = 0.2;
@@ -132,12 +132,20 @@ export function headShade(primary: string): string {
   return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
 }
 const HEAD_SHADE_LIGHTNESS = 0.7;
+export const NECK_RING_LIGHTNESS = 0.92; // L44: subtle shade so the neck does not read as a bellows
+export function neckRingShade(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s, l * NECK_RING_LIGHTNESS);
+}
 const HEAD_TINT_LIGHTNESS = 1.35; // octopus suckers: same hue, lighter
-export const MANTLE_LIGHTNESS = 0.85; // octopus mantle: close to head primary, slightly darker, same hue
+export const MANTLE_LIGHTNESS = 0.92; // octopus mantle: close to head primary, slightly darker, same hue
 export const ARM_LENGTH_MULT = 1.4;
 export const ARM_TIP_RADIUS_RATIO = 0.25; // tip radius / root radius
 export const SUCKER_ARMS = [2, 3] as const; // front arms (nearest the camera, +x)
 export const SUCKERS_PER_ARM = 3;
+// Unit vector from the target toward the default camera (azimuth 37 deg, elevation 10 deg); suckers face it.
+const CAM_AZ = (37 * Math.PI) / 180, CAM_EL = (10 * Math.PI) / 180;
+export const SUCKER_FACING: Vec3 = [Math.cos(CAM_EL) * Math.sin(CAM_AZ), Math.sin(CAM_EL), Math.cos(CAM_EL) * Math.cos(CAM_AZ)];
 export function headTint(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, Math.min(0.85, l * HEAD_TINT_LIGHTNESS + 0.05));
@@ -338,7 +346,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const [pos, tan] = neckSample((i + 1) / (NECK_RING_COUNT + 1));
     add({
       kind: 'cylinder', name: `neck-ring-${i}`, position: pos, scale: v3(1, 1, 1), rotation: v3(Math.atan2(tan[2], tan[1]), 0, 0),
-      color: col(headShade(head.primary)),
+      color: col(neckRingShade(head.primary)),
       params: {
         radiusTop: r4(NECK_RADIUS_RATIO * H * NECK_RING_RADIUS_MULT), radiusBottom: r4(NECK_RADIUS_RATIO * H * NECK_RING_RADIUS_MULT),
         height: r4(NECK_RING_HEIGHT_RATIO * H),
@@ -453,8 +461,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
             const t = 0.35 + 0.2 * k;
             const [c, tan] = sampleCurve(pts, t);
             const rAt = armR * (1 + (ARM_TIP_RADIUS_RATIO - 1) * t);
-            // Outward normal: toward the viewer side (+x, +z), perpendicular-ish to the tangent.
-            const n0: Vec3 = [0.8, 0, 0.35];
+            // Outward normal: toward the default camera (azimuth 37, elevation 10), made perpendicular to the tangent (L44).
+            const n0: Vec3 = SUCKER_FACING;
             const dot = n0[0] * tan[0] + n0[1] * tan[1] + n0[2] * tan[2];
             const tl = Math.hypot(...tan) || 1;
             const n: Vec3 = [n0[0] - (dot * tan[0]) / (tl * tl), n0[1] - (dot * tan[1]) / (tl * tl), n0[2] - (dot * tan[2]) / (tl * tl)];
