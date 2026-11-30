@@ -138,8 +138,18 @@ function seismicPart(s: SeismicValues): { aura: CreatureModel['aura']; palette: 
 
 const present = (s: string | null): s is string => s !== null && s.trim() !== '';
 
-// klass -> family -> phylum -> generic. Never blank.
+// Head keys that scene3d.ts (buildScene) has a dedicated part table for. Keep in sync with its `HEAD_SHAPES` and
+// the `switch (model.headFamily)` cases there: Syngnathidae, Octopodidae/Cephalopoda, Mammalia, Aves; Insecta is
+// listed so the Naha record keeps a stable key (it uses the generic head parts).
+const KNOWN_HEAD_KEYS: ReadonlySet<string> = new Set(['Syngnathidae', 'Octopodidae', 'Cephalopoda', 'Mammalia', 'Aves', 'Insecta']);
+
+// (family, klass, phylum): the first value that is a known head key. GBIF maps a seahorse to
+// class Actinopterygii / family Syngnathidae, so a klass-first rule would hide the family and fall back to the
+// generic head on the live path. With no known key: klass -> family -> phylum -> generic. Never blank.
 function headFamilyOf(sp: SpeciesValues | EmergencySpeciesValues): string {
+  for (const v of [sp.family, sp.klass, sp.phylum]) {
+    if (present(v) && KNOWN_HEAD_KEYS.has(v.trim())) return v.trim();
+  }
   if (present(sp.klass)) return sp.klass.trim();
   if (present(sp.family)) return sp.family.trim();
   if (present(sp.phylum)) return sp.phylum.trim();

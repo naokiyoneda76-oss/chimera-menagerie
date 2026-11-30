@@ -140,3 +140,15 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Measured with a geometric proxy in the sandbox** (orthographic projection of the part bounds, same 37/10 degree camera): fresh seahorse about 77% of the canvas height, skull-only width ratio 0.58 to 0.49. The proxy gave about 76% for the L39 code, not 62.1%, so the absolute canvas values must be re-measured on a real render.
 
 **Verification status**: `npm test` passes (163 tests) in the sandbox. `npm install` is impossible there, so `npm run build`, the three.js type check and the canvas re-measurement are merge-side.
+
+## L41: octopus head, live-path head family, same-hue rings and crest, seahorse tilt
+
+**Why**: `feeds/species.ts` maps the GBIF `class` to `klass`, so the live Hippocampus kuda record is klass `Actinopterygii` / family `Syngnathidae`. The klass-first `headFamilyOf` returned `Actinopterygii` and the live Tokyo creature got the generic head (the snapshot path was unaffected). Separately, the octopus head was only a mantle ellipsoid, the neck rings and crest used the head secondary colour (green and floating on Tokyo), and the fresh seahorse snout pointed too far down.
+
+**What changed** (`creature/generate.ts`, `render/scene3d.ts`, tests, design.md v2.3, tasks.md 9.17):
+- `headFamilyOf`: first of (family, klass, phylum) in the known head key set {Syngnathidae, Octopodidae, Cephalopoda, Mammalia, Aves, Insecta}; else klass -> family -> phylum -> `'Generic'`. Test runs GBIF-shaped records of the 7 preset species through `normalizeSpecies` and `generateCreature`.
+- Octopus: 4 arm tubes (CatmullRom, head primary, arcing down and forward) and a side siphon cone, in addition to the mantle.
+- Rings, crest stems and knobs: `headShade(head.primary)` (same hue, lightness x0.7). Tests pin the colour.
+- Syngnathidae base tilt 20 to 12 degrees.
+
+**Verification status**: `npm test` passes in the sandbox (166 tests: 163 existing plus 3 new). `tsc` fails in the sandbox only because the `vite/client` types are not installed, so `tsc`, `npm run build` and a real-render check of the octopus head are merge-side.

@@ -71,7 +71,7 @@ export const NECK_RING_COUNT = 4;
 export const NECK_RING_RADIUS_MULT = 1.4; // ring radius / neck radius
 const NECK_RING_HEIGHT_RATIO = 0.022; // of body height
 export const SKULL_STRETCH = 1.35; // Syngnathidae skull length along its axis, relative to its width
-export const SEAHORSE_BASE_TILT_RAD = (20 * Math.PI) / 180; // long axis points this far below horizontal
+export const SEAHORSE_BASE_TILT_RAD = (12 * Math.PI) / 180; // long axis points this far below horizontal
 const CREST_LEAN_RAD = 0.2;
 
 interface HeadShape {
@@ -108,6 +108,12 @@ const EYE_HIGHLIGHT_COLOR = '#ffffff';
 
 const r4 = (x: number): number => Math.round(x * 10000) / 10000;
 const v3 = (x: number, y: number, z: number): Vec3 => [r4(x), r4(y), r4(z)];
+// Same-hue darker shade of the head primary, for the neck rings and crest knobs (secondary floats off the head).
+export function headShade(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
+}
+const HEAD_SHADE_LIGHTNESS = 0.7;
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
 
 function channels(hex: string): [number, number, number] {
@@ -283,7 +289,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const [pos, tan] = neckSample((i + 1) / (NECK_RING_COUNT + 1));
     add({
       kind: 'cylinder', name: `neck-ring-${i}`, position: pos, scale: v3(1, 1, 1), rotation: v3(Math.atan2(tan[2], tan[1]), 0, 0),
-      color: col(head.secondary),
+      color: col(headShade(head.primary)),
       params: {
         radiusTop: r4(NECK_RADIUS_RATIO * H * NECK_RING_RADIUS_MULT), radiusBottom: r4(NECK_RADIUS_RATIO * H * NECK_RING_RADIUS_MULT),
         height: r4(NECK_RING_HEIGHT_RATIO * H),
@@ -360,24 +366,45 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
         const sc = (d: number): Vec3 => at(0, py + dy * d, pz + dz * d); // point d along the lean from the surface
         add({
           kind: 'cylinder', name: `crest-stem-${i}`, position: sc((stemLen - buried) / 2), scale: v3(1, 1, 1), rotation: v3(bt - alpha, 0, 0),
-          color: col(head.secondary),
+          color: col(headShade(head.primary)),
           params: { radiusTop: r4(CREST_STEM_RADIUS_RATIO * H), radiusBottom: r4(CREST_STEM_RADIUS_RATIO * H), height: r4(stemLen + buried) },
           ...head3,
         });
         add({
           kind: 'sphere', name: `crest-${i}`, position: sc(stemLen + 0.6 * knobR), scale: v3(1, 1, 1), rotation: skullRot,
-          color: col(head.secondary), params: { radius: r4(knobR) }, ...head3,
+          color: col(headShade(head.primary)), params: { radius: r4(knobR) }, ...head3,
         });
       });
       break;
     }
     case 'Octopodidae':
     case 'Cephalopoda': {
-      // Octopus head: a large rounded mantle behind and above the skull, in the head secondary colour.
-      // 'Cephalopoda' is an alias because headFamilyOf prefers the class (klass) over the family.
+      // Octopus head: a large rounded mantle behind and above the skull (head secondary), four short arm tubes
+      // curving down and forward from the head base (head primary), and a small siphon cone on the side.
+      // 'Cephalopoda' is an alias: a record whose family is unknown may still arrive with class Cephalopoda.
       add({
         kind: 'sphere', name: 'mantle', position: at(0, 0.45 * hr, -0.55 * hr), scale: v3(1, 1.15, 1.2), rotation: skullRot,
         color: col(head.secondary), params: { radius: r4(0.85 * hr) }, ...head3,
+      });
+      const armR = 0.2 * hr;
+      for (let i = 0; i < 4; i++) {
+        const sx4 = (i - 1.5) * 0.5 * hr; // spread across the width of the head base
+        const out = 1 + 0.12 * Math.abs(i - 1.5); // outer arms flare a little
+        add({
+          kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
+          params: { radius: r4(armR) }, group: 'head',
+          points: [
+            at(sx4 * 0.8, -0.6 * hr, 0.3 * hr),
+            at(sx4 * out, -0.85 * hr, 0.9 * hr),
+            at(sx4 * out * 1.15, -1.05 * hr, 1.5 * hr),
+            at(sx4 * out * 1.25, -1.35 * hr, 1.9 * hr),
+          ],
+        });
+      }
+      // Siphon: small cone on the right side of the mantle, pointing back and outward.
+      add({
+        kind: 'cone', name: 'siphon', position: at(0.95 * hr, 0.1 * hr, -0.35 * hr), scale: v3(1, 1, 1),
+        rotation: v3(bt, 0, -Math.PI / 2 + 0.3), color: col(head.primary), params: { radius: r4(0.14 * hr), height: r4(0.4 * hr) }, ...head3,
       });
       break;
     }

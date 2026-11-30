@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CITIES } from '../data/cities.ts';
 import type { CityPreset, FeedSlices, SpeciesValues } from '../types.ts';
+import { normalizeSpecies } from '../feeds/species.ts';
 import { generateCreature } from './generate.ts';
 import { deriveIntegratedSeed, deriveSeismicSeed, deriveSpeciesSeed, deriveWeatherSeed, mulberry32 } from './seed.ts';
 
@@ -235,4 +236,36 @@ test('emergency species values produce a non-blank head family', () => {
   const m = generateCreature(s, tokyo);
   assert.equal(m.headFamily, 'Generic');
   assert.ok(m.displayName.endsWith(' Tokyo'));
+});
+
+test('L41 headFamilyOf: GBIF-shaped records of the 7 preset species give the expected head family', () => {
+  // Real GBIF species/match shapes (class and family), passed through the live-path normalizer.
+  const gbif: Record<string, [string, string, string, string, string]> = {
+    tokyo: ['Hippocampus kuda', 'Actinopterygii', 'Syngnathidae', 'Chordata', 'Hippocampus'],
+    osaka: ['Octopus vulgaris', 'Cephalopoda', 'Octopodidae', 'Mollusca', 'Octopus'],
+    sapporo: ['Ursus arctos', 'Mammalia', 'Ursidae', 'Chordata', 'Ursus'],
+    fukuoka: ['Bubo bubo', 'Aves', 'Strigidae', 'Chordata', 'Bubo'],
+    naha: ['Danaus plexippus', 'Insecta', 'Nymphalidae', 'Arthropoda', 'Danaus'],
+    reykjavik: ['Corvus corax', 'Aves', 'Corvidae', 'Chordata', 'Corvus'],
+    sydney: ['Phascolarctos cinereus', 'Mammalia', 'Phascolarctidae', 'Chordata', 'Phascolarctos'],
+  };
+  const expected: Record<string, string> = {
+    tokyo: 'Syngnathidae', osaka: 'Octopodidae', sapporo: 'Mammalia', fukuoka: 'Aves', naha: 'Insecta', reykjavik: 'Aves', sydney: 'Mammalia',
+  };
+  for (const [id, [name, klass, family, phylum, genus]] of Object.entries(gbif)) {
+    const city = CITIES.find((c) => c.id === id) as CityPreset;
+    assert.equal(city.speciesName, name);
+    const draft = normalizeSpecies({ scientificName: name, canonicalName: name, usageKey: 1, matchType: 'EXACT', class: klass, family, phylum, genus });
+    const s = makeSlices();
+    s.species.values = { ...draft, resolvedAtUtc: T };
+    assert.equal(generateCreature(s, city).headFamily, expected[id], id);
+  }
+});
+
+test('L41 headFamilyOf: unknown family keeps the klass -> family -> phylum fallback', () => {
+  const s = makeSlices();
+  s.species.values = { ...baseSpecies, family: 'Unknownidae', klass: 'Reptilia' };
+  assert.equal(generateCreature(s, tokyo).headFamily, 'Reptilia');
+  s.species.values = { ...baseSpecies, family: 'Unknownidae', klass: 'Cephalopoda' };
+  assert.equal(generateCreature(s, tokyo).headFamily, 'Cephalopoda');
 });
