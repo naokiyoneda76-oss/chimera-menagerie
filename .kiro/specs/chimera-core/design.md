@@ -350,7 +350,7 @@ Final rescue: if `loadSnapshot` throws, build slices from `EMERGENCY_FEED_VALUES
 5. Call `generateCreature(slices, city)` → model.
 6. Return `{ slices, health, cityId: city.id, model, manifestFetchedAtUtc }`. The renderer will apply wilt if `health !== 'fresh'`.
 
-Race guard: monotonic request sequence. Each call takes the next sequence number; when a call finishes, if its sequence is no longer the latest, discard the result entirely (no UI update).
+Race guard: the operation sequence defined by Contract 1. Every `executeFeed` call AND every city change (`displayFromSnapshot` via the care controller) takes the next sequence number. When a Feed finishes, if its sequence is no longer the latest, its result is discarded entirely — no creature, health, label, data-age, or loading-indicator update. A city change therefore invalidates any in-flight Feed.
 
 Timeout: each fetch is wrapped with an 8-second `AbortController` timeout; a timeout triggers rejection.
 
