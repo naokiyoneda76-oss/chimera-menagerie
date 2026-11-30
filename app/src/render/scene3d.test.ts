@@ -139,12 +139,12 @@ test('wilt colours: saturation x0.30, lightness down but floored, hue kept, neve
   }
 });
 
-test('head: 0.51x body width, clear of the body, only the neck root overlaps', () => {
+test('head: 0.4335x body width (0.51 x 0.85), clear of the body, only the neck root overlaps', () => {
   const m = { ...base(), bulk: 1.3, posture: 'neutral' as const, postureTiltDeg: 0 };
   const s = buildScene(m, 'fresh');
   const body = part(s.parts, 'body');
   const head = part(s.parts, 'head');
-  assert.ok(Math.abs((2 * head.params.radius) / (2 * body.scale[0]) - 0.51) < 1e-3);
+  assert.ok(Math.abs((2 * head.params.radius) / (2 * body.scale[0]) - 0.4335) < 1e-3);
   assert.equal(head.group, 'head');
   const bodyTop = body.position[1] + body.scale[1];
   const headBottom = s.headGroup.pivot[1] + head.position[1] - 1.1 * head.params.radius; // skull is tilted, 1.1 covers its lowest point
@@ -230,12 +230,16 @@ test('Syngnathidae: elongated tilted skull, axial snout, rear-upper crest, small
   const kr = crest.map((c) => c.params.radius / H);
   assert.ok(new Set(kr.map((k) => k.toFixed(3))).size === 3 && Math.max(...kr) > 1.4 * Math.min(...kr), `knob sizes ${kr}`);
   assert.ok(crest.every((c) => c.position[2] < head.position[2] && c.position[1] > head.position[1] - 0.1 * head.params.radius));
-  assert.ok([...crest, ...stems].every((c) => c.color === head.color || c.color === part(s.parts, 'snout').color));
+  // Palette (L40): skull, cheek and snout use head primary, crest knobs and stems use head secondary.
+  const hp = base().palettes.head;
+  assert.equal(head.color, hp.primary);
+  assert.equal(part(s.parts, 'snout').color, hp.primary);
+  assert.ok([...crest, ...stems].every((c) => c.color === hp.secondary));
   // Eyes: diameter 0.055 H to 0.07 H, on the sides, mid height and above the snout root, ahead of the skull centre.
   for (const e of ['eye-left', 'eye-right']) {
     const eye = part(s.parts, e);
     const d = (2 * eye.params.radius) / H;
-    assert.ok(d >= 0.055 - 0.001 && d <= 0.07 + 0.001, `eye diameter ${d}`);
+    assert.ok(Math.abs(d - 0.08) < 0.001, `eye diameter ${d}`);
     assert.ok(eye.position[1] >= head.position[1] - 0.001, 'eye at or above skull mid height');
     assert.ok(Math.abs(eye.position[0]) > 0.6 * head.params.radius);
   }
@@ -312,3 +316,88 @@ function hslHex(h: number): string {
   const m = 0.5 - c / 2;
   return '#' + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
 }
+
+test('palette: snout and crest are drawn with the head palette, not the body palette', () => {
+  const m = base();
+  const s = buildScene({ ...m, headFamily: 'Syngnathidae' }, 'fresh');
+  const { primary, secondary } = m.palettes.head;
+  assert.equal(part(s.parts, 'head').color, primary);
+  assert.equal(part(s.parts, 'snout').color, primary);
+  for (const n of ['crest-0', 'crest-1', 'crest-2']) assert.equal(part(s.parts, n).color, secondary);
+  assert.ok(s.parts.filter((p) => p.name.startsWith('crest') || p.name === 'snout').every((p) => !Object.values(m.palettes.body).includes(p.color)));
+});
+
+test('neck: forward arc and 3 to 4 segment rings along the tangent in head secondary', () => {
+  const m = base();
+  const s = buildScene({ ...m, headFamily: 'Syngnathidae' }, 'fresh');
+  const pts = part(s.parts, 'neck').points as Vec3[];
+  const hr = part(s.parts, 'head').params.radius;
+  const top = pts.reduce((a, q) => (q[1] > a[1] ? q : a));
+  assert.ok(top[2] - (pts[0] as Vec3)[2] > 0.5 * hr, 'arc apex is well ahead of the base (+z)');
+  assert.ok(pts.every((q, i) => i === 0 || q[2] >= (pts[i - 1] as Vec3)[2]), 'z advances along the neck');
+  assert.equal(part(s.parts, 'neck').color, m.palettes.head.primary);
+  const rings = s.parts.filter((p) => p.name.startsWith('neck-ring-'));
+  assert.ok(rings.length >= 3 && rings.length <= 4);
+  const nr = part(s.parts, 'neck').params.radius;
+  for (const r of rings) {
+    assert.equal(r.kind, 'cylinder');
+    assert.equal(r.group, 'head');
+    assert.equal(r.color, m.palettes.head.secondary);
+    assert.ok(r.params.radiusTop > nr && r.params.height < r.params.radiusTop, 'flat disc wider than the neck');
+    const [, y, z] = r.position;
+    assert.ok(y > 0 && z > 0 && y < (pts[3] as Vec3)[1] && z < (pts[3] as Vec3)[2] + 1e-3);
+    // axis (0, cos a, sin a) is the tangent: it points up and forward
+    assert.ok(r.rotation[0] > 0 && r.rotation[0] < Math.PI / 2);
+  }
+});
+
+test('eyes: diameter 0.08H, glossy highlight up and forward, lid scale applies to the whole eye', () => {
+  const s = buildScene({ ...base(), headFamily: 'Syngnathidae' }, 'fresh');
+  const H = 2 * part(s.parts, 'body').scale[1];
+  for (const side of ['left', 'right']) {
+    const eye = part(s.parts, `eye-${side}`);
+    const hl = part(s.parts, `eye-highlight-${side}`);
+    assert.ok(Math.abs((2 * eye.params.radius) / H - 0.08) < 1e-3);
+    assert.equal(hl.color, '#ffffff');
+    assert.ok(hl.params.radius < 0.4 * eye.params.radius);
+    assert.ok(hl.position[1] > eye.position[1] && hl.position[2] > eye.position[2], 'offset up and forward');
+    assert.ok(Math.abs(hl.position[0]) > Math.abs(eye.position[0]), 'offset outward');
+    assert.equal(hl.group, 'head');
+  }
+  const w = buildScene({ ...base(), headFamily: 'Syngnathidae' }, 'stale');
+  for (const side of ['left', 'right']) {
+    assert.equal(part(w.parts, `eye-${side}`).scale[1], 0.35);
+    assert.equal(part(w.parts, `eye-highlight-${side}`).scale[1], 0.35);
+  }
+});
+
+test('framing: height is the real top of the creature for every family, constant over health', () => {
+  for (const f of ['Syngnathidae', 'Mammalia', 'Aves', 'Cephalopoda', 'Zzz']) {
+    const fresh = withFamily(f, 'fresh');
+    const stale = withFamily(f, 'stale');
+    assert.equal(stale.framing.height, fresh.framing.height);
+    let top = 0;
+    for (const p of fresh.parts) {
+      if (p.name === 'body') top = Math.max(top, p.position[1] + p.scale[1]);
+      if (p.group === 'head' && p.kind === 'sphere') top = Math.max(top, fresh.headGroup.pivot[1] + p.position[1]);
+    }
+    assert.ok(fresh.framing.height >= top, `${f}: framing covers the head`);
+    assert.ok(fresh.framing.height <= top + 2.5 * part(fresh.parts, 'head').params.radius, `${f}: framing is tight`);
+  }
+});
+
+test('Cephalopoda is an alias of Octopodidae: octopus mantle part, same as the family name', () => {
+  const c = withFamily('Cephalopoda');
+  const o = withFamily('Octopodidae');
+  assert.deepEqual(c.parts.map((p) => p.name), o.parts.map((p) => p.name));
+  assert.ok(c.parts.some((p) => p.name === 'mantle'));
+  assert.ok(!withFamily('Zzz').parts.some((p) => p.name === 'mantle'));
+  assert.deepEqual(c, o);
+});
+
+test('Osaka-style species record (klass Cephalopoda, family Octopodidae) generates a model with octopus parts', () => {
+  const sp = { ...slices.species, values: { ...slices.species.values, canonicalName: 'Octopus vulgaris', klass: 'Cephalopoda', family: 'Octopodidae', genus: 'Octopus' } };
+  const m = generateCreature({ ...slices, species: sp }, tokyo);
+  assert.equal(m.headFamily, 'Cephalopoda'); // headFamilyOf prefers klass
+  assert.ok(buildScene(m, 'fresh').parts.some((p) => p.name === 'mantle'));
+});

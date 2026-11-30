@@ -124,3 +124,19 @@ Consequence: rely on the npm scripts above (run `npm run check:hooks` from `app/
 **Unchanged**: pure and deterministic `buildScene`, `three` imported only in `three-renderer.ts` (no renderer change was needed because the base tilt is baked into the part transforms), SVG fallback, input contracts. No new npm dependencies.
 
 **Verification status**: `npm test` passes in the sandbox. `npm install` is impossible there, so `tsc`, `npm run build` and a real-render check of the new head shape are merge-side.
+
+## L40: seahorse head v2.2 and octopus alias
+
+**Why**: The L39 render was compared with the approved target image. The head was too large (head/body width 0.61), the neck arc was not visible from the 37 degree camera, the eyes were small and flat, and the fresh creature filled only 62.1% of the canvas (baseline measured on the canvas in L39; wilted 37.8% for reference). The Osaka *Octopus vulgaris* record has `klass = Cephalopoda`, which `headFamilyOf` prefers over the family, so it fell through to the generic head.
+
+**What changed** (`render/scene3d.ts`, `render/three-renderer.ts`, `render/scene3d.test.ts`, design.md v2.2, tasks.md 9.16):
+- Palette: snout = head primary, crest = head secondary, neck = head primary. Tests check the scene colours against `palettes.head`.
+- Neck: forward-leaning arc plus 4 segment rings (`neck-ring-0..3`, head secondary, tangent-aligned flat cylinders).
+- Head: skull radius -15% (`HEAD_WIDTH_RATIO` 0.4335), stretch 1.35 kept.
+- Eyes: diameter 0.08H, white glossy highlight spheres, lid scale applied to eye and highlight.
+- Framing: `framing.height` now comes from the part bounds of the actual head set instead of `2.4` head radii; stage fill 0.80.
+- `Cephalopoda` handled as an alias of `Octopodidae` (octopus `mantle` part). Before this change `scene3d.ts` had no `Octopodidae` branch at all, so the alias needed the branch itself.
+
+**Measured with a geometric proxy in the sandbox** (orthographic projection of the part bounds, same 37/10 degree camera): fresh seahorse about 77% of the canvas height, skull-only width ratio 0.58 to 0.49. The proxy gave about 76% for the L39 code, not 62.1%, so the absolute canvas values must be re-measured on a real render.
+
+**Verification status**: `npm test` passes (163 tests) in the sandbox. `npm install` is impossible there, so `npm run build`, the three.js type check and the canvas re-measurement are merge-side.
