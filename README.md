@@ -28,7 +28,7 @@ Build:
 npm run build
 ```
 
-Run the 234 automated tests:
+Run the 242 automated tests:
 
 ```sh
 npm test

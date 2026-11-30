@@ -1348,6 +1348,160 @@ function buildRavenWings(add: AddPart, col: (hex: string) => string, body: Creat
   }
 }
 
+// ---- Butterfly (Insecta) rebuilt: wings, a wide head fused with its cheeks, bowed antennae, large eyes (L61, design v2.24) ----
+// H = full height of the butterfly (ground to the antenna club tops of the neutral posture), derived from the shared body width
+// (the weather body is not shrunk): body width = BUTTERFLY_BODY_WIDTH_PER_H x H. Scene frame: x left/right, y up, +z front.
+// Sizes are full dimensions (width, height, depth) in H unless noted as semi-axes.
+export const BUTTERFLY_BODY_WIDTH_PER_H = 0.53;
+export const BUTTERFLY_SKULL = { semi: [0.2875, 0.2, 0.23] } as const; // width 0.575H (about 2.5 x the pre-v2.24 head)
+export const BUTTERFLY_HEAD_OVERLAP = 0.14; // the head bottom sinks this deep below the body top: no neck part
+export const BUTTERFLY_CHEEK = { size: [0.3, 0.24, 0.34], x: 0.13, y: -0.07, z: 0.0 } as const; // sunk deep into the skull, same colour: no seam shows
+// Antennae: centre line (x outward, y above the skull centre, z forward), bowed up and outward; the tip x is 1.7 x the head width / 2.
+export const BUTTERFLY_ANTENNA = {
+  radius: 0.014, club: 0.1, tipSpacingPerHeadWidth: 1.7,
+  root: [0.08, 0.17, 0.06], mid1: [0.14, 0.27, 0.075], mid2: [0.3, 0.33, 0.09], tipY: 0.36, tipZ: 0.1,
+} as const;
+// Eyes: layered (white, iris, pupil, highlight), large and frontal. Diameters in H; dz = centre offset along the eye normal from the skull surface point.
+export const BUTTERFLY_EYE = {
+  x: 0.13, y: 0.02, yawRad: (14 * Math.PI) / 180, ball: [0.2, 0.21, 0.07], iris: [0.15, 0.158, 0.04], pupil: [0.09, 0.095, 0.03], highlight: 0.034,
+  ballDz: 0, irisDz: 0.02, pupilDz: 0.034, highlightDz: 0.05,
+} as const;
+// Species characteristic colours (monarch, Danaus plexippus): fixed constants like EYE_COLOR and EYE_BALL_COLOR, not palette-derived.
+// The wilt correction (col) still applies to them.
+export const MONARCH_WING_BASE = '#3b2314'; // dark brown ground
+export const MONARCH_WING_ORANGE = '#e8731a'; // orange patches
+export const MONARCH_WING_CREAM = '#f3e7bd'; // cream edge dots
+// Wings: four flat ellipsoids behind the head-body seam, in the world frame (body-side parts, not the head group: no droop).
+// size = (width, height, thickness) in H; tiltRad is measured from vertical. Forewings sweep up and outward; hindwings sweep down and outward.
+export const BUTTERFLY_WING = {
+  fore: { size: [0.27, 0.45, 0.042], tiltRad: (38 * Math.PI) / 180, x: 0.27, dy: 0.1, z: -0.16, dir: 1 },
+  hind: { size: [0.2, 0.28, 0.036], tiltRad: (35 * Math.PI) / 180, x: 0.27, dy: -0.13, z: -0.19, dir: -1 },
+} as const;
+// Pattern, in wing-local H units: (x outward, y along the wing, width, height). Cream dots are placed on the rim at a normalised radius.
+export const BUTTERFLY_WING_PATTERN = {
+  fore: {
+    spots: [[-0.015, 0.05, 0.13, 0.17], [0.0, -0.11, 0.1, 0.11], [0.085, 0.03, 0.04, 0.06]],
+    dotAngles: [25, 60, 100, 145], dotRim: 0.82, dotSize: 0.036,
+  },
+  hind: {
+    spots: [[0.0, 0.03, 0.09, 0.11], [-0.02, -0.07, 0.06, 0.07]],
+    dotAngles: [30, 80, 130], dotRim: 0.82, dotSize: 0.03,
+  },
+} as const;
+export function isButterfly(model: CreatureModel): boolean {
+  return model.headFamily === 'Insecta';
+}
+
+function buildButterflyHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, Hb: number, wilted: boolean): void {
+  const head3 = { group: 'head' as const };
+  const S = BUTTERFLY_SKULL.semi;
+  const cy = NECK_ROOT_SINK * bodyHeight - (BUTTERFLY_HEAD_OVERLAP - S[1]) * Hb; // skull centre relative to the neck pivot
+  const loc = (x: number, y: number, z: number): Vec3 => v3(x * Hb, cy + y * Hb, z * Hb);
+  const ell = (name: string, c: Vec3, size: readonly number[], color: string, semi = false): void => {
+    const f = semi ? 1 : 0.5;
+    add({
+      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
+      params: { radius: r4(size[0]! * f * Hb) }, ...head3,
+    });
+  };
+  const prim = col(head.primary);
+  ell('head', loc(0, 0, 0), S, prim, true);
+  // Cheeks: two ellipsoids of the head colour, buried deep in the skull so the head reads as one mass.
+  const C = BUTTERFLY_CHEEK;
+  for (const side of [-1, 1]) ell(`cheek-${side < 0 ? 'left' : 'right'}`, loc(side * C.x, C.y, C.z), C.size, prim);
+
+  // Antennae: one tube per side bowed up and outward, ending in a club sphere (head shade).
+  const A = BUTTERFLY_ANTENNA;
+  const tipX = (A.tipSpacingPerHeadWidth * 2 * S[0]) / 2; // tip spacing = 1.7 x head width
+  const shadeColor = col(headShade(head.primary));
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const pts = [A.root, A.mid1, A.mid2, [tipX, A.tipY, A.tipZ]].map((q) => loc(side * q[0]!, q[1]!, q[2]!));
+    add({
+      kind: 'tube', name: `antenna-${nm}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shadeColor,
+      params: { radius: r4(A.radius * Hb) }, points: pts, ...head3,
+    });
+    add({
+      kind: 'sphere', name: `antenna-club-${nm}`, position: pts[pts.length - 1]!, scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shadeColor,
+      params: { radius: r4((A.club / 2) * Hb) }, ...head3,
+    });
+  }
+
+  // Eyes: large, near the front, normal turned slightly outward. Layers white, iris (head secondary shade), pupil, highlight.
+  const E = BUTTERFLY_EYE;
+  const wy = wilted ? WILT_EYE_SCALE_Y : 1;
+  const zs = S[2] * Math.sqrt(Math.max(0, 1 - (E.x / S[0]) ** 2 - (E.y / S[1]) ** 2));
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const nrm = [side * Math.sin(E.yawRad), Math.cos(E.yawRad)] as const;
+    const rot = v3(0, side * E.yawRad, 0);
+    const at = (dz: number, up: number): Vec3 => loc(side * E.x + nrm[0] * dz, E.y + up, zs + nrm[1] * dz);
+    const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
+      add({
+        kind: 'sphere', name, position: at(dz, 0), scale: v3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: rot, color,
+        params: { radius: r4((size[0]! / 2) * Hb) }, ...head3,
+      });
+    };
+    layer(`eye-${nm}`, E.ball, E.ballDz, col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, E.iris, E.irisDz, col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, E.pupil, E.pupilDz, col(EYE_COLOR));
+    if (wilted) {
+      const eyeR = (E.ball[0] / 2) * Hb;
+      add({
+        kind: 'sphere', name: `lid-${nm}`, position: at(0.02, WILT_LID_LIFT * (E.ball[0] / 2)),
+        scale: v3(1, WILT_LID_SCALE_Y, 0.04 / (WILT_LID_RADIUS_MULT * E.ball[0])), rotation: rot, color: prim,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
+      });
+    }
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(E.highlightDz, (wilted ? -0.03 : 0.04) * wy),
+      scale: v3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4((E.highlight / 2) * Hb) }, ...head3,
+    });
+  }
+}
+
+// Wings: world-frame parts (no head group, so they do not follow the droop) behind the seam between head and body, each a flat ellipsoid
+// whose broad face looks to the front. Orange patches and cream dots sit on the front face. Colours go through col (wilt) but are species constants.
+function buildButterflyWings(add: AddPart, col: (hex: string) => string, Hb: number, seamY: number): void {
+  for (const kind of ['fore', 'hind'] as const) {
+    const W = BUTTERFLY_WING[kind];
+    const P = BUTTERFLY_WING_PATTERN[kind];
+    const [w, h, t] = W.size;
+    const a = w / 2;
+    const b = h / 2;
+    for (const side of [-1, 1]) {
+      const nm = side < 0 ? 'left' : 'right';
+      const rz = -side * W.dir * W.tiltRad; // forewing: top leans outward; hindwing: bottom leans outward
+      const c = Math.cos(rz);
+      const sn = Math.sin(rz);
+      const centre: Vec3 = [side * W.x * Hb, seamY + W.dy * Hb, W.z * Hb];
+      add({
+        kind: 'sphere', name: `${kind}wing-${nm}`, position: v3(...centre), scale: v3(1, h / w, t / w), rotation: v3(0, 0, rz),
+        color: col(MONARCH_WING_BASE), params: { radius: r4(a * Hb) },
+      });
+      // A point on the wing front face (wing-local x outward, y along the wing), lifted by lift (H) above the surface.
+      const onFace = (lx: number, ly: number, lift: number): Vec3 => {
+        const surf = (t / 2) * Math.sqrt(Math.max(0.02, 1 - (lx / a) ** 2 - (ly / b) ** 2));
+        const x = side * lx;
+        return v3(centre[0] + (x * c - ly * sn) * Hb, centre[1] + (x * sn + ly * c) * Hb, centre[2] + (surf + lift) * Hb);
+      };
+      P.spots.forEach(([lx, ly, sw, sh], i) => {
+        add({
+          kind: 'sphere', name: `${kind}wing-spot-${nm}-${i}`, position: onFace(lx, ly, 0.004), scale: v3(1, sh / sw, 0.02 / sw), rotation: v3(0, 0, rz),
+          color: col(MONARCH_WING_ORANGE), params: { radius: r4((sw / 2) * Hb) },
+        });
+      });
+      P.dotAngles.forEach((deg, i) => {
+        const phi = (deg * Math.PI) / 180;
+        add({
+          kind: 'sphere', name: `${kind}wing-dot-${nm}-${i}`, position: onFace(P.dotRim * a * Math.cos(phi), P.dotRim * b * Math.sin(phi), 0.004),
+          scale: v3(1, 1, 0.4), rotation: v3(0, 0, rz), color: col(MONARCH_WING_CREAM), params: { radius: r4((P.dotSize / 2) * Hb) },
+        });
+      });
+    }
+  }
+}
+
 // Geometry shared by the scene and the fixed framing, independent of health.
 function layout(model: CreatureModel, wilted: boolean): { sx: number; sy: number; bodyHeight: number; hr: number; neckLen: number; pivotY: number } {
   const sx = model.bulk * POSTURE_X[model.posture];
@@ -1431,7 +1585,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
   const bear = isBear(model);
   const koala = isKoala(model);
-  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
+  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) || isButterfly(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
     buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt);
@@ -1452,6 +1606,11 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const Hc = (2 * sx) / CORVUS_BODY_WIDTH_PER_H;
     buildRavenHead(add, col, head, H, Hc, sx, sy, wilted);
     buildRavenWings(add, col, body, Hc, bodyScale, bodyY);
+  } else if (isButterfly(model)) {
+    // L61 (v2.24): Insecta rebuilt in units of H (derived from the body width): four wings, a wide head fused with its cheeks, no neck part.
+    const Hb = (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H;
+    buildButterflyHead(add, col, head, H, Hb, wilted);
+    buildButterflyWings(add, col, Hb, bodyY + bodyScale[1] - 0.5 * BUTTERFLY_HEAD_OVERLAP * Hb);
   } else if (octopus) {
     // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
     // so H follows from it: the body top is at OCTOPUS_BODY_TOP_PER_H of H.
@@ -1529,28 +1688,6 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     }
 
     switch (model.headFamily) {
-      case 'Insecta': {
-        // Two thin antennae: arcs from the top of the head up and forward, each ending in a small club sphere (head shade).
-        const antR = 0.06 * hr;
-        for (const side of [-1, 1]) {
-          const tipPt = at(side * 0.85 * hr, 1.75 * hr, 2.1 * hr);
-          add({
-            kind: 'tube', name: side < 0 ? 'antenna-left' : 'antenna-right', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0),
-            color: col(headShade(head.primary)), params: { radius: r4(antR) }, group: 'head',
-            points: [
-              at(side * 0.25 * hr, 0.85 * hr, 0.25 * hr),
-              at(side * 0.45 * hr, 1.5 * hr, 0.55 * hr),
-              at(side * 0.7 * hr, 1.95 * hr, 1.3 * hr),
-              tipPt,
-            ],
-          });
-          add({
-            kind: 'sphere', name: side < 0 ? 'antenna-club-left' : 'antenna-club-right', position: tipPt, scale: v3(1, 1, 1), rotation: skullRot,
-            color: col(headShade(head.primary)), params: { radius: r4(0.14 * hr) }, ...head3,
-          });
-        }
-        break;
-      }
       case 'Mammalia': {
         add({
           kind: 'sphere', name: 'muzzle', position: at(0, -0.2 * hr, (stretch - 0.2) * hr), scale: v3(1, 0.8, 1.2), rotation: skullRot,

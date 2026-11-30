@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, neckPlateTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -807,18 +807,15 @@ test('L42 genus is propagated to the model, trimmed, and null when blank or abse
   assert.equal(withSpecies({ genus: '   ' }).genus, null);
 });
 
-test('L42 Insecta gets two antenna tubes (radius about 0.06 head radii, head shade) with club spheres; other families do not', () => {
+test('L42 (L61) Insecta gets two antenna tubes (head shade) with club spheres; other families do not', () => {
   const m = butterfly();
   const parts = buildScene(m, 'fresh').parts;
-  const head = part(parts, 'head');
-  const hr = (head.params as { radius: number }).radius;
   for (const side of ['left', 'right']) {
     const a = part(parts, `antenna-${side}`);
     const club = part(parts, `antenna-club-${side}`);
     assert.equal(a.kind, 'tube');
     assert.equal(a.color, headShade(m.palettes.head.primary));
     assert.equal(club.color, headShade(m.palettes.head.primary));
-    assert.ok(Math.abs((a.params as { radius: number }).radius / hr - 0.06) < 0.005);
     assert.ok((a.points as Vec3[]).length >= 4);
     assert.ok((club.params as { radius: number }).radius > (a.params as { radius: number }).radius);
   }
@@ -2170,4 +2167,205 @@ test('L60 koala: wilted keeps the same structure, colours go through the wilt ru
   assert.equal(part(w.parts, 'ear-fringe-left-3').color, wiltColor(part(f.parts, 'ear-fringe-left-3').color));
   assert.equal(w.framing.height, f.framing.height);
   assert.deepEqual(KOALA('stale' as HealthState), w);
+});
+
+// ---- L61 (v2.24): butterfly rebuilt (wings, wide head, bowed antennae, large eyes, no neck) ----
+const bfScale = (parts: ScenePart[]): number => (2 * part(parts, 'body').scale[0]) / BUTTERFLY_BODY_WIDTH_PER_H; // H, from the unwilted body width
+const dims = (p: ScenePart, Hb: number): [number, number, number] => {
+  const r = p.params.radius as number;
+  return [(2 * r * p.scale[0]) / Hb, (2 * r * p.scale[1]) / Hb, (2 * r * p.scale[2]) / Hb];
+};
+const within = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= tol;
+const butterflies = (): CreatureModel[] => {
+  const m = butterfly();
+  return [m, { ...m, bulk: 1, posture: 'neutral' }, { ...m, bulk: 0.8, posture: 'upright' }, { ...m, bulk: 1.3, posture: 'hunched' }];
+};
+
+test('L61 only Insecta is a butterfly; the pre-v2.24 generic head set is gone (no neck part, no baseTilt)', () => {
+  assert.ok(isButterfly(butterfly()) && !isButterfly(base()) && !isButterfly(bubo()));
+  for (const h of HEALTHS) {
+    for (const m of butterflies()) {
+      const s = buildScene(m, h);
+      assert.ok(!s.parts.some((p) => p.name === 'neck' || p.name.startsWith('neck')), 'no neck part');
+      assert.equal(s.headGroup.baseTilt, 0);
+    }
+  }
+});
+
+test('L61 four wings (two fore, two hind) with the specified size and tilt, behind the seam, not in the head group', () => {
+  for (const m of butterflies()) {
+    const parts = buildScene(m, 'fresh').parts;
+    const Hb = bfScale(parts);
+    assert.equal(parts.filter((p) => /^(fore|hind)wing-(left|right)$/.test(p.name)).length, 4);
+    const spec = { fore: { size: [0.27, 0.45, 0.042], tilt: 38 }, hind: { size: [0.2, 0.28, 0.036], tilt: 35 } } as const;
+    for (const k of ['fore', 'hind'] as const) {
+      for (const side of [-1, 1]) {
+        const w = part(parts, `${k}wing-${side < 0 ? 'left' : 'right'}`);
+        const d = dims(w, Hb);
+        spec[k].size.forEach((v, i) => assert.ok(within(d[i]!, v, 0.002), `${k} size ${i}: ${d[i]}`));
+        assert.ok(within(Math.abs(deg(w.rotation[2])), spec[k].tilt, 0.5), `${k} tilt ${deg(w.rotation[2])}`);
+        assert.equal(Math.sign(w.position[0]), side);
+        assert.ok(w.position[2] < 0, 'behind the head-body seam');
+        assert.equal(w.group, undefined, 'a body-side part');
+        assert.equal(w.color, MONARCH_WING_BASE);
+      }
+    }
+    // Forewings sweep up and outward (top leans away from the body); the forewing sits higher than the hindwing.
+    const fr = part(parts, 'forewing-right');
+    assert.ok(fr.rotation[2] < 0, 'right forewing top leans toward +x');
+    assert.ok(part(parts, 'forewing-left').rotation[2] > 0);
+    assert.ok(fr.position[1] > part(parts, 'hindwing-right').position[1]);
+  }
+});
+
+test('L61 wing pattern: orange patches and cream dots on the front face of every wing, species constants', () => {
+  const parts = buildScene(butterfly(), 'fresh').parts;
+  const Hb = bfScale(parts);
+  const expected = { fore: { spots: 3, dots: 4 }, hind: { spots: 2, dots: 3 } } as const;
+  for (const k of ['fore', 'hind'] as const) {
+    for (const nm of ['left', 'right']) {
+      const w = part(parts, `${k}wing-${nm}`);
+      const spots = parts.filter((p) => p.name.startsWith(`${k}wing-spot-${nm}-`));
+      const dots = parts.filter((p) => p.name.startsWith(`${k}wing-dot-${nm}-`));
+      assert.equal(spots.length, expected[k].spots);
+      assert.equal(dots.length, expected[k].dots);
+      for (const sp of spots) assert.equal(sp.color, MONARCH_WING_ORANGE);
+      for (const d of dots) assert.equal(d.color, MONARCH_WING_CREAM);
+      for (const p of [...spots, ...dots]) {
+        assert.equal(p.group, undefined);
+        assert.ok(p.position[2] > w.position[2], 'on the front face');
+        assert.ok(p.rotation[2] === w.rotation[2]);
+        assert.ok(dims(p, Hb)[0] < dims(w, Hb)[0]);
+        // inside the wing outline (local frame)
+        const c = Math.cos(w.rotation[2]);
+        const sn = Math.sin(w.rotation[2]);
+        const dx = p.position[0] - w.position[0];
+        const dy = p.position[1] - w.position[1];
+        const lx = (dx * c + dy * sn) / Hb;
+        const ly = (-dx * sn + dy * c) / Hb;
+        const [ww, wh] = dims(w, Hb);
+        assert.ok((lx / (ww / 2)) ** 2 + (ly / (wh / 2)) ** 2 < 1, `${p.name} inside the wing`);
+      }
+    }
+  }
+  // dots sit near the rim: farther from the wing centre than the average patch
+  const rim = (p: ScenePart, w: ScenePart): number => Math.hypot(p.position[0] - w.position[0], p.position[1] - w.position[1]);
+  const fw = part(parts, 'forewing-right');
+  const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
+  assert.ok(mean(parts.filter((p) => p.name.startsWith('forewing-dot-right-')).map((p) => rim(p, fw))) > mean(parts.filter((p) => p.name.startsWith('forewing-spot-right-')).map((p) => rim(p, fw))));
+});
+
+test('L61 each forewing sticks out at least 0.13H beyond the body (and the head) in the front view, in every posture and health', () => {
+  for (const h of HEALTHS) {
+    for (const m of butterflies()) {
+      const parts = buildScene(m, h).parts;
+      const Hb = bfScale(parts);
+      const body = part(parts, 'body');
+      const head = part(parts, 'head');
+      const halfHead = head.params.radius as number;
+      for (const side of [-1, 1]) {
+        const w = part(parts, `forewing-${side < 0 ? 'left' : 'right'}`);
+        const a = (dims(w, Hb)[0] / 2) * Hb;
+        const b = (dims(w, Hb)[1] / 2) * Hb;
+        const reach = Math.hypot(a * Math.cos(w.rotation[2]), b * Math.sin(w.rotation[2])); // x half-extent of a tilted ellipse
+        const outer = Math.abs(w.position[0]) + reach;
+        assert.ok((outer - body.scale[0] * (body.params.radius as number)) / Hb >= 0.13, `${h}: beyond body ${(outer - body.scale[0]) / Hb}`);
+        assert.ok((outer - halfHead) / Hb >= 0.13, `${h}: beyond head`);
+      }
+    }
+  }
+});
+
+test('L61 head: 0.55 to 0.60H wide, cheeks buried deep in the skull in the same colour, no neck, head sunk into the body', () => {
+  for (const m of butterflies()) {
+    const parts = buildScene(m, 'fresh').parts;
+    const Hb = bfScale(parts);
+    const head = part(parts, 'head');
+    const [sw, sh, sd] = dims(head, Hb);
+    assert.ok(sw >= 0.55 && sw <= 0.6, `head width ${sw}`);
+    for (const side of ['left', 'right']) {
+      const c = part(parts, `cheek-${side}`);
+      assert.equal(c.color, head.color);
+      assert.equal(c.group, 'head');
+      const q = [0, 1, 2].map((i) => (c.position[i]! - head.position[i]!) / ((dims(head, Hb)[i]! / 2) * Hb));
+      assert.ok(Math.hypot(...(q as [number, number, number])) < 0.6, 'cheek centre deep inside the skull');
+      const cd = dims(c, Hb);
+      assert.ok(Math.abs(c.position[0]! - head.position[0]!) / Hb + cd[0] / 2 <= sw / 2 + 1e-6, 'cheek does not widen the head');
+      assert.ok(c.position[1]! - (cd[1] / 2) * Hb >= head.position[1]! - (sh / 2) * Hb - 1e-6, 'cheek does not hang below the skull');
+    }
+    assert.ok(sh < sw && sd < sw);
+    // the head bottom sinks into the body: its lowest point is below the body top
+    const body = part(parts, 'body');
+    const pivotY = buildScene(m, 'fresh').headGroup.pivot[1];
+    assert.ok(head.position[1]! + pivotY - (sh / 2) * Hb < body.position[1]! + body.scale[1]);
+  }
+});
+
+test('L61 antennae bow up and outward: club D 0.09 to 0.11H, tips above the roots, tip spacing about 1.7 x the head width', () => {
+  for (const m of butterflies()) {
+    const parts = buildScene(m, 'fresh').parts;
+    const Hb = bfScale(parts);
+    const headW = dims(part(parts, 'head'), Hb)[0];
+    const tips: number[] = [];
+    for (const side of [-1, 1]) {
+      const nm = side < 0 ? 'left' : 'right';
+      const a = part(parts, `antenna-${nm}`);
+      const club = part(parts, `antenna-club-${nm}`);
+      const pts = a.points as Vec3[];
+      const root = pts[0]!;
+      const tip = pts[pts.length - 1]!;
+      const d = (2 * (club.params.radius as number)) / Hb;
+      assert.ok(d >= 0.09 && d <= 0.11, `club diameter ${d}`);
+      assert.ok(tip[1] > root[1] + 0.1 * Hb, 'tip well above the root');
+      assert.ok(side * tip[0] > side * root[0] + 0.2 * Hb, 'tip outward of the root');
+      assert.ok(pts.every((q, i) => i === 0 || q[1] >= pts[i - 1]![1]), 'rises monotonically');
+      assert.deepEqual(club.position, tip);
+      assert.equal(club.scale[1], 1);
+      assert.equal(a.group, 'head');
+      tips.push(tip[0]);
+    }
+    assert.ok(within((tips[1]! - tips[0]!) / Hb / headW, 1.7, 0.05), `tip spacing ${(tips[1]! - tips[0]!) / Hb / headW} x head width`);
+  }
+});
+
+test('L61 eyes: ball 0.20 x 0.21H, frontal, layered white / iris / pupil / highlight, each front ahead of the one below', () => {
+  const m = butterfly();
+  const parts = buildScene(m, 'fresh').parts;
+  const Hb = bfScale(parts);
+  for (const nm of ['left', 'right']) {
+    const ball = part(parts, `eye-${nm}`);
+    const [ew, eh] = dims(ball, Hb);
+    assert.ok(within(ew, 0.2, 0.002) && within(eh, 0.21, 0.002), `eye ${ew} x ${eh}`);
+    assert.equal(ball.color, '#e9e6dc');
+    assert.ok(Math.abs(deg(ball.rotation[1])) < 20, 'faces the front');
+    const iris = part(parts, `eye-iris-${nm}`);
+    const pupil = part(parts, `eye-pupil-${nm}`);
+    const hi = part(parts, `eye-highlight-${nm}`);
+    assert.equal(iris.color, headShade(m.palettes.head.secondary));
+    assert.equal(pupil.color, '#10161a');
+    assert.equal(hi.color, '#ffffff');
+    assert.ok(dims(iris, Hb)[0] < ew && dims(pupil, Hb)[0] < dims(iris, Hb)[0] && (2 * (hi.params.radius as number)) / Hb < dims(pupil, Hb)[0]);
+    const front = (p: ScenePart): number => p.position[2] + ((p.params.radius as number) * p.scale[2]) * Math.cos(p.rotation[1]);
+    assert.ok(front(iris) > front(ball) && front(pupil) > front(iris) && front(hi) > front(pupil) - 1e-6 + 0);
+  }
+  // the two eyes are separate and inside the head width
+  const head = part(parts, 'head');
+  const L = part(parts, 'eye-left');
+  const R = part(parts, 'eye-right');
+  assert.ok(R.position[0] - L.position[0] > dims(L, Hb)[0] * Hb, 'eyes do not overlap');
+  assert.ok((R.position[0] + dims(R, Hb)[0] * Hb / 2) < head.position[0]! + (head.params.radius as number));
+});
+
+test('L61 wilt: wings stay in the world frame (no droop) but take the wilt colour; the head group droops; framing and determinism hold', () => {
+  const m = butterfly();
+  const fresh = buildScene(m, 'fresh');
+  const wilted = buildScene(m, 'emergency');
+  assert.ok(wilted.headGroup.tilt > 0 && fresh.headGroup.tilt === 0);
+  for (const p of wilted.parts.filter((q) => /wing-/.test(q.name))) assert.equal(p.group, undefined);
+  assert.equal(part(wilted.parts, 'forewing-left').color, wiltColor(MONARCH_WING_BASE));
+  assert.equal(part(wilted.parts, 'forewing-spot-left-0').color, wiltColor(MONARCH_WING_ORANGE));
+  assert.equal(part(wilted.parts, 'hindwing-dot-right-0').color, wiltColor(MONARCH_WING_CREAM));
+  assert.ok(wilted.parts.some((p) => p.name === 'lid-left'));
+  assert.equal(fresh.framing.height, wilted.framing.height);
+  assert.deepEqual(buildScene(m, 'stale'), buildScene(m, 'stale'));
 });
