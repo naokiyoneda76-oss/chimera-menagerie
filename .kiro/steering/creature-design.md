@@ -2,7 +2,7 @@
 
 ## Stitching map (feed value → body part)
 
-**Body plan / element** ← Open-Meteo `weather_code` (WMO classes):
+**Body plan / element** ← Open-Meteo `weather_code`, classified by the single weather-code table in Contract 2 (tech.md), which this file references and does not restate. Each class renders as:
 - clear → smooth round body
 - cloud → puffy segments
 - fog → blurred, layered outline

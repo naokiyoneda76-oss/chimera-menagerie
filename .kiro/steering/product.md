@@ -24,6 +24,19 @@ One line: "This creature is alive because the planet is."
 
 **Problem**: Planetary data is real, but abstract and invisible — weather models and earthquake feeds change constantly, and taxonomy records sit static in a database; for most people all of it stays as numbers on a dashboard, never something they can watch age and revive. This app gives those three sources one body, so their signals become something you can see age and revive. (The claim is scoped to what the data actually is: one city's weather, a global earthquake aggregate, and a fixed taxonomy resolution — not a live reading of the whole planet.)
 
+## Who it is for, and the daily ritual
+
+The intended user is anyone who glances at the planet's state once a day. The creature is a living almanac: each morning it is born wilted from the latest recorded snapshot of the real Earth (weather, seismic activity, species data), and feeding it live data is a small daily care ritual. Because the inputs are the real planet's data, no two days produce the same creature, and a day when the Earth is stormy or a feed is down is visibly a different day.
+
+## The judge's 90 seconds
+
+The intended first-run experience, using only the mechanics described above:
+1. The first screen shows the wilted creature with its recording date and provenance labels, understandable without instructions.
+2. One press of Feed.
+3. The creature revives in color, posture and motion as fresh live data arrives.
+4. The source/freshness display shows where each part came from.
+5. The test clock (in the demo build) fast-forwards 30 minutes to show the wilt, and a second Feed revives it again.
+
 ## Out of scope
 These are explicitly cut for the 3-day plan:
 - Menagerie / collection wall of past creatures
