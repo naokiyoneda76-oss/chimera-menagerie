@@ -296,6 +296,14 @@ export interface SeahorseSpine {
   surface: (index: number, theta: number, lift?: number) => { pos: Vec3; normal: Vec3; T: Vec3 };
 }
 
+// Weather fullness response (visual correction): the source radii are the neutral baseline (a fullness of 1 is exactly the fresh-seahorse
+// spine), and the weather only moves the middle radii 30% as far as the old body scale did, within a bounded deviation, so a full body stays
+// a seahorse and does not turn into a pear. Monotonic in the input.
+export const SEAHORSE_FULLNESS_RESPONSE = 0.3;
+export const SEAHORSE_FULLNESS_DEVIATION: readonly [number, number] = [-0.3, 0.45]; // bounds of (input - 1) before the response factor
+export const seahorseFullness = (input: number): number =>
+  1 + SEAHORSE_FULLNESS_RESPONSE * Math.max(SEAHORSE_FULLNESS_DEVIATION[0], Math.min(SEAHORSE_FULLNESS_DEVIATION[1], input - 1));
+
 // The fullness weight along the spine: 0 at the ends, 1 over the middle of the body.
 export function seahorseFullnessWeight(index: number): number {
   const [a, b, c, d] = SEAHORSE_FULLNESS_KNOTS;
@@ -484,7 +492,7 @@ function buildSeahorse(
     params: { radius: r4(0.05 * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])), ...head3,
   });
 
-  // --- Smile (a thin tube on each cheek) and cheek blush.
+  // --- Smile (a thin tube on each cheek). No cheek blush: head.secondary can be any hue (lime for Tokyo) and read as a stain on the skin.
   const smileSpec: readonly (readonly [number, number])[] = [[21.3, -6], [20.6, -11], [20.0, -19], [19.55, -24], [19.2, -17]];
   for (const side of [-1, 1]) {
     const smile = smileSpec.map(([idx, deg]) => {
@@ -494,11 +502,6 @@ function buildSeahorse(
     add({
       kind: 'tube', name: side < 0 ? 'smile-left' : 'smile-right', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(headShade(headShade(head.primary))),
       params: { radius: r4(0.02 * s) }, points: smile, ...head3,
-    });
-    const bl = sp.surface(19.9, side > 0 ? (-30 * Math.PI) / 180 : Math.PI + (30 * Math.PI) / 180, -0.01 * s);
-    add({
-      kind: 'sphere', name: side < 0 ? 'blush-left' : 'blush-right', position: v3(...hp(bl.pos)), scale: v3(1, 1, 0.15),
-      rotation: v3(...eulerFromQuat(quatFromTo([0, 0, 1], bl.normal))), color: col(head.secondary), params: { radius: r4(0.2 * s) }, ...head3,
     });
   }
 
@@ -1858,7 +1861,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     // The continuous spine: weather bulk (times posture width and wilt) is the fullness of the middle radii, posture is the lean, the species
     // droop is one smooth forward bend of the head-side spine. The head group itself keeps rest tilt 0, so the droop is not applied twice.
     const unit = seahorseUnit(model.posture, bs[1]);
-    const sh = buildSeahorse(add, col, model, { unit, fullness: bodyScale[0], leanRad: tiltZ, droopRad: tilt, k: bodyScale[0], wilted, close, droopDeg });
+    const sh = buildSeahorse(add, col, model, { unit, fullness: seahorseFullness(bodyScale[0]), leanRad: tiltZ, droopRad: tilt, k: bodyScale[0], wilted, close, droopDeg });
     pivot[0] = r4(sh.pivot[0]);
     pivot[1] = r4(sh.pivot[1]);
     pivot[2] = r4(sh.pivot[2]);
@@ -2007,7 +2010,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
         params: { radius: r4(0.3 * model.bulk), height: r4(reach * model.bulk) },
       });
     }
-  } else {
+  } else if (!seahorse) {
+    // (The seahorse has no legs or feet: they read as rods at the foot of its coiled tail.)
     const c = Math.max(2, l.count);
     const h = (l.type === 'long' ? 0.9 : 0.35) * model.bulk;
     const footR = 0.13 * LEG_FOOT_SCALE * model.bulk;

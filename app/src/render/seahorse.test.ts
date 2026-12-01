@@ -5,7 +5,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import {
-  SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
+  SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
   advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
   spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
 } from './scene3d.ts';
@@ -119,21 +119,23 @@ test('weather bulk is the fullness of the middle radii, blended to the unchanged
     assert.equal(s.framing.height, ref.framing.height, 'the framing does not follow bulk');
     near(part(s.parts, 'body').scale[0], bulk, 1e-9, 'the uniform mesh factor is the old horizontal scale (bulk x posture width)');
     for (const i of [0, 1, 2, 3, 4, 5, 6, 14, 16, 18, 20, 24]) near(ringAt(s, i).r, ringAt(ref, i).r, 1e-3, `end knot ${i} unchanged`);
-    near(ringAt(s, 10).r, bulk * 1.0 * u, 2e-3, 'widest point scales with bulk');
-    near(ringAt(s, 9).r, bulk * 0.9 * u, 2e-3);
-    near(ringAt(s, 11).r, bulk * 0.92 * u, 2e-3);
+    const F = 1 + SEAHORSE_FULLNESS_RESPONSE * (bulk - 1); // the weather moves the middle radii 30% as far as the old body scale
+    near(seahorseFullness(bulk), F, 1e-12);
+    near(ringAt(s, 10).r, F * 1.0 * u, 2e-3, 'widest point follows the attenuated bulk');
+    near(ringAt(s, 9).r, F * 0.9 * u, 2e-3);
+    near(ringAt(s, 11).r, F * 0.92 * u, 2e-3);
     // In between, the weight blends smoothly: 0 at the ends, 1 over the middle.
     for (const i of [7, 8, 12, 13]) {
       const w = seahorseFullnessWeight(i);
       assert.ok(w > 0 && w < 1, `blend at ${i}`);
-      near(ringAt(s, i).r, SEAHORSE_SPINE[i]![3] * u * (1 + (bulk - 1) * w), 2e-3, `blend knot ${i}`);
+      near(ringAt(s, i).r, SEAHORSE_SPINE[i]![3] * u * (1 + (F - 1) * w), 2e-3, `blend knot ${i}`);
     }
   }
   assert.deepEqual([6, 9, 10, 11, 14].map(seahorseFullnessWeight), [0, 1, 1, 1, 0]);
   // Posture: width x1.07 and height x0.85 when hunched, height x1.1 when upright.
   const hunched = SEA('fresh', { posture: 'hunched' });
   near(unitOf(hunched) / unitOf(ref), 0.85, 1e-3);
-  near(ringAt(hunched, 10).r / unitOf(hunched), 1.07, 2e-3);
+  near(ringAt(hunched, 10).r / unitOf(hunched), seahorseFullness(1.07), 2e-3);
   near(part(hunched.parts, 'body').scale[0], 1.07, 1e-9);
   near(unitOf(SEA('fresh', { posture: 'upright' })) / unitOf(ref), 1.1, 1e-3);
 });
@@ -182,7 +184,7 @@ test('droop: the species angle (7 deg) bends the head-side spine once, smoothly;
     const a = rad(WILT_DROOP_DEG.seahorse);
     const ref = world(f, part(f.parts, 'snout-lip'));
     const refW = world(w, part(w.parts, 'snout-lip'));
-    for (const name of ['eye-left', 'eye-right', 'crest-0', 'crest-4', 'blush-left', 'spot-head-0']) {
+    for (const name of ['eye-left', 'eye-right', 'crest-0', 'crest-4', 'spot-head-0']) {
       const pf = sub(world(f, part(f.parts, name)), ref);
       const expected: Vec3 = [pf[0] * ratio, (pf[1] * Math.cos(a) - pf[2] * Math.sin(a)) * ratio, (pf[1] * Math.sin(a) + pf[2] * Math.cos(a)) * ratio];
       const got = sub(world(w, part(w.parts, name)), refW);
@@ -198,7 +200,6 @@ test('face details stay anchored on the skin in every pose (rest, wilted bend, l
   for (const [label, s] of poses) {
     const u = unitOf(s);
     for (const name of ['eye-left', 'eye-right', 'eye-ring-left', 'eye-iris-right', 'eye-pupil-left']) near(skinGap(s, world(s, part(s.parts, name))), name === 'eye-left' || name === 'eye-right' ? -0.045 * u : -0.045 * u, 0.2 * u, `${label} ${name}`);
-    for (const name of ['blush-left', 'blush-right']) near(skinGap(s, world(s, part(s.parts, name))), -0.01 * u, 0.08 * u, `${label} ${name}`);
     for (const p of s.parts.filter((q) => q.name.startsWith('spot-'))) assert.ok(skinGap(s, world(s, p)) > -0.2 * u && skinGap(s, world(s, p)) < 0.05 * u, `${label} ${p.name} sits on the skin (gap ${skinGap(s, world(s, p))})`);
     for (const p of s.parts.filter((q) => q.name.startsWith('crest-stem-'))) assert.ok(skinGap(s, world(s, p)) < 0.3 * u && skinGap(s, world(s, p)) > -0.2 * u, `${label} ${p.name} sits on the crest`);
     // Eyes are on the two sides, mirrored about the spine plane.
@@ -217,7 +218,7 @@ test('head parts are in the head group at the neck base on the spine; the contin
   const s = SEA();
   assert.ok(len(sub(s.headGroup.pivot, ringAt(s, SEAHORSE_NECK_BASE).p)) < 2e-3);
   const headNames = s.parts.filter((p) => p.group === 'head').map((p) => p.name);
-  for (const n of ['eye-left', 'eye-right', 'snout-lip', 'snout-inner', 'snout-floor', 'crest-0', 'crest-ridge', 'smile-left', 'smile-right', 'blush-left', 'spot-head-0']) assert.ok(headNames.includes(n), n);
+  for (const n of ['eye-left', 'eye-right', 'snout-lip', 'snout-inner', 'snout-floor', 'crest-0', 'crest-ridge', 'smile-left', 'smile-right', 'spot-head-0']) assert.ok(headNames.includes(n), n);
   for (const n of ['body', 'spot-body-0']) assert.equal(part(s.parts, n).group, undefined, n);
   assert.equal(s.parts.filter((p) => p.name.startsWith('spot-body-')).length, 14);
   assert.equal(s.parts.filter((p) => p.name.startsWith('spot-head-')).length, 6);
@@ -240,7 +241,7 @@ test('wilted seahorse: lids over the eyes, squashed eyes, gaze and colours throu
       near(eye.scale[1], WILT_EYE_SCALE_Y, 1e-9);
       assert.equal(lid.color, part(w.parts, 'body').color, 'the lid is the skin colour');
     }
-    for (const n of ['body', 'snout-lip', 'crest-0', 'crest-stem-3', 'blush-left', 'spot-body-0', 'spot-head-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
+    for (const n of ['body', 'snout-lip', 'crest-0', 'crest-stem-3', 'spot-body-0', 'spot-head-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
   }
   const aura = { size: 0.9, colorHeat: 0.5, hasHalo: true, tremorAmplitude: 2 };
   assert.ok(SEA('fresh', { aura }).parts.some((p) => p.name === 'ripple-0'));
@@ -260,7 +261,6 @@ test('framing: height is the crown top, constant over health and bulk; colours c
   assert.equal(part(f.parts, 'crest-0').color, crownShade(body));
   assert.equal(part(f.parts, 'snout-inner').color, mouthInnerColor(body));
   assert.equal(part(f.parts, 'eye-iris-left').color, headShade(m.palettes.head.secondary));
-  assert.equal(part(f.parts, 'blush-right').color, m.palettes.head.secondary);
   // No fixed demo colours of the source (gold, amber, deep orange) are used for the surface.
   for (const demo of ['#e9b43c', '#e58a26', '#cf5f1c', '#f9de94', '#ee9a30', '#c4601a']) assert.ok(!f.parts.some((p) => p.color === demo), demo);
 });
@@ -402,4 +402,57 @@ test('renderer wiring (source): rates on mount, setMotion, composed with the tap
   assert.ok(src.includes('if (reaction.start(performance.now())) wake();'));
   assert.ok(src.includes('reduced ? 0 : 2'), 'reduced motion caps the amplitude at 0');
   assert.ok(src.includes('const tubular = profile !== undefined ? 48 : 24;') && src.includes('const radial = 14;') && !/tubularSegments|radialSegments/.test(src), 'static tube tessellation is the original');
+});
+
+// ---- visual corrections after the first render of PR #86 ----
+const LIME = { body: { primary: '#e5b061', secondary: '#d9e250', accent: '#e88273' }, head: { primary: '#e7c679', secondary: '#d9e250', accent: '#eee1c4' } };
+const limeModel = (o: Partial<CreatureModel> = {}): Partial<CreatureModel> => ({ palettes: { ...base().palettes, ...LIME }, ...o });
+
+test('mid-body diameter / height matches the fresh-seahorse spine (PR #83) at neutral inputs, and the weather response is small, bounded and monotonic', () => {
+  // Landmarks: knots 8 to 12 (the body) and 14, 16, 18 (neck and head), normalised by the creature height (framing, the crown top).
+  const demoHeight = 5.85; // crown top minus tail bottom, in the units of the source spine
+  const neutral = SEA('fresh', { bulk: 1 });
+  for (const i of [7, 8, 9, 10, 11, 12, 14, 16, 18]) {
+    const demo = (2 * SEAHORSE_SPINE[i]![3]) / demoHeight;
+    const mine = (2 * ringAt(neutral, i).r) / neutral.framing.height;
+    near(mine / demo, 1, 0.02, `landmark ${i}: ${mine.toFixed(4)} vs demo ${demo.toFixed(4)}`);
+  }
+  // The Tokyo bulk (1.046) is within 1.5% of the source silhouette; the full weather range stays within about -6% / +9% of it, in order.
+  const tokyoBulk = SEA('fresh', { bulk: 1.046 });
+  near(ringAt(tokyoBulk, 10).r / ringAt(neutral, 10).r, 1, 0.015, 'Tokyo mid-body');
+  let last = 0;
+  for (const bulk of [0.8, 0.9, 1, 1.1, 1.2, 1.3]) {
+    const r = ringAt(SEA('fresh', { bulk }), 10).r / unitOf(neutral);
+    assert.ok(r > last, `monotonic in bulk (${bulk})`);
+    assert.ok(r > 0.93 && r < 1.14, `bounded ${r}`);
+    last = r;
+  }
+  // Even an extreme input is bounded.
+  assert.ok(seahorseFullness(5) <= 1 + SEAHORSE_FULLNESS_RESPONSE * 0.45 + 1e-12 && seahorseFullness(-5) >= 1 - SEAHORSE_FULLNESS_RESPONSE * 0.3 - 1e-12);
+  // The old bookkeeping scale (ripple width) is untouched: still bulk x posture width.
+  near(part(tokyoBulk.parts, 'body').scale[0], 1.046, 1e-9);
+});
+
+test('no legacy feet or cheek stains: no leg-/foot-/blush parts, no part drawn in the secondary (lime) palette colour, sails still hang on the body', () => {
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    for (const limbs of [{ type: 'long' as const, count: 2, sailCount: 0 }, { type: 'stubby' as const, count: 4, sailCount: 0 }]) {
+      const s = SEA(h, limeModel({ limbs }));
+      assert.deepEqual(s.parts.filter((p) => /^(leg|foot|blush)/.test(p.name)).map((p) => p.name), [], `${h} ${limbs.type}`);
+      for (const p of s.parts) {
+        for (const lime of [LIME.body.secondary, LIME.head.secondary]) assert.notEqual(p.color, h === 'fresh' ? lime : wiltColor(lime), `${h} ${p.name} is lime`);
+      }
+    }
+    // The dorsal sails / fins are kept and stay on the body surface.
+    const sails = SEA(h, limeModel({ limbs: { type: 'sails', count: 2, sailCount: 3 } }));
+    const names = sails.parts.filter((p) => p.name.startsWith('sail-')).map((p) => p.name);
+    assert.deepEqual(names, ['sail-0', 'sail-1', 'sail-2']);
+    for (const n of names) assert.ok(skinGap(sails, world(sails, part(sails.parts, n))) < 0.35 * unitOf(sails), `${h} ${n} near the body`);
+  }
+  // The coil is intact: the tail knots are still part of the one tube.
+  const s = SEA();
+  assert.ok(ringAt(s, 4).p[1] < 0.4 * unitOf(s) * 2 && ringAt(s, 4).r < ringAt(s, 6).r);
+  // Other species keep their legs (shared generic limbs are not removed).
+  const mammal = buildScene({ ...base(), headFamily: 'Mammalia', limbs: { type: 'long', count: 2, sailCount: 0 } }, 'fresh');
+  assert.equal(mammal.parts.filter((p) => p.name.startsWith('leg-')).length, 2);
+  assert.equal(mammal.parts.filter((p) => p.name.startsWith('foot-')).length, 2);
 });

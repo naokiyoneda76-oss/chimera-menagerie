@@ -179,7 +179,7 @@ test('headFamily variants differ and unknown falls back to head and eyes', () =>
   const ave = names('Aves');
   const gen = names('Zzz');
   assert.equal(new Set([syn, mam, ave, gen]).size, 4);
-  assert.ok(syn.includes('body:tube') && syn.includes('snout-lip:torus') && syn.includes('crest-0:sphere') && syn.includes('crest-stem-0:cylinder') && syn.includes('blush-left:sphere'));
+  assert.ok(syn.includes('body:tube') && syn.includes('snout-lip:torus') && syn.includes('crest-0:sphere') && syn.includes('crest-stem-0:cylinder') && syn.includes('smile-left:tube'));
   assert.ok(mam.includes('ear-left') && mam.includes('ear-right'));
   assert.ok(ave.includes('beak:cone'));
   assert.ok(gen.includes('head:sphere') && gen.includes('eye-left') && !gen.includes('snout') && !gen.includes('beak') && !gen.includes('ear'));
@@ -235,8 +235,8 @@ test('posture factors on body scale', () => {
   assert.deepEqual(s('hunched'), [1.07, 0.85, 1.07]);
 });
 
-test('limbs follow the model', () => {
-  const m = base();
+test('limbs follow the model (the seahorse keeps sails but has no legs or feet)', () => {
+  const m = generic();
   const legs = buildScene({ ...m, limbs: { type: 'long', count: 4, sailCount: 0 } }, 'fresh').parts.filter((p) => p.name.startsWith('leg-'));
   assert.equal(legs.length, 4);
   const sails = buildScene({ ...m, limbs: { type: 'sails', count: 2, sailCount: 5 } }, 'fresh').parts.filter((p) => p.name.startsWith('sail-'));
@@ -274,7 +274,7 @@ function hslHex(h: number): string {
   return '#' + [r, g, b].map((v) => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
 }
 
-test('palette: the seahorse surface is the body primary; crest, eyes and cheeks are derived from the app palettes', () => {
+test('palette: the seahorse surface is the body primary; crest and eyes are derived from the app palettes', () => {
   const m = base();
   const s = buildScene({ ...m, headFamily: 'Syngnathidae' }, 'fresh');
   const { primary: bp } = m.palettes.body;
@@ -283,7 +283,7 @@ test('palette: the seahorse surface is the body primary; crest, eyes and cheeks 
   assert.equal(part(s.parts, 'snout-lip').color, bp);
   for (const n of ['crest-0', 'crest-1', 'crest-2', 'crest-3', 'crest-4']) assert.equal(part(s.parts, n).color, crownShade(bp));
   assert.equal(part(s.parts, 'eye-iris-left').color, headShade(secondary));
-  assert.equal(part(s.parts, 'blush-left').color, secondary);
+  assert.ok(!s.parts.some((p) => p.name.startsWith('blush')), 'no cheek blush: head.secondary can be lime and read as a stain');
   // The shade is a primary-derived colour: same hue, lower lightness.
   const [h0, , l0] = hsl(bp);
   const [h1, , l1] = hsl(headShade(bp));
@@ -439,7 +439,7 @@ test('L47 wilted eyes: scaleY floor back at 0.7 for every head family (the octop
 });
 
 test('L45 legs end in a squashed sphere foot resting on the ground', () => {
-  const m = { ...base(), limbs: { type: 'long' as const, count: 4, sailCount: 0 } };
+  const m = { ...generic(), limbs: { type: 'long' as const, count: 4, sailCount: 0 } };
   const s = buildScene(m, 'fresh');
   for (let i = 0; i < 4; i++) {
     const leg = part(s.parts, `leg-${i}`);
