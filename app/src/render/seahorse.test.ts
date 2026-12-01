@@ -474,7 +474,19 @@ test('renderer wiring (source): rates on mount, setMotion, composed with the tap
   assert.ok(src.includes("isTap(down, { x: e.clientX, y: e.clientY, t: e.timeStamp }) && hitsCreature(e.clientX, e.clientY)"), 'tap classification and hit test are unchanged');
   assert.ok(src.includes('if (reaction.start(performance.now())) wake();'));
   assert.ok(src.includes('reduced ? 0 : 2'), 'reduced motion caps the amplitude at 0');
-  assert.ok(src.includes('const tubular = profile !== undefined ? 48 : 24;') && src.includes('const radial = 14;') && !/tubularSegments|radialSegments/.test(src), 'static tube tessellation is the original');
+  // Static tube tessellation: the renderer defaults stay 48 x 14 (profiled) / 24 x 14 (unprofiled); only the octopus sets per-part counts,
+  // so every seahorse tube (the spine body and any other) carries no override and falls through to those defaults, fresh and wilted.
+  assert.ok(src.includes('const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);') && src.includes('const radial = p.radialSegments ?? 14;'), 'renderer tube defaults are the original');
+  assert.ok(src.includes('p.meridianRings === 1 &&'), 'ring remapping only for parts that opt in');
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    for (const o of [{}, { posture: 'hunched' as const }, { posture: 'upright' as const }]) {
+      const tubes = SEA(h, o).parts.filter((p) => p.kind === 'tube');
+      assert.ok(tubes.some((p) => p.name === 'body' && p.radiusProfile !== undefined), 'the profiled spine body is a tube');
+      for (const p of tubes) {
+        for (const k of ['tubularSegments', 'radialSegments', 'meridianRings']) assert.equal(p.params[k], undefined, `${h} ${p.name} ${k}: seahorse tubes use the renderer defaults`);
+      }
+    }
+  }
 });
 
 // ---- visual corrections after the first render of PR #86 ----
