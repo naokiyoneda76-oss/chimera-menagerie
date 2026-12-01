@@ -29,7 +29,7 @@ export const KOALA_REF_EYE_XY: readonly [number, number] = [0.44, 2.08];
 export const koalaUnit = (heightH: number): number => heightH / KOALA_REF_HEIGHT;
 
 // ---- Catmull-Rom spine and tube distance (the zero set of #84's field.tube, without the flatten, which does not change z = 0) ----
-function spline(pts: readonly (readonly number[])[], samples: number): number[][] {
+export function spline(pts: readonly (readonly number[])[], samples: number): number[][] {
   const n = pts.length;
   const get = (i: number): readonly number[] => pts[Math.max(0, Math.min(n - 1, i))]!;
   const out: number[][] = [];
@@ -226,25 +226,33 @@ export interface KoalaBodyInput {
   radial?: number;
 }
 
-const r5 = (x: number): number => Math.round(x * 1e5) / 1e5 + 0; // + 0 turns -0 into 0 so the description round-trips through JSON
-const r4 = (x: number): number => Math.round(x * 1e4) / 1e4 + 0;
+export const r5 = (x: number): number => Math.round(x * 1e5) / 1e5 + 0; // + 0 turns -0 into 0 so the description round-trips through JSON
+export const r4 = (x: number): number => Math.round(x * 1e4) / 1e4 + 0;
+
+// #84 height -> world height. Below the pivot the body is squashed with the wilt; above it the head only moves down with the pivot.
+export function koalaToWorld(input: KoalaBodyInput): (y84: number) => number {
+  const scale = koalaUnit(input.heightUnit);
+  return (y84: number): number => {
+    const y = (y84 - KOALA_REF_GROUND) * scale;
+    return y <= input.pivotFresh ? y * (input.pivot / input.pivotFresh) : y - (input.pivotFresh - input.pivot);
+  };
+}
+
+// Spine lean (x of the ring centres) at world height y.
+export const koalaLean = (input: KoalaBodyInput, y: number): number => input.leanX * smoothstep(0, input.pivot, y);
 
 export function buildKoalaSweep(input: KoalaBodyInput): SweepSpec {
   const n = input.rings ?? KOALA_SWEEP_RINGS;
   const radial = input.radial ?? KOALA_SWEEP_RADIAL;
   const scale = koalaUnit(input.heightUnit);
   const prof = koalaWeatherProfile(input.midScale);
-  // #84 height -> world height. Below the pivot the body is squashed with the wilt; above it the head only moves down with the pivot.
-  const toWorld = (y84: number): number => {
-    const y = (y84 - KOALA_REF_GROUND) * scale;
-    return y <= input.pivotFresh ? y * (input.pivot / input.pivotFresh) : y - (input.pivotFresh - input.pivot);
-  };
+  const toWorld = koalaToWorld(input);
   const rings: SweepRing[] = [];
   for (const y84 of ringHeights(prof, n, String(input.midScale))) {
     const k = rings.length;
     const y = toWorld(y84);
     const rx = k === 0 || k === n ? 0 : prof.halfWidth(y84) * scale * input.widen;
-    rings.push({ y: r5(y), cx: r5(input.leanX * smoothstep(0, input.pivot, y)), rx: r5(rx), rz: r5(rx * KOALA_FLAT_Z) });
+    rings.push({ y: r5(y), cx: r5(koalaLean(input, y)), rx: r5(rx), rz: r5(rx * KOALA_FLAT_Z) });
   }
   const unit = Math.max(...rings.map((r) => r.rx));
   const y1 = toWorld(KOALA_SPINE_CTRL[KOALA_SPINE_CTRL.length - 1]![1]);

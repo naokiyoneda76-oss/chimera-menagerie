@@ -2,6 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
+import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, KOALA_REF_GROUND, KOALA_REF_HEIGHT, KOALA_REF_NOSE_CENTER, KOALA_REF_EYE_XY, type SweepSpec } from './koala-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
@@ -11,7 +12,7 @@ import { buildKoalaSweep, sweepFront, sweepTop, KOALA_REF_GROUND, KOALA_REF_HEIG
 export type Vec3 = [number, number, number];
 
 export interface ScenePart {
-  kind: 'sphere' | 'torus' | 'cylinder' | 'cone' | 'tube' | 'ring' | 'sweep';
+  kind: 'sphere' | 'torus' | 'cylinder' | 'cone' | 'tube' | 'ring' | 'sweep' | 'mesh';
   name: string;
   // World position, or relative to headGroup.pivot when group === 'head'.
   position: Vec3;
@@ -30,6 +31,8 @@ export interface ScenePart {
   radiusProfile?: { t: number; radius: number }[];
   // 'sweep' only (koala body and head as one surface): ring table in world units, rebuilt into mesh buffers by koala-body.ts.
   sweep?: SweepSpec;
+  // 'mesh' only (koala belly patch and arms): a ready triangle mesh in world units.
+  mesh?: MeshData;
 }
 
 export interface WiltDescription {
@@ -1059,9 +1062,16 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   const head3 = { group: 'head' as const };
   const S = KOALA_SKULL.semi;
   const cy = NECK_ROOT_SINK * bodyHeight - (KOALA_HEAD_OVERLAP - S[1]) * Hk;
-  const sweep = buildKoalaSweep({ heightUnit: Hk, midScale: k.midScale, pivotFresh: k.pivotFresh, pivot: k.pivot[1], leanX: k.pivot[0], widen: k.widen });
+  const frame = { heightUnit: Hk, midScale: k.midScale, pivotFresh: k.pivotFresh, pivot: k.pivot[1], leanX: k.pivot[0], widen: k.widen };
+  const sweep = buildKoalaSweep(frame);
   const skin = col(body.primary);
   add({ kind: 'sweep', name: 'body', position: v3(0, 0, 0), scale: v3(sweep.unit, sweep.unit, sweep.unit), rotation: v3(0, 0, 0), color: skin, params: {}, sweep });
+  // PR #84 belly patch (a lighter shade of the body colour, conforming to the body mesh) and the two small forward arms (the body colour).
+  const extras = buildKoalaExtras(sweep, frame);
+  const meshPart = (name: string, mesh: MeshData, color: string): void => add({ kind: 'mesh', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color, params: {}, mesh });
+  meshPart('belly-patch', extras.patch, col(lightPartTone(body.primary)));
+  meshPart('arm-left', extras.armLeft, skin);
+  meshPart('arm-right', extras.armRight, skin);
   const loc = (x: number, y: number, z: number): Vec3 => v3(x * Hk, cy + y * Hk, z * Hk);
   const ell = (name: string, c: Vec3, size: readonly number[], color: string, semi = false): void => {
     const f = semi ? 1 : 0.5;
@@ -1652,6 +1662,8 @@ function partTop(p: ScenePart, pivotY: number): number {
     return Math.max(...(p.points ?? []).map((q) => q[1])) + pivotY + (p.params.radius ?? 0);
   } else if (p.kind === 'sweep' && p.sweep !== undefined) {
     return sweepTop(p.sweep);
+  } else if (p.kind === 'mesh' && p.mesh !== undefined) {
+    return Math.max(...p.mesh.positions.filter((_, i) => i % 3 === 1));
   } else return -Infinity;
   return y + half;
 }

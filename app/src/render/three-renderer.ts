@@ -155,6 +155,15 @@ function geometryFor(part: ScenePart): BufferGeometry {
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
+    case 'mesh': {
+      // Koala belly patch and arms: a ready triangle mesh from the description.
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(Float32Array.from(part.mesh!.positions), 3));
+      g.setAttribute('normal', new BufferAttribute(Float32Array.from(part.mesh!.normals), 3));
+      g.setIndex(new BufferAttribute(Uint16Array.from(part.mesh!.indices), 1));
+      g.computeBoundingSphere();
+      return g;
+    }
     case 'sweep': {
       // Koala body and head: buffers are owned by the SweepMesh and rewritten in place when the head bends.
       const sweep = new SweepMesh(part.sweep!);
@@ -248,6 +257,9 @@ function buildCreature(
       opacity: part.opacity,
       side: isRipple || part.name === 'snout-inner' ? DoubleSide : FrontSide, // the mouth's inner wall is seen from inside the open tube
       depthWrite: !isRipple,
+      polygonOffset: part.name === 'belly-patch', // the patch lies a hair above the body surface; keep it in front at any depth precision
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     geometries.push(geometry);
     materials.push(material);
