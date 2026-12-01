@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -32,6 +33,8 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
+import { BEAR_SCALE, BearSurface, bearShapeOf } from './bear-body.ts';
+import { bearAdvance, bearBlinkPose, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
@@ -94,9 +97,25 @@ function radiusAt(profile: { t: number; radius: number }[], t: number): number {
   return profile[profile.length - 1]!.radius;
 }
 
+// Bear only (the body surface): the buffers of bear-body.ts are wrapped once and rewritten in place by the frame code; the source object is kept here so the
+// mount can find it again. Every other species never reaches this.
+const bearSource = new WeakMap<BufferGeometry, BearSurface>();
+function bearGeometry(part: ScenePart): BufferGeometry {
+  const src = new BearSurface(bearShapeOf(part.params), part.scale[0]);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(src.positions, 3));
+  g.setAttribute('normal', new BufferAttribute(src.normals, 3));
+  g.setIndex(new BufferAttribute(src.indices, 1));
+  g.computeBoundingSphere();
+  bearSource.set(g, src);
+  return g;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'surface':
+      return bearGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
       const top = p.topTaper ?? 0;
@@ -206,16 +225,24 @@ function buildCreature(
 
   const group = new Group();
   scene.add(group);
+  // Bear only: the creature hangs from `living` (idle float, sway, breathing) so the ground ripples on `group` never move. Every other species: living === group.
+  const isBear = description.parts.some((p) => p.kind === 'surface');
+  const living = isBear ? new Group() : group;
+  if (isBear) group.add(living);
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
-  group.add(headGroup);
+  living.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
+  const eyeMeshes: { mesh: Mesh; scaleY: number; idle: number }[] = []; // L70: blinked by the tap reaction (bear: idle is the idle blink factor)
+  const bearSurfaces: { source: BearSurface; geometry: BufferGeometry }[] = [];
+  const bearBlinkers: { mesh: Mesh; rest: Vector3; sz: number; cy: number; cz: number }[] = [];
+  const bearEars: { mesh: Mesh; rest: Vector3; side: number; at: [number, number, number] }[] = [];
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   for (const part of description.parts) {
     const geometry = geometryFor(part);
+    const surface = bearSource.get(geometry);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
@@ -236,9 +263,15 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : group).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
-    if (part.name === 'body') {
+    (part.group === 'head' ? headGroup : isRipple ? group : living).add(mesh);
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], idle: 1 });
+    if (surface !== undefined) {
+      surface.update(description.headGroup.tilt);
+      bearSurfaces.push({ source: surface, geometry });
+    }
+    if (part.params.bcy !== undefined && part.params.bcz !== undefined) bearBlinkers.push({ mesh, rest: mesh.position.clone(), sz: part.scale[2], cy: part.params.bcy, cz: part.params.bcz });
+    if (part.params.earSide !== undefined) bearEars.push({ mesh, rest: mesh.position.clone(), side: part.params.earSide, at: [part.params.earX ?? 0, part.params.earY ?? 0, part.params.earZ ?? 0] });
+    if (part.name === 'body' && !isBear) {
       bodyMesh = mesh;
       bodyScale = [...part.scale];
     }
@@ -261,6 +294,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
+  let contactShadow: Mesh | null = null; // bear: scaled by the idle float
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -274,6 +308,7 @@ function buildCreature(
     contact.position.y = 0.003 * unit;
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
     scene.add(contact);
+    contactShadow = contact;
   }
 
   const L = description.lighting;
@@ -345,11 +380,47 @@ function buildCreature(
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
+
+  // Bear only: idle motion (breathing, sway, blink, ear twitch) composed with the tap reaction. The idle clock is local to this mount. Every value is absolute
+  // (rest + offset), so nothing accumulates. The body surface is re-bent from the head angle (droop minus the tap head lift) by rewriting its buffers in place.
+  const motion = { rates: bearMotionRates(description.wilted, reduced), time: 0, last: null as number | null };
+  const contactBase = contactShadow !== null ? contactShadow.scale.clone() : null;
+  let bearDrawn = Number.NaN; // head angle of the last buffer rewrite
+  const applyBear = (headLift: number): void => {
+    const idle = bearIdle(motion.time, motion.rates.amplitude, BEAR_SCALE);
+    living.position.y = idle.float;
+    living.rotation.set(idle.pitchX, 0, idle.rollZ);
+    living.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
+    if (contactShadow !== null && contactBase !== null) contactShadow.scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+    const theta = description.headGroup.tilt - headLift;
+    if (theta !== bearDrawn) {
+      bearDrawn = theta;
+      for (const b of bearSurfaces) {
+        b.source.update(theta);
+        headGroup.position.set(...b.source.pivot);
+        b.geometry.attributes.position!.needsUpdate = true;
+        b.geometry.attributes.normal!.needsUpdate = true;
+        b.geometry.computeBoundingSphere(); // raycasts follow the bent surface
+      }
+    }
+    for (const e of bearBlinkers) {
+      const q = bearBlinkPose([e.rest.x, e.rest.y, e.rest.z], { cy: e.cy, cz: e.cz }, idle.blink);
+      e.mesh.position.set(e.rest.x, q.y, q.z);
+      e.mesh.scale.z = e.sz * q.scaleZ;
+    }
+    for (const e of bearEars) {
+      const d = bearEarTwitch(motion.time, motion.rates.amplitude, e.side, e.at);
+      e.mesh.position.set(e.rest.x + d[0] * BEAR_SCALE, e.rest.y + d[1] * BEAR_SCALE, e.rest.z + d[2] * BEAR_SCALE);
+    }
+    for (const e of eyeMeshes) e.idle = 1 - idle.blink;
+  };
+
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     group.position.y = pose.hop;
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    if (isBear) applyBear(pose.headLift);
+    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY * e.idle;
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
     tapRippleMaterial.opacity = pose.rippleOpacity;
@@ -359,6 +430,10 @@ function buildCreature(
     frame = 0;
     if (disposed) return;
     const t = ms / 1000;
+    if (isBear) {
+      motion.time = bearAdvance(motion.time, motion.last === null ? 0 : t - motion.last, motion.rates.speed);
+      motion.last = t;
+    }
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
