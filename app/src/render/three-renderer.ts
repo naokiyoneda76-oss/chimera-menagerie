@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -31,7 +32,10 @@ import {
   WebGLRenderer,
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
-import { buildScene, type ScenePart } from './scene3d.ts';
+import {
+  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflySpineMesh, composeButterflyPose, liftButterflySpine,
+  motionRates, type ButterflyWingKind, type ScenePart,
+} from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
@@ -94,11 +98,51 @@ function radiusAt(profile: { t: number; radius: number }[], t: number): number {
   return profile[profile.length - 1]!.radius;
 }
 
+// Butterfly body: one swept tube with its own ring count (the 48 x 14 tube defaults are not used), blended from color to color2 along the arc.
+function spineGeometry(part: ScenePart): BufferGeometry {
+  const p = part.params;
+  const mesh = butterflySpineMesh(part.points ?? [], part.radiusProfile ?? [], p.rings ?? 56, p.segments ?? 20);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  const c1 = new Color(part.color);
+  const c2 = new Color(part.color2 ?? part.color);
+  const colors = new Float32Array(mesh.positions.length);
+  const from = p.blendFrom ?? 0;
+  const to = p.blendTo ?? 1;
+  const mix = new Color();
+  for (let i = 0; i <= mesh.rings; i++) {
+    const u = Math.min(1, Math.max(0, (mesh.ringT[i]! - from) / (to - from || 1)));
+    mix.copy(c1).lerp(c2, u * u * (3 - 2 * u));
+    for (let s = 0; s < mesh.segments; s++) mix.toArray(colors, (i * mesh.segments + s) * 3);
+  }
+  g.setAttribute('color', new BufferAttribute(colors, 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  g.computeVertexNormals();
+  g.userData.spine = { ringT: mesh.ringT, segments: mesh.segments };
+  return g;
+}
+
+// Butterfly wing: ribbon grid with a front and a back face (see butterflyRibbonMesh).
+function ribbonGeometry(part: ScenePart): BufferGeometry {
+  const p = part.params;
+  const kind: ButterflyWingKind = p.kindIndex === 1 ? 'hind' : 'fore';
+  const mesh = butterflyRibbonMesh(part.points ?? [], p.cols ?? 24, p.rows ?? 12, kind, p.unit ?? 1);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  g.computeVertexNormals();
+  return g;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'spine':
+      return spineGeometry(part);
+    case 'ribbon':
+      return ribbonGeometry(part);
     case 'sphere': {
-      const g = new SphereGeometry(p.radius ?? 1, 32, 24);
+      const g = new SphereGeometry(p.radius ?? 1, p.widthSegments ?? 32, p.heightSegments ?? 24);
       const top = p.topTaper ?? 0;
       const bottom = p.bottomFull ?? 0;
       if (top !== 0 || bottom !== 0) {
@@ -214,12 +258,17 @@ function buildCreature(
   const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
+  // Butterfly: the swept spine (rest vertices cached so the head lift is rebuilt absolutely) and the flap groups of its wings.
+  let spineMesh: Mesh | null = null;
+  let spineRest: Float32Array | null = null;
+  const flapGroups = new Map<number, Group>();
   for (const part of description.parts) {
     const geometry = geometryFor(part);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.color),
+      color: new Color(part.kind === 'spine' ? '#ffffff' : part.color), // the spine carries its colours per vertex
+      vertexColors: part.kind === 'spine',
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,
@@ -236,9 +285,22 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : group).add(mesh);
+    if (part.flap !== undefined) {
+      let fg = flapGroups.get(part.flap.side);
+      if (fg === undefined) {
+        fg = new Group();
+        fg.position.set(...part.flap.pivot);
+        group.add(fg);
+        flapGroups.set(part.flap.side, fg);
+      }
+      mesh.position.set(part.position[0] - part.flap.pivot[0], part.position[1] - part.flap.pivot[1], part.position[2] - part.flap.pivot[2]);
+      fg.add(mesh);
+    } else (part.group === 'head' ? headGroup : group).add(mesh);
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
-    if (part.name === 'body') {
+    if (part.kind === 'spine') {
+      spineMesh = mesh;
+      spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
+    } else if (part.name === 'body') {
       bodyMesh = mesh;
       bodyScale = [...part.scale];
     }
@@ -261,6 +323,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
+  let contactMesh: Mesh | null = null;
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -274,6 +337,7 @@ function buildCreature(
     contact.position.y = 0.003 * unit;
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
     scene.add(contact);
+    contactMesh = contact;
   }
 
   const L = description.lighting;
@@ -345,11 +409,41 @@ function buildCreature(
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
+  // Butterfly idle motion (breathe, sway, float, blink, wing flap), composed with the reaction: every value is absolute from (time, rates, pose).
+  // The time is local to this mount and advances only while a frame runs. Fresh 1 / 1, wilted 0.55 / 0.35; no amplitude under reduced motion.
+  const spinePart = description.parts.find((p) => p.kind === 'spine');
+  const rates = motionRates(description.wilted);
+  const motionAmplitude = reduced ? 0 : rates.amplitude;
+  let motionTime = 0;
+  let motionLast: number | null = null;
+  let spineLift = 0;
+  const contactBase = contactMesh === null ? null : { x: contactMesh.scale.x, y: contactMesh.scale.y };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
-    group.position.y = pose.hop;
-    headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    const idle = spinePart === undefined ? null : butterflyIdle(motionTime, motionAmplitude, spinePart.params.unit ?? 1);
+    const composed = idle === null ? null : composeButterflyPose(idle, pose, description.headGroup.tilt);
+    group.position.y = composed === null ? pose.hop : composed.groupY;
+    headGroup.rotation.x = composed === null ? description.headGroup.tilt - pose.headLift : composed.headRotX;
+    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * (composed === null ? pose.eyeScaleY : composed.eyeScale);
+    if (idle !== null && composed !== null && spinePart !== undefined) {
+      group.rotation.set(idle.rotX, 0, idle.rotZ);
+      group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
+      if (contactMesh !== null && contactBase !== null) contactMesh.scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+      for (const [side, fg] of flapGroups) fg.rotation.y = butterflyFlapRotationY(idle, side as 1 | -1);
+      if (spineMesh !== null && spineRest !== null && composed.spineLift !== spineLift) {
+        // The head lift turns the head side of the spine about the neck base so the skin follows the head group (and the raycast follows the skin).
+        spineLift = composed.spineLift;
+        const mesh: Mesh = spineMesh;
+        const attr = mesh.geometry.getAttribute('position');
+        const k = spinePart.scale[0] || 1;
+        const info = mesh.geometry.userData.spine as { ringT: ArrayLike<number>; segments: number };
+        const pv = description.headGroup.pivot;
+        liftButterflySpine(spineRest, attr.array as unknown as Record<number, number>, info, [pv[0] / k, pv[1] / k, pv[2] / k], spinePart.params.liftFrom ?? 0, spinePart.params.liftTo ?? 1, spineLift);
+        attr.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingSphere();
+      }
+    }
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
     tapRippleMaterial.opacity = pose.rippleOpacity;
@@ -359,6 +453,8 @@ function buildCreature(
     frame = 0;
     if (disposed) return;
     const t = ms / 1000;
+    if (motionLast !== null) motionTime = advanceMotionTime(motionTime, (ms - motionLast) / 1000, rates.speed);
+    motionLast = ms;
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
