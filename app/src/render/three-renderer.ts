@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -34,6 +35,8 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
+import { SweepMesh } from './koala-body.ts';
+import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
 // ui/creature-view.ts so tests and the SVG fallback never touch three.
@@ -152,6 +155,17 @@ function geometryFor(part: ScenePart): BufferGeometry {
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
+    case 'sweep': {
+      // Koala body and head: buffers are owned by the SweepMesh and rewritten in place when the head bends.
+      const sweep = new SweepMesh(part.sweep!);
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(sweep.positions, 3));
+      g.setAttribute('normal', new BufferAttribute(sweep.normals, 3));
+      g.setIndex(new BufferAttribute(sweep.indices, 1));
+      g.computeBoundingSphere();
+      g.userData.sweep = sweep;
+      return g;
+    }
   }
 }
 
@@ -206,12 +220,20 @@ function buildCreature(
 
   const group = new Group();
   scene.add(group);
+  // Koala only (a 'sweep' body): the creature's idle motion (breathing, sway, bob) moves this child of the group, so the ground ripples stay put.
+  const sweepPart = description.parts.find((p) => p.kind === 'sweep');
+  const idle = sweepPart?.sweep !== undefined ? koalaIdleSettings(health) : null;
+  const living = idle !== null ? new Group() : group;
+  if (idle !== null) group.add(living);
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
-  group.add(headGroup);
+  living.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
+  const eyeMeshes: { mesh: Mesh; scaleY: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction
+  const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
+  let sweepBody: SweepMesh | null = null;
+  let sweepGeometry: BufferGeometry | null = null;
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   for (const part of description.parts) {
@@ -236,8 +258,13 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : group).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
+    (part.group === 'head' ? headGroup : isRipple ? group : living).add(mesh);
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
+    if (idle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
+    if (geometry.userData.sweep !== undefined) {
+      sweepBody = geometry.userData.sweep as SweepMesh;
+      sweepGeometry = geometry;
+    }
     if (part.name === 'body') {
       bodyMesh = mesh;
       bodyScale = [...part.scale];
@@ -261,6 +288,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
+  let contactShadow: { mesh: Mesh; x: number; y: number } | null = null; // koala: the shadow follows the idle bob
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -273,6 +301,7 @@ function buildCreature(
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.003 * unit;
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
+    contactShadow = { mesh: contact, x: contact.scale.x, y: contact.scale.y };
     scene.add(contact);
   }
 
@@ -343,23 +372,64 @@ function buildCreature(
 
   // L70: tap reaction (hop, head lift, blink, ground ripple). Every value is set absolutely from the reaction's progress each frame,
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
+  let idleBlink = 0; // koala: eyelid closure from the idle motion, composed with the tap blink
+  const bendBody = (): void => {
+    const g = sweepGeometry;
+    if (g === null) return;
+    g.attributes.position!.needsUpdate = true;
+    g.attributes.normal!.needsUpdate = true;
+    g.computeBoundingSphere();
+  };
+  if (sweepBody !== null) {
+    sweepBody.setBend(description.headGroup.tilt); // the wilt droop: one smooth headward bend of the body (the head group turns by the same angle)
+    bendBody();
+  }
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     group.position.y = pose.hop;
-    headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    headGroup.rotation.x = headAngle(description.headGroup.tilt, pose.headLift);
+    if (sweepBody !== null && sweepBody.setBend(headGroup.rotation.x)) bendBody(); // koala: the body bends headward by the same angle as the head turns
+    for (const e of eyeMeshes) {
+      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
+      if (idle !== null) e.mesh.position.y = blinkedY(e.restY, e.centerY, eyeOpenness(pose.eyeScaleY, idleBlink));
+    }
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
     tapRippleMaterial.opacity = pose.rippleOpacity;
+  };
+
+  // Koala idle (PR #85 numbers, in koala-motion.ts): breathing, sway, bob, blink and ear twitch. Speed and amplitude are fixed by the health state.
+  const clock = new IdleClock();
+  const idleUnit = sweepPart?.sweep?.scale ?? 1;
+  const earW = new Map<number, number>(); // per side: the PR #85 ear weight at the ear's centre, in #84 coordinates (rest pose)
+  for (const e of earMeshes) {
+    if (e.mesh.name !== 'ear-left' && e.mesh.name !== 'ear-right') continue;
+    const pivot = description.headGroup.pivot;
+    earW.set(e.side, earWeight((pivot[0] + e.rest.x) / idleUnit, (pivot[1] + e.rest.y) / idleUnit + (sweepPart?.sweep?.ground ?? 0), (pivot[2] + e.rest.z) / idleUnit));
+  }
+  const applyIdle = (ms: number): void => {
+    if (idle === null || !breathes) return;
+    const t = clock.advance(ms, idle.speed);
+    const p = idlePose(t, idle.amplitude, idleUnit);
+    living.position.y = p.bobY;
+    living.rotation.set(p.rotX, 0, p.rotZ);
+    living.scale.set(...p.scale);
+    if (contactShadow !== null) contactShadow.mesh.scale.set(contactShadow.x * p.shadowScale, contactShadow.y * p.shadowScale, 1);
+    idleBlink = p.blink;
+    for (const e of earMeshes) {
+      const d = earTwitch(t, idle.amplitude, e.side, earW.get(e.side) ?? 0, idleUnit); // the whole ear moves with the weight at its centre
+      e.mesh.position.set(e.rest.x + d[0], e.rest.y + d[1], e.rest.z + d[2]);
+    }
   };
 
   const tick = (ms: number): void => {
     frame = 0;
     if (disposed) return;
     const t = ms / 1000;
-    if (breathes && bodyMesh !== null) {
+    if (idle !== null) applyIdle(ms);
+    else if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
       bodyMesh.scale.set(bodyScale[0] * k, bodyScale[1] * ky, bodyScale[2] * k);
