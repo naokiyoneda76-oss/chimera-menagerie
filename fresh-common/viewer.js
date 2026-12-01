@@ -2,6 +2,7 @@
 // Shared page shell for the fresh-zoo demos: dark-green stage, soft lights,
 // mouse / touch drag orbit (OrbitControls), wheel / pinch zoom.
 import * as THREE from 'three';
+import { createMotion } from './motion.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
@@ -105,12 +106,16 @@ export async function startViewer(opts) {
     resize(true);
     if (hint) hint.textContent = 'ドラッグで回転 / ホイール・ピンチでズーム';
 
-    function frame() {
+    const motion = createMotion(built.group, opts.species, { shadow, arms: built.arms,
+      reduce: window.matchMedia('(prefers-reduced-motion: reduce)').matches });
+    window.setMotion = motion.setMotion;
+    function frame(now) {
+      motion.update(now);
       controls.update();
       renderer.render(scene, camera);
       requestAnimationFrame(frame);
     }
-    frame();
+    frame(performance.now());
 
     window.__fresh = {
       THREE, scene, camera, controls, renderer, group: built.group, report: built.report, buildMs,

@@ -151,4 +151,4 @@ export function build() {
   return assemble(define());
 }
 
-export const view = { turn: 0.32, elevation: 0.05, target: [0, 1.5, 0], fit: [3.3, 3.4], shadow: 4.0 };
+export const view = { turn: 0.32, elevation: 0.05, target: [0, 1.5, 0], fit: [3.5, 5.2], shadow: 4.0 };

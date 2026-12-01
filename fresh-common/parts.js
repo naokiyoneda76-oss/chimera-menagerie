@@ -59,6 +59,7 @@ export function addStroke(group, field, pts, { radius = 0.012, color = 0x3a2418,
 
 /** Layered felt eye: sclera, iris, pupil, highlight. look = [dx, dy] in units of the eye half-width. */
 export function addEye(group, field, { c, n, up = [0, 1, 0], rx, ry = rx, sclera = 0xf2e6cb, iris = 0x4b2a1b, irisR = rx * 0.68, pupil = 0x120c0a, pupilR = irisR * 0.5, look = [0, 0], highlight = true, lidColor = null, s = 1 }) {
+  const first = group.children.length;
   const common = { c, n, up };
   addDecal(group, field, { ...common, rx, ry, color: sclera, base: 0.004 * s, lift: 0.022 * s });
   const sh = [look[0] * rx, look[1] * ry];
@@ -72,6 +73,7 @@ export function addEye(group, field, { c, n, up = [0, 1, 0], rx, ry = rx, sclera
     // thin dark rim around the eye
     addDecal(group, field, { ...common, rx: rx * 1.12, ry: ry * 1.12, color: lidColor, base: 0.002, lift: 0.02 * s });
   }
+  for (const mesh of group.children.slice(first)) mesh.userData.blinkCenter = c;
 }
 
 /** A solid smooth-shaded mesh with a flat clay colour, oriented so +z points along dir. */
