@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -9,6 +10,7 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  DynamicDrawUsage,
   FrontSide,
   Group,
   HemisphereLight,
@@ -32,6 +34,7 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
+import { advanceRavenTime, createTubeMesh, ravenPose, type TubeMesh } from './raven-spine.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
@@ -92,6 +95,21 @@ function radiusAt(profile: { t: number; radius: number }[], t: number): number {
     if (t <= b.t) return a.radius + ((b.radius - a.radius) * (t - a.t)) / (b.t - a.t || 1);
   }
   return profile[profile.length - 1]!.radius;
+}
+
+// Raven only (design v2.32): the geometry of a spine, wing or tail tube comes from raven-spine.ts. Its position and normal buffers are allocated once; the
+// animated tubes (head, beak, lower mandible) rewrite them in place every frame.
+function ravenGeometry(tube: TubeMesh): { geometry: BufferGeometry; attributes: BufferAttribute[] } {
+  const g = new BufferGeometry();
+  const pos = new BufferAttribute(tube.positions, 3);
+  const nor = new BufferAttribute(tube.normals, 3);
+  pos.setUsage(DynamicDrawUsage);
+  nor.setUsage(DynamicDrawUsage);
+  g.setAttribute('position', pos);
+  g.setAttribute('normal', nor);
+  g.setIndex(new BufferAttribute(tube.indices, 1));
+  g.computeBoundingSphere();
+  return { geometry: g, attributes: [pos, nor] };
 }
 
 function geometryFor(part: ScenePart): BufferGeometry {
@@ -206,16 +224,25 @@ function buildCreature(
 
   const group = new Group();
   scene.add(group);
+  // Raven only: the creature (not the earthquake ripples) hangs from a rig, so the idle sway and breath never tilt the ripples on the ground.
+  const raven = description.raven;
+  const rig = raven !== undefined ? new Group() : group;
+  if (rig !== group) group.add(rig);
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
-  group.add(headGroup);
+  headGroup.rotation.z = description.headGroup.roll ?? 0; // raven: posture tilt (Euler XYZ: rolled in its own frame, then drooped)
+  rig.add(headGroup);
 
   const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
+  const ravenTubes: { tube: TubeMesh; attributes: BufferAttribute[] }[] = []; // animated raven tubes
+  const ravenBobParts: { mesh: Mesh; base: [number, number, number]; w: number }[] = [];
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   for (const part of description.parts) {
-    const geometry = geometryFor(part);
+    const tube = part.mesh !== undefined ? createTubeMesh(part.mesh) : null;
+    const ravenMesh = tube !== null ? ravenGeometry(tube) : null;
+    const geometry = ravenMesh !== null ? ravenMesh.geometry : geometryFor(part);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
@@ -236,7 +263,13 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : group).add(mesh);
+    (part.group === 'head' ? headGroup : part.kind === 'ring' ? group : rig).add(mesh);
+    if (tube !== null) {
+      mesh.frustumCulled = false; // the bounds are those of the rest pose
+      if (part.mesh!.bobBand !== undefined) ravenTubes.push({ tube, attributes: ravenMesh!.attributes });
+    } else if (raven !== undefined && part.bob !== undefined && part.bob > 0) {
+      ravenBobParts.push({ mesh, base: [...part.position], w: part.bob });
+    }
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
     if (part.name === 'body') {
       bodyMesh = mesh;
@@ -261,6 +294,8 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
+  let contact: Mesh | null = null;
+  let contactScale: [number, number] = [1, 1];
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -269,10 +304,11 @@ function buildCreature(
     });
     geometries.push(contactGeometry, maskTexture);
     materials.push(contactMaterial);
-    const contact = new Mesh(contactGeometry, contactMaterial);
+    contact = new Mesh(contactGeometry, contactMaterial);
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.003 * unit;
-    contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
+    contactScale = [bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25];
+    contact.scale.set(contactScale[0], contactScale[1], 1);
     scene.add(contact);
   }
 
@@ -345,11 +381,36 @@ function buildCreature(
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
+  let ravenTime = 0; // raven only: renderer clock, elapsed seconds x speed (the description holds no time)
+  let ravenLast: number | null = null;
+  let ravenBlink = 0;
+  const ravenOn = raven !== undefined && !reduced;
+  // Raven idle motion (PR #85): breathe, sway and float on the rig, a small head bob on the head parts, blink on the eyes. It adds to the hop, head lift and tap
+  // blink below, which stay as they were: the rig is a child of the group, the bob offsets parts inside the head group, the blink multiplies the eye scale.
+  const applyRaven = (now: number): void => {
+    if (raven === undefined) return;
+    ravenTime = advanceRavenTime(ravenTime, ravenLast, now, raven.motion.speed);
+    ravenLast = now;
+    const pose = ravenPose(ravenTime, raven.motion.amplitude);
+    const u = raven.unit;
+    rig.position.y = pose.float * u;
+    rig.rotation.set(pose.rotX, 0, pose.rotZ);
+    rig.scale.set(1 + pose.breath, 1 + pose.breath * 0.32, 1 + pose.breath);
+    ravenBlink = pose.blink;
+    const by = pose.bobY * u;
+    const bz = pose.bobZ * u;
+    for (const b of ravenBobParts) b.mesh.position.set(b.base[0], b.base[1] + by * b.w, b.base[2] + bz * b.w);
+    for (const r of ravenTubes) {
+      r.tube.update(by, bz);
+      for (const a of r.attributes) a.needsUpdate = true;
+    }
+    if (contact !== null) contact.scale.set(contactScale[0] * pose.shadow, contactScale[1] * pose.shadow, 1);
+  };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     group.position.y = pose.hop;
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - ravenBlink);
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
     tapRippleMaterial.opacity = pose.rippleOpacity;
@@ -359,7 +420,8 @@ function buildCreature(
     frame = 0;
     if (disposed) return;
     const t = ms / 1000;
-    if (breathes && bodyMesh !== null) {
+    if (ravenOn) applyRaven(ms);
+    else if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
       bodyMesh.scale.set(bodyScale[0] * k, bodyScale[1] * ky, bodyScale[2] * k);
