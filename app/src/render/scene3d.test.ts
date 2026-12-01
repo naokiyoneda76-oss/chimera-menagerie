@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_TAIL_AZIMUTH_RAD, SEAHORSE_NECK_ROOT_Y, SEAHORSE_NECK, SEAHORSE_NECK_FORWARD, SEAHORSE_ASSEMBLY_SCALE, SEAHORSE_SKULL, SEAHORSE_CHEEK, SEAHORSE_CROWN, SEAHORSE_CROWN_BURY, SEAHORSE_CROWN_PROTRUSION, SEAHORSE_MOUTH_EXPOSED, SEAHORSE_MOUTH_BURY, SEAHORSE_MUZZLE_LENGTH, SEAHORSE_MUZZLE_RADIUS_BACK, SEAHORSE_MOUTH_OPENING, crownShade, SEAHORSE_MOUTH_PROFILE, SEAHORSE_LIP_TUBE, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, OCTOPUS_ARM_COUNT, OCTOPUS_ARM_PAIRS, OCTOPUS_ARM_SPEC, OCTOPUS_ARM_PROFILE, OCTOPUS_BODY_TOP_PER_H, OCTOPUS_MANTLE, OCTOPUS_MANTLE_LOWER, OCTOPUS_TILT_RAD, OCTOPUS_EYE, OCTOPUS_LID, OCTOPUS_SUCKER, OCTOPUS_SUCKER_SPACING, OCTOPUS_SUCKER_RANGE, OCTOPUS_SUCKER_TIP_SHRINK, OCTOPUS_STRIP_WIDTH, OCTOPUS_STRIP_RANGE, OCTOPUS_ROOT_OVERLAP, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_IRIS_COLOR, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -753,15 +753,13 @@ test('L42 (L61) Insecta gets two antenna tubes (head shade) with club spheres; o
   assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name.startsWith('antenna')));
 });
 
-test('L42 Bubo keeps ear tufts in the head shade (L58: three ellipsoids per side, no cones); other birds have none', () => {
+test('L42 (v2.32) Bubo keeps ear tufts, two flat tapered tubes per side; other birds have none', () => {
   const m = bubo();
   const parts = buildScene(m, 'fresh').parts;
   for (const side of ['left', 'right']) {
-    for (let i = 0; i < 3; i++) {
-      const t = part(parts, `ear-tuft-${side}-${i}`);
-      assert.equal(t.kind, 'sphere');
-      assert.equal(t.color, headShade(m.palettes.head.primary));
-    }
+    assert.equal(part(parts, `ear-tuft-${side}-0`).kind, 'tube');
+    assert.equal(part(parts, `ear-tuft-${side}-0`).color, headShade(m.palettes.head.primary));
+    assert.equal(part(parts, `ear-tuft-${side}-1`).kind, 'tube');
   }
   assert.ok(!buildScene(corvus(), 'fresh').parts.some((p) => p.name.startsWith('ear-tuft')));
 });
@@ -1556,202 +1554,12 @@ test('L57 bear: wilt composes (colours, droop, eye scale and lids), deterministi
 
 // ---- L58: eagle-owl (Bubo) head rebuilt, design v2.20 ----
 const OWL = (h: HealthState = 'fresh') => buildScene(bubo(), h);
-// H = owl scale: the shared body width is OWL_BODY_WIDTH_PER_H of it (fresh body, so scale[0] is the nominal half width).
-const owlH = (s: ReturnType<typeof buildScene>): number => (2 * part(s.parts, 'body').scale[0]) / OWL_BODY_WIDTH_PER_H;
-const owlFull = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => [2 * p.params.radius * p.scale[0] / owlH(s), 2 * p.params.radius * p.scale[1] / owlH(s), 2 * p.params.radius * p.scale[2] / owlH(s)];
-// Position of a head part relative to the skull centre, in H.
-const owlRel = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => {
-  const sk = part(s.parts, 'head');
-  return [0, 1, 2].map((i) => (p.position[i]! - sk.position[i]!) / owlH(s)) as Vec3;
-};
-// Front surface z (skull-local, H) of an axis-aligned ellipsoid at (x, y), or -Infinity outside its footprint.
-const ellFront = (s: ReturnType<typeof buildScene>, p: ScenePart, x: number, y: number): number => {
-  const f = owlFull(s, p);
-  const c = owlRel(s, p);
-  const q = 1 - ((x - c[0]) / (f[0] / 2)) ** 2 - ((y - c[1]) / (f[1] / 2)) ** 2;
-  return q < 0 ? -Infinity : c[2] + (f[2] / 2) * Math.sqrt(q);
-};
-
 test('L58 owl: only Bubo Aves is an owl; Corvus has the raven head (no neck tube, no facial disc, no iris-orange)', () => {
   assert.ok(isOwl(bubo()));
   assert.ok(!isOwl(corvus()));
   const c = buildScene(corvus(), 'fresh');
   assert.ok(!c.parts.some((p) => p.name === 'neck' || p.name.startsWith('facial-disc') || p.name.startsWith('chest-feather')));
   assert.notEqual(part(c.parts, 'eye-iris-left').color, OWL_IRIS_COLOR);
-});
-
-test('L58 owl: two facial discs 0.32 x 0.31 x 0.13 H at +-0.135H, a light head tint, deep in the skull with no visible step', () => {
-  const s = OWL();
-  const m = bubo();
-  const sk = part(s.parts, 'head');
-  for (const side of [-1, 1]) {
-    const d = part(s.parts, side < 0 ? 'facial-disc-left' : 'facial-disc-right');
-    assert.equal(d.group, 'head');
-    const f = owlFull(s, d);
-    near(f[0], 0.32, 0.002); near(f[1], 0.31, 0.002); near(f[2], 0.13, 0.002);
-    near(owlRel(s, d)[0], side * 0.135, 0.002);
-    assert.equal(d.color, lightPartTone(m.palettes.head.primary));
-    assert.ok(hsl(d.color)[2] > hsl(sk.color)[2]);
-    // No step: over the whole disc footprint the disc surface is at most 0.04H ahead of the skull surface (thin rim only); at the eye line it emerges by 0 to 0.02H.
-    const S = OWL_SKULL.semi;
-    const c = owlRel(s, d);
-    let maxStep = -Infinity;
-    for (let x = c[0] - 0.16; x <= c[0] + 0.16; x += 0.01) {
-      for (let y = c[1] - 0.155; y <= c[1] + 0.155; y += 0.01) {
-        const dz = ellFront(s, d, x, y);
-        const q = 1 - (x / S[0]) ** 2 - (y / S[1]) ** 2;
-        if (dz === -Infinity || q <= 0) continue;
-        maxStep = Math.max(maxStep, dz - S[2] * Math.sqrt(q));
-      }
-    }
-    assert.ok(maxStep <= 0.04, String(maxStep)); // only at the thin lower outer rim; the visible disc is where it emerges from the skull
-    assert.ok(c[2] <= S[2] * Math.sqrt(1 - (0.135 / S[0]) ** 2), 'disc centre is inside the skull');
-    const emerge = ellFront(s, d, side * OWL_EYE.x, OWL_EYE.y) - S[2] * Math.sqrt(1 - (OWL_EYE.x / S[0]) ** 2 - (OWL_EYE.y / S[1]) ** 2);
-    assert.ok(emerge >= 0 && emerge <= 0.02, String(emerge));
-  }
-  // the two discs overlap at the centre line (heart-shaped base)
-  assert.ok(0.135 - 0.16 < 0 && -0.135 + 0.16 > 0);
-});
-
-test('L58 owl: eyes face the camera (no yaw) as flat layered discs on the facial disc, with the spec diameters', () => {
-  const s = OWL();
-  const m = bubo();
-  const names = (nm: string) => [`eye-${nm}`, `eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`];
-  for (const side of [-1, 1]) {
-    const nm = side < 0 ? 'left' : 'right';
-    const [rim, iris, pupil, hi] = names(nm).map((n) => part(s.parts, n)) as [ScenePart, ScenePart, ScenePart, ScenePart];
-    assert.deepEqual(rim.rotation, [0, 0, 0]);
-    assert.deepEqual(iris.rotation, [0, 0, 0]);
-    near(owlFull(s, rim)[0], 0.156, 0.002); near(owlFull(s, iris)[0], 0.142, 0.002); near(owlFull(s, pupil)[0], 0.086, 0.002);
-    assert.ok(owlFull(s, hi)[0] < 0.04 && owlFull(s, hi)[0] > 0.01);
-    for (const p of [rim, iris, pupil]) assert.ok(p.scale[2] < 0.35 * p.scale[0], 'flat disc facing +z');
-    near(owlRel(s, rim)[0], side * OWL_EYE.x, 0.002);
-    // layer order: each layer's front is ahead of the one below, and the rim front is ahead of the facial disc surface
-    const fz = (p: ScenePart): number => owlRel(s, p)[2] + owlFull(s, p)[2] / 2;
-    assert.ok(fz(iris) > fz(rim) && fz(pupil) > fz(iris) && fz(hi) > fz(pupil));
-    const disc = part(s.parts, `facial-disc-${nm}`);
-    assert.ok(fz(rim) > ellFront(s, disc, owlRel(s, rim)[0], owlRel(s, rim)[1]), 'rim sits on the facial disc');
-    assert.ok(fz(rim) - ellFront(s, disc, owlRel(s, rim)[0], owlRel(s, rim)[1]) < 0.03);
-    // the whole eye is within the disc footprint
-    assert.ok(Math.abs(owlRel(s, rim)[0] - owlRel(s, disc)[0]) + 0.078 <= 0.16);
-    assert.equal(iris.color, OWL_IRIS_COLOR);
-    assert.equal(rim.color, '#10161a');
-    assert.equal(pupil.color, '#10161a');
-    assert.equal(hi.color, '#ffffff');
-    assert.ok(hsl(iris.color)[1] > 0.7, 'orange iris');
-  }
-  assert.notEqual(m.palettes.head.accent, OWL_IRIS_COLOR);
-});
-
-test('L58 owl: no cone ear tufts; three slim ellipsoids per side tilted 38 to 55 degrees outward, root buried, head shade', () => {
-  const s = OWL();
-  const m = bubo();
-  assert.deepEqual(s.parts.filter((p) => p.kind === 'cone').map((p) => p.name), ['beak']);
-  const sk = part(s.parts, 'head');
-  for (const side of [-1, 1]) {
-    const nm = side < 0 ? 'left' : 'right';
-    const tufts = [0, 1, 2].map((i) => part(s.parts, `ear-tuft-${nm}-${i}`));
-    assert.equal(s.parts.filter((p) => p.name.startsWith(`ear-tuft-${nm}`)).length, 3);
-    tufts.forEach((t, i) => {
-      assert.equal(t.kind, 'sphere');
-      assert.equal(t.group, 'head');
-      assert.equal(t.color, headShade(m.palettes.head.primary));
-      const deg = (Math.abs(t.rotation[2]) * 180) / Math.PI;
-      assert.ok(deg >= 38 && deg <= 55, String(deg));
-      assert.ok(Math.sign(t.rotation[2]) === -side, 'tilts outward');
-      near(deg, OWL_TUFT_SPEC[i]![1], 0.5);
-      const f = owlFull(s, t);
-      assert.ok(f[1] > 2.4 * f[0] && f[0] < 0.1, 'slim and elongated (L67: width x1.25)');
-      // lower end (along the tilted long axis) is inside the skull
-      const semi = t.params.radius * t.scale[1];
-      const ax: Vec3 = [-Math.sin(t.rotation[2]), Math.cos(t.rotation[2]), 0];
-      const low = [0, 1, 2].map((k) => t.position[k]! - ax[k]! * semi - sk.position[k]!);
-      const S = OWL_SKULL.semi.map((v) => v * owlH(s));
-      assert.ok((low[0]! / S[0]!) ** 2 + (low[1]! / S[1]!) ** 2 + (low[2]! / S[2]!) ** 2 < 1, 'root buried');
-      assert.ok(t.position[1] > sk.position[1], 'on the upper skull');
-    });
-  }
-});
-
-test('L58 owl: beak is small, the darkest head shade, points down, at the centre below the eyes (no pink accent)', () => {
-  const s = OWL();
-  const m = bubo();
-  const b = part(s.parts, 'beak');
-  assert.equal(b.color, owlBeakShade(m.palettes.head.primary));
-  assert.notEqual(b.color, m.palettes.head.accent);
-  assert.ok(hsl(b.color)[2] < hsl(headShade(m.palettes.head.primary))[2], 'darker than the head shade');
-  assert.ok(hsl(b.color)[2] <= 0.14 + 0.01);
-  assert.ok(Math.cos(b.rotation[0]) < -0.5 && Math.sin(b.rotation[0]) > 0, 'cone tip down and slightly forward');
-  assert.equal(b.position[0], 0);
-  const H = owlH(s);
-  assert.ok(2 * b.params.radius / H <= 0.12 && b.params.height / H <= 0.15, 'small');
-  const c = owlRel(s, b);
-  assert.ok(c[1] < OWL_EYE.y, 'below the eye line');
-  // the tip reaches below the facial discs' lower edge at the centre line
-  const tipY = c[1] + (Math.cos(b.rotation[0]) * b.params.height) / H / 2;
-  const disc = part(s.parts, 'facial-disc-left');
-  const dd = owlFull(s, disc);
-  const edgeAtCentre = owlRel(s, disc)[1] - (dd[1] / 2) * Math.sqrt(1 - (owlRel(s, disc)[0] / (dd[0] / 2)) ** 2);
-  assert.ok(tipY < edgeAtCentre, `${tipY} vs ${edgeAtCentre}`);
-});
-
-test('L58 owl: head is 0.70H wide (85 to 97% of the body width), width / height about 1.67, no neck, sunk into the body', () => {
-  for (const h of ['fresh', 'stale'] as HealthState[]) {
-    const s = OWL(h);
-    const sk = part(s.parts, 'head');
-    const body = part(s.parts, 'body');
-    const ratio = (2 * sk.params.radius * sk.scale[0]) / (2 * body.scale[0]);
-    assert.ok(ratio >= 0.85 && ratio <= 0.97, `${h} ${ratio}`);
-    assert.ok(!s.parts.some((p) => p.name === 'neck'));
-  }
-  const s = OWL();
-  const sk = part(s.parts, 'head');
-  const f = owlFull(s, sk);
-  near(f[0], 0.7, 0.002);
-  near(f[0] / f[1], 1.67, 0.02);
-  const bodyTop = 2 * part(s.parts, 'body').scale[1];
-  const headBottom = s.headGroup.pivot[1] + sk.position[1] - sk.params.radius * sk.scale[1];
-  near((bodyTop - headBottom) / owlH(s), OWL_HEAD_OVERLAP, 0.02);
-  assert.equal(s.headGroup.baseTilt, 0);
-});
-
-test('L58 owl: five flat chest feathers in a fan, head tint, in front over the head-body seam', () => {
-  const s = OWL();
-  const m = bubo();
-  const fs = s.parts.filter((p) => p.name.startsWith('chest-feather'));
-  assert.equal(fs.length, 5);
-  const rz = fs.map((p) => p.rotation[2]);
-  assert.deepEqual(rz, [...rz].sort((a, b) => a - b), 'ordered across the fan');
-  assert.ok(rz[0]! < 0 && rz[4]! > 0 && new Set(rz).size === 5, 'fanned');
-  for (const p of fs) {
-    assert.equal(p.kind, 'sphere');
-    assert.equal(p.group, 'head');
-    assert.equal(p.color, lightPartTone(m.palettes.head.primary));
-    const f = owlFull(s, p);
-    assert.ok(f[2] < 0.5 * f[0], 'flat');
-    const c = owlRel(s, p);
-    assert.ok(c[1] < 0 && c[2] > 0.1, 'lower front of the head');
-  }
-});
-
-test('L58 owl: wilt composes (colours, droop, eye scale and lids), deterministic, framing health-independent', () => {
-  const f = OWL('fresh');
-  const w = OWL('stale');
-  assert.deepEqual(OWL('fresh'), f);
-  assert.equal(f.framing.height, w.framing.height);
-  assert.ok(Math.abs(w.headGroup.tilt - (5 * Math.PI) / 180) < 1e-9, 'L68: species droop 5 degrees');
-  assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
-  for (const nm of ['left', 'right']) {
-    assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
-    assert.ok(part(w.parts, `eye-${nm}`).scale[1] < part(f.parts, `eye-${nm}`).scale[1]);
-    assert.ok(part(w.parts, `eye-iris-${nm}`).scale[1] < part(f.parts, `eye-iris-${nm}`).scale[1]);
-  }
-  for (const n of ['head', 'facial-disc-left', 'eye-iris-left', 'eye-left', 'ear-tuft-left-0', 'ear-tuft-right-2', 'beak', 'chest-feather-0', 'chest-feather-4']) {
-    assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
-  }
-  assert.deepEqual(f.parts.map((p) => p.name), OWL('fresh').parts.map((p) => p.name));
-  // the crown (ear tufts) is the top of the creature and the framing follows the real geometry
-  assert.ok(f.framing.height > 0);
 });
 
 // ---- L59: raven (Corvus) rebuilt, design v2.21 ----
@@ -2308,16 +2116,6 @@ test('L61 wilt: wings stay in the world frame (no droop) but take the wilt colou
   assert.deepEqual(buildScene(m, 'stale'), buildScene(m, 'stale'));
 });
 
-test('L63 owl tufts stay in the head shade (not tint or pattern colour)', () => {
-  const s = buildScene(bubo(), 'fresh');
-  const m = bubo();
-  for (const side of ['left', 'right']) for (let i = 0; i < 3; i++) {
-    const t = part(s.parts, `ear-tuft-${side}-${i}`);
-    assert.equal(t.color, headShade(m.palettes.head.primary));
-    assert.notEqual(t.color, headTint(m.palettes.head.primary));
-  }
-});
-
 test('L63 lighting pinned in the scene description: softer shadow, lifted underside, wilt mood kept', () => {
   assert.deepEqual(
     [LIGHTING.key.shadowRadius, LIGHTING.key.shadowIntensity, LIGHTING.ambient.intensity, LIGHTING.ambient.ground],
@@ -2360,11 +2158,6 @@ test('L65 koala fringe: sink 0.45, depth scale 0.85, 8 per ear, size and ring pl
   assert.deepEqual(KOALA_EAR.size, [0.4, 0.42, 0.12]);
 });
 
-test('L65 owl beak: 1.2x larger (0.048 / 0.144), 0.01H further forward (rootZ 0.145), root height and pitch unchanged', () => {
-  assert.deepEqual(OWL_BEAK, { radius: 0.048, height: 0.144, rootY: -0.045, rootZ: 0.145, pitch: 0.5 });
-  assert.ok(Math.abs(OWL_BEAK.radius / 0.04 - 1.2) < 1e-9 && Math.abs(OWL_BEAK.height / 0.12 - 1.2) < 1e-9);
-});
-
 test('L65 seahorse crown: burial 0.048 (x1.2), five bumps and their angles unchanged', () => {
   assert.equal(SEAHORSE_CROWN_BURY, 0.048);
   assert.ok(Math.abs(SEAHORSE_CROWN_BURY / 0.04 - 1.2) < 1e-9);
@@ -2381,31 +2174,6 @@ test('L67 lids: 30% of the lid thickness is embedded, the lid radius stays 1.25 
   assert.equal(WILT_LID_RADIUS_MULT, 1.25);
   assert.ok(Math.abs(lidSink(0.5, 0.2) - 0.12) < 1e-12, 'sink = 0.3 x the smaller full extent');
   assert.ok(Math.abs(lidSink(0.05, 0.2) - 0.03) < 1e-12);
-  const m = bubo();
-  const w = buildScene(m, 'wilted');
-  for (const side of ['left', 'right']) {
-    const lid = part(w.parts, `lid-${side}`);
-    const eye = part(w.parts, `eye-${side}`);
-    assert.ok(Math.abs(lid.params.radius / eye.params.radius - WILT_LID_RADIUS_MULT) < 0.01);
-    assert.equal(lid.scale[1], WILT_LID_SCALE_Y, 'cover ratio (vertical scale) unchanged');
-    const semiZ = lid.params.radius * lid.scale[2];
-    // owl: lid centre sits behind its fresh-offset plane by 0.3 x 2 x min(semiY, semiZ)
-    const semiY = lid.params.radius * lid.scale[1];
-    const sink = lidSink(semiY, semiZ);
-    assert.ok(sink > 0 && sink <= 0.3 * 2 * semiZ + 1e-9);
-  }
-});
-
-test('L67 owl ear tufts: width x1.25 over OWL_TUFT_SPEC, count, angle and length unchanged', () => {
-  assert.equal(OWL_TUFT_WIDTH_MULT, 1.25);
-  const s = OWL();
-  for (const side of ['left', 'right']) {
-    OWL_TUFT_SPEC.forEach(([, deg, w, len], i) => {
-      const t = part(s.parts, `ear-tuft-${side}-${i}`);
-      near((t.params.radius * t.scale[0]) / (t.params.radius * t.scale[1]), (w * 1.25) / len, 0.01);
-      near((Math.abs(t.rotation[2]) * 180) / Math.PI, deg, 0.5);
-    });
-  }
 });
 
 // ---- L68 (design v2.29, Stage 1): wilted look and stage lighting ----
@@ -2462,6 +2230,7 @@ test('L68 eyelid closure: butterfly 25%, seahorse and raven 30%, octopus, owl, k
   assert.equal(WILT_LID_CLOSE_DEFAULT, 0.32);
   assert.deepEqual(WILT_LID_CLOSE, { butterfly: 0.25, seahorse: 0.3, raven: 0.3, octopus: 0.35, owl: 0.35, koala: 0.35, bear: 0.35 });
   for (const [k, make] of SPECIES68) {
+    if (k === 'owl') continue; // v2.32: the owl lid is a decal on the face; its closure is measured in owl-body.test.ts
     const w = buildScene(make(), 'stale');
     for (const nm of ['left', 'right']) {
       near(lidClosure(w, nm), WILT_LID_CLOSE[k as keyof typeof WILT_LID_CLOSE], 0.01, `${k} ${nm} closure`);
@@ -2509,6 +2278,7 @@ test('L68 wilt colour: saturation 0.78, lightness -4 points, uniform; dark parts
 
 test('L68 wilted body: scale [1.02, 0.95, 1.02] of the fresh body, breath 4.2 s / 1.3% on x and z only', () => {
   for (const [k, make] of SPECIES68) {
+    if (k === 'owl') continue; // v2.32: the owl body is one surface; its wilt scale is checked in owl-body.test.ts
     const f = part(buildScene(make(), 'fresh').parts, 'body').scale;
     const w = part(buildScene(make(), 'stale').parts, 'body').scale;
     near(w[0] / f[0], 1.02, 1e-3, k);
@@ -2524,6 +2294,7 @@ test('L68 gaze and highlight: wilted iris and pupil sit 3 to 6 degrees up on the
   assert.deepEqual([wiltGazeDeg(5), wiltGazeDeg(7), wiltGazeDeg(8), wiltGazeDeg(9), wiltGazeDeg(10), wiltGazeDeg(40)], [3, 3.5, 4, 4.5, 5, 6]);
   assert.ok(WILT_HIGHLIGHT_STRENGTH >= 0.75 && WILT_HIGHLIGHT_STRENGTH <= 0.85);
   for (const [k, make] of SPECIES68) {
+    if (k === 'owl') continue; // v2.32: the owl eye is a stack of decals; gaze and highlight are checked in owl-body.test.ts
     const f = buildScene(make(), 'fresh');
     const w = buildScene(make(), 'stale');
     for (const nm of ['left', 'right']) {

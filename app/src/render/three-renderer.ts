@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -19,6 +20,7 @@ import {
   OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
+  Quaternion,
   Raycaster,
   RingGeometry,
   Scene,
@@ -32,6 +34,8 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
+import { OWL_SCALE, OwlDecal, OwlSurface, owlDecalSpecOf, owlShapeOf } from './owl-body.ts';
+import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
@@ -94,9 +98,26 @@ function radiusAt(profile: { t: number; radius: number }[], t: number): number {
   return profile[profile.length - 1]!.radius;
 }
 
+// Owl only (the body surface and its decals): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the source object is
+// kept here so the mount can find it again. Every other species never reaches this.
+const owlSource = new WeakMap<BufferGeometry, OwlSurface | OwlDecal>();
+function owlGeometry(part: ScenePart): BufferGeometry {
+  const src = part.kind === 'surface' ? new OwlSurface(owlShapeOf(part.params), part.scale[0]) : new OwlDecal(owlShapeOf(part.params), owlDecalSpecOf(part.params));
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(src.positions, 3));
+  g.setAttribute('normal', new BufferAttribute(src.normals, 3));
+  g.setIndex(new BufferAttribute(src.indices, 1));
+  g.computeBoundingSphere();
+  owlSource.set(g, src);
+  return g;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'surface':
+    case 'decal':
+      return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
       const top = p.topTaper ?? 0;
@@ -206,16 +227,25 @@ function buildCreature(
 
   const group = new Group();
   scene.add(group);
+  // Owl only: the creature hangs from `living` (idle float, sway, breathing) so the ground ripples on `group` never move. Every other species: living === group.
+  const isOwl = description.parts.some((p) => p.kind === 'surface');
+  const living = isOwl ? new Group() : group;
+  if (isOwl) group.add(living);
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
-  group.add(headGroup);
+  living.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
+  const eyeMeshes: { mesh: Mesh; scaleY: number; idle: number }[] = []; // L70: blinked by the tap reaction (owl: idle is the idle blink factor)
+  const owlSurfaces: OwlSurface[] = [];
+  const owlSurfaceGeometries: BufferGeometry[] = [];
+  const owlDecals: { decal: OwlDecal; geometry: BufferGeometry }[] = [];
+  const owlParts: { mesh: Mesh; rest: Vector3; q: Quaternion; sy: number; sz: number; rw: number; rcy: number; bcy: number | undefined }[] = [];
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   for (const part of description.parts) {
     const geometry = geometryFor(part);
+    const source = owlSource.get(geometry);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
@@ -236,9 +266,17 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : group).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
-    if (part.name === 'body') {
+    (part.group === 'head' ? headGroup : isRipple ? group : living).add(mesh);
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], idle: 1 });
+    if (source instanceof OwlSurface) {
+      source.update(description.headGroup.tilt, 0);
+      owlSurfaces.push(source);
+      owlSurfaceGeometries.push(geometry);
+    } else if (source instanceof OwlDecal) owlDecals.push({ decal: source, geometry });
+    if (isOwl && part.params.rw !== undefined) {
+      owlParts.push({ mesh, rest: mesh.position.clone(), q: mesh.quaternion.clone(), sy: part.scale[1], sz: part.scale[2], rw: part.params.rw, rcy: part.params.rcy ?? 0, bcy: part.params.bcy });
+    }
+    if (part.name === 'body' && !isOwl) {
       bodyMesh = mesh;
       bodyScale = [...part.scale];
     }
@@ -261,6 +299,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
+  let contactShadow: Mesh | null = null; // owl: scaled by the idle float
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -274,6 +313,7 @@ function buildCreature(
     contact.position.y = 0.003 * unit;
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
     scene.add(contact);
+    contactShadow = contact;
   }
 
   const L = description.lighting;
@@ -345,11 +385,54 @@ function buildCreature(
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
+
+  // Owl only: idle motion (breathing, sway, blink, head tilt) composed with the tap reaction. The idle clock is local to this mount. Every value is absolute
+  // (rest + offset), so nothing accumulates. The body surface and the face discs are bent / tilted by rewriting their buffers in place.
+  const motion = { rates: owlMotionRates(description.wilted, reduced), time: 0, last: null as number | null };
+  const contactBase = contactShadow !== null ? contactShadow.scale.clone() : null;
+  const tiltAxis = new Vector3(0, 0, 1);
+  const tiltQ = new Quaternion();
+  let owlDrawn: [number, number] = [Number.NaN, Number.NaN]; // head angle and head tilt of the last buffer rewrite
+  const applyOwl = (headLift: number): void => {
+    const idle = owlIdle(motion.time, motion.rates.amplitude, OWL_SCALE);
+    living.position.y = idle.float;
+    living.rotation.set(idle.pitchX, 0, idle.rollZ);
+    living.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
+    if (contactShadow !== null && contactBase !== null) contactShadow.scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+    const theta = description.headGroup.tilt - headLift;
+    if (theta !== owlDrawn[0] || idle.headRoll !== owlDrawn[1]) {
+      owlDrawn = [theta, idle.headRoll];
+      owlSurfaces.forEach((surface, i) => {
+        surface.update(theta, idle.headRoll);
+        headGroup.position.set(...surface.pivot);
+        const g = owlSurfaceGeometries[i]!;
+        g.attributes.position!.needsUpdate = true;
+        g.attributes.normal!.needsUpdate = true;
+        g.computeBoundingSphere();
+      });
+      for (const { decal, geometry } of owlDecals) {
+        decal.update(idle.headRoll);
+        geometry.attributes.position!.needsUpdate = true;
+        geometry.attributes.normal!.needsUpdate = true;
+        geometry.computeBoundingSphere();
+      }
+    }
+    for (const o of owlParts) {
+      const q = owlPartPose([o.rest.x, o.rest.y, o.rest.z], { rw: o.rw, rcy: o.rcy, bcy: o.bcy }, idle.blink, idle.headRoll);
+      o.mesh.position.set(q.x, q.y, q.z);
+      o.mesh.quaternion.copy(o.q).premultiply(tiltQ.setFromAxisAngle(tiltAxis, q.roll));
+      o.mesh.scale.z = o.sz * q.scaleZ;
+      if (o.bcy !== undefined) o.mesh.scale.y = o.sy * q.scaleY;
+    }
+    for (const e of eyeMeshes) e.idle = 1 - idle.blink;
+  };
+
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     group.position.y = pose.hop;
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    if (isOwl) applyOwl(pose.headLift);
+    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY * e.idle;
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
     tapRippleMaterial.opacity = pose.rippleOpacity;
@@ -359,6 +442,10 @@ function buildCreature(
     frame = 0;
     if (disposed) return;
     const t = ms / 1000;
+    if (isOwl) {
+      motion.time = owlAdvance(motion.time, motion.last === null ? 0 : t - motion.last, motion.rates.speed);
+      motion.last = t;
+    }
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
