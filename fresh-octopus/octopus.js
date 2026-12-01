@@ -172,7 +172,10 @@ export function define() {
 }
 
 export function build() {
-  return assemble(define());
+  // Phases follow adjacent roots around the mantle, not source-array order.
+  const order = [2, 3, 5, 7, 6, 4, 0, 1];
+  const arms = order.map(i => armFrames(ARMS[i], 30).map(f => [...f.p, f.r]));
+  return { ...assemble(define()), arms };
 }
 
 export const view = { turn: 0.0, elevation: 0.06, target: [0, 1.55, 0], fit: [3.5, 3.1], shadow: 4.0 };
