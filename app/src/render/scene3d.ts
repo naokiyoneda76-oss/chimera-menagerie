@@ -281,6 +281,14 @@ function eulerFromQuat(q: Quat): Vec3 {
   return [Math.atan2(m32, m22), ey, 0];
 }
 
+// The one coordinate change from the fresh-seahorse source (PR #83) to the scene: a proper rotation of -90 degrees about y (source +x, the
+// snout, becomes scene +z, the facing direction; source +z becomes scene -x), one isotropic unit and a translation that puts the lowest
+// point of the tail coil on the ground. Rotation + uniform scale + translation: the centripetal Catmull-Rom curve through the mapped knots is
+// exactly the mapped source curve, and the radii scale by the same unit.
+export const seahorseFromSource = (p: readonly number[], unit: number): Vec3 => [-p[2]! * unit, (p[1]! - SEAHORSE_DEMO_BOTTOM) * unit, p[0]! * unit];
+// Arc-length divisions of three.js Curve (the renderer's CatmullRomCurve3 default), used to place the radius profile on the renderer's own map.
+export const SEAHORSE_RENDER_ARC_DIVISIONS = 200;
+
 export interface SeahorseSpineInput {
   unit: number; // scene units per source unit
   fullness: number; // weather body fullness: scales the middle radii (1 = the source radii), blended to the unchanged ends
@@ -312,7 +320,7 @@ export function seahorseFullnessWeight(index: number): number {
 
 export function seahorseSpine(o: SeahorseSpineInput): SeahorseSpine {
   const s = o.unit;
-  const ctrl: Vec3[] = SEAHORSE_SPINE.map(([x, y, z]): Vec3 => [z * s, (y - SEAHORSE_DEMO_BOTTOM) * s, x * s]);
+  const ctrl: Vec3[] = SEAHORSE_SPINE.map(([x, y, z]): Vec3 => seahorseFromSource([x, y, z], s));
   // Posture lean: the segments of the spine above the body base are turned about z by an angle that grows smoothly with the index and then
   // stays (so the tangent angle itself ramps up to the posture angle, without overshoot); the tail below the body base stays on the ground.
   const rest = ctrl.map((p): Vec3 => [...p]);
@@ -382,19 +390,20 @@ function buildSeahorse(
   const hp = (w: Vec3): Vec3 => [w[0] - pivot[0], w[1] - pivot[1], w[2] - pivot[2]]; // world point to head group coordinates
   const surf = col(body.primary); // one palette-derived colour for the continuous surface
 
-  // --- The continuous tube. The mesh factor k (the old body horizontal scale, uniform) is divided out of the points and radii.
-  const SEG = SEAHORSE_SPINE_SEGMENTS;
-  const per = SEG / SPINE_N;
-  const pts: Vec3[] = [];
-  const rad: number[] = [];
+  // --- The continuous tube. Its centre line is the 25 control knots themselves (the renderer's centripetal CatmullRomCurve3 through them IS the
+  // source curve, not a second Catmull-Rom through resampled points). The radius profile is the source PCHIP evaluated at the curve parameter
+  // of each of the renderer's 200 arc-length divisions, keyed by that division's arc-length fraction, so the renderer's getPointAt(f) and its
+  // profile lookup at f refer to the same curve parameter. The mesh factor k (the old body horizontal scale, uniform) is divided out.
+  const DIV = SEAHORSE_RENDER_ARC_DIVISIONS;
   const cum: number[] = [0];
-  for (let j = 0; j <= SEG; j++) {
-    const idx = j / per;
-    pts.push(sp.pointAt(idx));
-    rad.push(sp.radiusAt(idx));
-    if (j > 0) cum.push(cum[j - 1]! + Math.hypot(...vsub(pts[j]!, pts[j - 1]!)));
+  let prev = sp.pointAt(0);
+  for (let j = 1; j <= DIV; j++) {
+    const q = sp.pointAt((j / DIV) * SPINE_N);
+    cum.push(cum[j - 1]! + Math.hypot(...vsub(q, prev)));
+    prev = q;
   }
-  const total = cum[SEG]!;
+  const total = cum[DIV]!;
+  const rad = cum.map((_, j) => sp.radiusAt((j / DIV) * SPINE_N));
   const maxR = Math.max(...rad);
   const bodyMaxR = Math.max(...Array.from({ length: 21 }, (_, i) => sp.radiusAt(7 + i * 0.25)));
   add({
@@ -402,11 +411,12 @@ function buildSeahorse(
     params: {
       radius: r4(maxR / k),
       // Plain numbers for the renderer's idle motion and head lift (world units, before the factor k). No time state.
-      spineUnit: r4(s), tailSwayY0: r4((SEAHORSE_TAIL_SWAY_Y[0] - SEAHORSE_DEMO_BOTTOM) * s), tailSwayY1: r4((SEAHORSE_TAIL_SWAY_Y[1] - SEAHORSE_DEMO_BOTTOM) * s),
+      spineUnit: Math.round(s * 1e9) / 1e9, // full precision: it is the one isotropic unit of the source mapping
+      tailSwayY0: r4((SEAHORSE_TAIL_SWAY_Y[0] - SEAHORSE_DEMO_BOTTOM) * s), tailSwayY1: r4((SEAHORSE_TAIL_SWAY_Y[1] - SEAHORSE_DEMO_BOTTOM) * s),
       headRampY1: r4(sp.pointAt(SEAHORSE_HEAD_START - 1)[1]), demoBottom: SEAHORSE_DEMO_BOTTOM,
     },
-    radiusProfile: rad.map((r, j) => ({ t: r4(cum[j]! / total), radius: r4(r / k) })),
-    points: pts.map((p) => v3(p[0] / k, p[1] / k, p[2] / k)),
+    radiusProfile: rad.map((r, j) => ({ t: j === DIV ? 1 : Math.round((cum[j]! / total) * 1e6) / 1e6, radius: Math.round((r / k) * 1e6) / 1e6 })),
+    points: sp.ctrl.map((p) => [Math.round((p[0] / k) * 1e6) / 1e6 + 0, Math.round((p[1] / k) * 1e6) / 1e6 + 0, Math.round((p[2] / k) * 1e6) / 1e6 + 0] as Vec3),
   });
 
   // --- Eyes: layered (eyeball, ring, iris, pupil, two highlights), on the skin at the eye index, normal turned a little toward the front.
@@ -1796,8 +1806,9 @@ function partTop(p: ScenePart, pivotY: number): number {
   } else if (p.kind === 'tube') {
     // The continuous seahorse spine is stored normalised by a uniform mesh factor: its own scale and position apply.
     if (p.params.spineUnit !== undefined) {
-      const prof = p.radiusProfile ?? [];
-      return Math.max(...(p.points ?? []).map((q, j) => q[1] + (prof[j]?.radius ?? 0))) * p.scale[1] + p.position[1]; // each ring's own radius (profile entry j belongs to point j)
+      // The continuous seahorse spine: the profile is keyed by arc-length fraction of the curve through its knots; its own scale applies.
+      const c = arcCurve(p.points ?? []);
+      return Math.max(...(p.radiusProfile ?? []).map((e) => c.at(e.t).p[1] + e.radius)) * p.scale[1] + p.position[1];
     }
     return Math.max(...(p.points ?? []).map((q) => q[1])) + pivotY + (p.params.radius ?? 0);
   } else return -Infinity;
