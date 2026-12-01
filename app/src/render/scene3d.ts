@@ -159,77 +159,448 @@ export function lidSolve(close: number, eyeHy: number, eyeTz: number, lidHy: num
   return { lift: yStar + lidHy * Math.sqrt(1 - v * v), depth };
 }
 
-// ---- Seahorse head and neck, rebuilt from scratch (L51, design v2.12) ----
-// Spec frame: H = full height of the creature (sole to crown top), X = facing direction, Y = up, Z = left/right.
-// Scene frame: x = Z, y = Y, z = X (the creature faces +z). The head group is anchored at the neck root P0.
-export const SEAHORSE_HEIGHT_PER_BODY = 1.5715; // H / body height: the height the L50 body layout gave a neutral seahorse
-export const SEAHORSE_NECK_ROOT_Y = 0.47; // P0 height, in H
-export const SEAHORSE_SKULL_TILT_RAD = (6 * Math.PI) / 180; // skull long axis, pitched down (allowed 0 to 10 degrees)
-export const SEAHORSE_MOUTH_TILT_RAD = (3 * Math.PI) / 180; // snout axis, pitched down (allowed 0 to 5 degrees, independent of the skull)
-export const SEAHORSE_EYE_YAW_RAD = (18 * Math.PI) / 180; // eye normal turned from the side toward the front (15 to 20 degrees)
-export const SEAHORSE_LID_LIFT = 0.4; // wilted lid centre above the eye centre, in eye radii (L47 generic value 0.25 covered more than 60% of this eye)
-// Neck: (X, Y, r) control points of one variable-radius Catmull-Rom tube. P0 is inside the body, P4 inside the skull.
-export const SEAHORSE_NECK: readonly (readonly [number, number, number])[] = [
-  [0.07, 0.47, 0.12], [0.025, 0.53, 0.09], [-0.025, 0.6, 0.066], [-0.035, 0.67, 0.065], [0.015, 0.74, 0.075],
-];
-// L52 (v2.13): the neck control points P0..P3 moved forward (+X) by these amounts relative to v2.12 (P4 unchanged), so the neck curve is not hidden by the body.
-export const SEAHORSE_NECK_FORWARD: readonly number[] = [0.07, 0.06, 0.04, 0.02, 0];
-// L52: the whole head and neck assembly is enlarged by this factor about the neck root P0 (which is also the head group pivot).
-export const SEAHORSE_ASSEMBLY_SCALE = 1.1;
-// L56 (v2.17): coiled tail, a body-side part (not in the head group). All lengths in H (the assembly H, as the head parts).
-export const SEAHORSE_TAIL_AZIMUTH_RAD = (35 * Math.PI) / 180; // root direction, from straight back toward the +x side (the default camera side)
-export const SEAHORSE_TAIL_ROOT_Y = 0.24; // absolute height of the root centre
-export const SEAHORSE_TAIL_ROOT_BURY = 0.04; // the first control point sits this deep inside the body surface
-export const SEAHORSE_TAIL_RADIUS: readonly [number, number] = [0.045, 0.012]; // root, tip
-export const SEAHORSE_TAIL_COIL = { cn: 0.075, cy: 0.14, r0: 0.1, r1: 0.02, turns: 1.25 } as const; // coil centre (outward from the surface, height), centre-line radius start/end, turns
-export const SEAHORSE_SKULL = { c: [0.12, 0.81, 0], r: [0.2, 0.128, 0.12] } as const; // centre and semi-axes (X, Y, Z); L53: X 0.185 to 0.20 so the skull itself runs toward the snout
-export const SEAHORSE_CHEEK = { c: [0.177, 0.735, 0], r: [0.1030, 0.0653, 0.0994] } as const;
-// Crown (L53, v2.14): a low crown of five bumps along the arc from the vertex to the occiput, the rearmost one the largest.
-// Each bump is (angle on the skull ellipse from the front axis in degrees, protrusion of the tip-sphere centre above the surface in H,
-// tip sphere radius, support base radius, support tip radius), all in H.
-export const SEAHORSE_CROWN_SPEC: readonly (readonly [number, number, number, number, number])[] = [
-  [55, 0.030, 0.014, 0.039, 0.011],
-  [80, 0.032, 0.015, 0.044, 0.012],
-  [105, 0.032, 0.015, 0.047, 0.012],
-  [132, 0.034, 0.016, 0.047, 0.012],
-  [160, 0.037, 0.019, 0.052, 0.014],
-];
-const crownTips = (): readonly (readonly [number, number, number, number, number])[] => {
-  const [c, r] = [SEAHORSE_SKULL.c, SEAHORSE_SKULL.r];
-  const bt = SEAHORSE_SKULL_TILT_RAD;
-  return SEAHORSE_CROWN_SPEC.map(([deg, prot, tr, baseR, tipR]) => {
-    const q = (deg * Math.PI) / 180;
-    const lu = r[0] * Math.cos(q);
-    const lv = r[1] * Math.sin(q);
-    let nu = Math.cos(q) / r[0]; // outward normal of the ellipse, local frame
-    let nv = Math.sin(q) / r[1];
-    const nl = Math.hypot(nu, nv);
-    nu /= nl;
-    nv /= nl;
-    const U = lu + nu * prot;
-    const V = lv + nv * prot;
-    const X = c[0] + U * Math.cos(bt) + V * Math.sin(bt); // same pitch convention as the skull ellipsoid
-    const Y = c[1] - U * Math.sin(bt) + V * Math.cos(bt);
-    return [Math.round(X * 10000) / 10000, Math.round(Y * 10000) / 10000, tr, baseR, tipR] as const;
-  });
-};
-// Tip sphere (X, Y, radius), support base radius and support tip radius, all in H.
-export const SEAHORSE_CROWN: readonly (readonly [number, number, number, number, number])[] = crownTips();
+// ---- Seahorse: one continuous swept tube (fresh-seahorse port, design v2.32) ----
+// The tail tip, tail coil, pear body, neck, head and tube snout are ONE variable-radius tube named 'body'. The spine control points are
+// (x = facing, y = up, z = sideways, radius) in the units of the fresh-seahorse source; the scene frame is x = sideways, y = up, z = facing.
+// Everything else (eyes, crown, mouth, spots, cheeks, smile, fin) is an accessory placed on that tube with the same surface function the
+// renderer's tube follows, so details stay anchored when the spine leans, bends or is lifted.
+export const SEAHORSE_HEIGHT_PER_BODY = 1.5715; // H / body height of a neutral seahorse (L50); the spine is scaled to this height
 export const SEAHORSE_CROWN_SHADE = 0.92; // L53: crown lightness multiplier on top of headShade, so it blends into the skull
-export const SEAHORSE_CROWN_BURY = 0.048; // support base depth below the skull surface (L52: 0.03 to 0.04; L65: x1.2 to 0.048)
-export const SEAHORSE_CROWN_PROTRUSION: readonly [number, number] = [0.025, 0.04]; // tip-sphere centre above the skull surface, in H (L53, was 0.035 to 0.055)
-export const SEAHORSE_MOUTH_Y = 0.77; // mouth axis height at the root, in H
-export const SEAHORSE_MOUTH_EXPOSED = 0.15; // exposed length beyond the muzzle front end (L53: 0.13 to 0.15)
-export const SEAHORSE_MOUTH_BURY = 0.01; // L53: the snout root sits this far inside the muzzle front end (was 0.035 inside the skull)
-// Muzzle (L53): a tapered segment between the skull front and the snout root, in the head primary colour.
-export const SEAHORSE_MUZZLE_LENGTH = 0.06;
-export const SEAHORSE_MUZZLE_BURY = 0.05; // its back end is this deep behind the skull front surface, where the skull is as wide as the muzzle
-export const SEAHORSE_MUZZLE_RADIUS_BACK = 0.08; // blends into the skull cross-section there; the front end is the snout root radius 0.06
-export const SEAHORSE_MOUTH_PROFILE: readonly (readonly [number, number])[] = [[0, 0.06], [0.25, 0.047], [0.5, 0.03], [0.75, 0.032], [1, 0.036]];
-export const SEAHORSE_MOUTH_OPENING = 0.038; // opening diameter in H (L52, was about 0.050)
-export const SEAHORSE_LIP_TUBE = 0.0035; // lip tube radius in H (L52, was 0.005)
-export const SEAHORSE_MOUTH_DEPTH = 0.025; // opening depth
-export const SEAHORSE_EYE = { c: [0.175, 0.81, 0.102], ball: [0.05, 0.055, 0.026], iris: [0.037, 0.039, 0.012], pupil: [0.025, 0.027, 0.008], highlight: 0.009, irisForward: 0.008 } as const;
+export const SEAHORSE_SPINE: readonly (readonly [number, number, number, number])[] = [
+  // tail: tapering spiral curled under the body
+  [0.30, -1.32, 0.05, 0.014], [0.43, -1.22, 0.05, 0.030], [0.62, -1.30, 0.04, 0.052], [0.66, -1.58, 0.03, 0.075],
+  [0.32, -1.80, 0.02, 0.100], [-0.07, -1.69, 0.01, 0.130], [-0.17, -1.35, 0.0, 0.170],
+  // pear body (widest low, narrowing upward)
+  [-0.11, -1.09, 0.0, 0.420], [-0.05, -0.88, 0.0, 0.670], [0.0, -0.55, 0.0, 0.900], [0.0, -0.10, 0.0, 1.000], [0.0, 0.35, 0.0, 0.920], [-0.02, 0.80, 0.0, 0.720],
+  // thick neck leaning back a little (index 13 is the neck base = the head group pivot)
+  [-0.08, 1.20, 0.0, 0.540], [-0.17, 1.60, 0.0, 0.460], [-0.27, 2.00, 0.0, 0.420], [-0.28, 2.41, 0.0, 0.410],
+  // neck rolls forward into the round head (index 17 on is the rigid head)
+  [-0.09, 2.83, 0.0, 0.450], [0.19, 3.07, 0.0, 0.550], [0.54, 3.18, 0.0, 0.550], [1.04, 3.14, 0.0, 0.400],
+  // tubular snout (the last three points are collinear)
+  [1.30, 3.06, 0.0, 0.220], [1.55, 3.03, 0.0, 0.170], [1.80, 3.00, 0.0, 0.170], [2.00, 2.976, 0.0, 0.170],
+];
+const SPINE_N = SEAHORSE_SPINE.length - 1; // 24 intervals
+export const SEAHORSE_LEAN_START = 7; // lean (posture) grows from here to the neck base; the tail stays on the ground
+export const SEAHORSE_NECK_BASE = 13; // droop and head lift pivot
+export const SEAHORSE_HEAD_START = 17; // from here on the head is rigid
+export const SEAHORSE_FULLNESS_KNOTS: readonly [number, number, number, number] = [6, 9, 11, 14]; // fullness: 0 at 6, full from 9 to 11, 0 again at 14
+export const SEAHORSE_SPINE_SEGMENTS = 192; // tube rings (8 per control interval)
+export const SEAHORSE_SPINE_SIDES = 24;
+const SEAHORSE_DEMO_BOTTOM = -1.9; // lowest point of the tail coil (centre y minus radius), source units
+const SEAHORSE_DEMO_TOP = 3.95; // crown top, source units
+export const SEAHORSE_DEMO_HEIGHT = SEAHORSE_DEMO_TOP - SEAHORSE_DEMO_BOTTOM;
+export const SEAHORSE_EYE_INDEX = 19.3; // spine index of the eye centres
+const SEAHORSE_EYE_THETA = (20 * Math.PI) / 180; // eye position around the head tube, from the face side
+// The snout axis pitch of the rest spine (down), baked into the head: the description's headGroup.baseTilt.
+export const SEAHORSE_SNOUT_PITCH_RAD = Math.atan2(SEAHORSE_SPINE[23]![1] - SEAHORSE_SPINE[24]![1], SEAHORSE_SPINE[24]![0] - SEAHORSE_SPINE[23]![0]);
+// Tail sway region of the source motion (smoothstep from 1 at -1.48 to 0 at -0.94, source y).
+const SEAHORSE_TAIL_SWAY_Y: readonly [number, number] = [-1.48, -0.94];
+
+const sstep = (a: number, b: number, x: number): number => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+// Monotone piecewise cubic Hermite interpolation (no overshoot between control radii).
+function makePchip(xs: number[], ys: number[]): (x: number) => number {
+  const n = xs.length;
+  const h: number[] = [];
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    h[i] = xs[i + 1]! - xs[i]!;
+    d[i] = (ys[i + 1]! - ys[i]!) / h[i]!;
+  }
+  const edge = (h0: number, h1: number, d0: number, d1: number): number => {
+    let s = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+    if (Math.sign(s) !== Math.sign(d0)) s = 0;
+    else if (Math.sign(d0) !== Math.sign(d1) && Math.abs(s) > 3 * Math.abs(d0)) s = 3 * d0;
+    return s;
+  };
+  const m: number[] = new Array<number>(n).fill(0);
+  m[0] = edge(h[0]!, h[1]!, d[0]!, d[1]!);
+  m[n - 1] = edge(h[n - 2]!, h[n - 3]!, d[n - 2]!, d[n - 3]!);
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1]! * d[i]! <= 0) m[i] = 0;
+    else {
+      const w1 = 2 * h[i]! + h[i - 1]!;
+      const w2 = h[i]! + 2 * h[i - 1]!;
+      m[i] = (w1 + w2) / (w1 / d[i - 1]! + w2 / d[i]!);
+    }
+  }
+  return (x: number): number => {
+    let k = 0;
+    while (k < n - 2 && x > xs[k + 1]!) k++;
+    const t = clamp01((x - xs[k]!) / h[k]!);
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[k]! + (t3 - 2 * t2 + t) * h[k]! * m[k]! + (-2 * t3 + 3 * t2) * ys[k + 1]! + (t3 - t2) * h[k]! * m[k + 1]!;
+  };
+}
+const spineRadius = makePchip(SEAHORSE_SPINE.map((_, i) => i / SPINE_N), SEAHORSE_SPINE.map((p) => p[3]));
+
+const vsub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vadd = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const vdot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vcross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vnorm = (a: Vec3): Vec3 => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+type Quat = [number, number, number, number]; // x, y, z, w
+// Shortest rotation taking the unit vector a to the unit vector b.
+function quatFromTo(a: Vec3, b: Vec3): Quat {
+  let r = vdot(a, b) + 1;
+  let q: Quat;
+  if (r < 1e-6) {
+    r = 0;
+    q = Math.abs(a[0]) > Math.abs(a[2]) ? [-a[1], a[0], 0, r] : [0, -a[2], a[1], r];
+  } else {
+    const c = vcross(a, b);
+    q = [c[0], c[1], c[2], r];
+  }
+  const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+}
+function rotateByQuat(q: Quat, v: Vec3): Vec3 {
+  const u: Vec3 = [q[0], q[1], q[2]];
+  const c = vcross(u, v);
+  const t: Vec3 = [2 * c[0], 2 * c[1], 2 * c[2]];
+  return vadd(vadd(v, t, q[3]), vcross(u, t));
+}
+// Euler angles in the order three.js uses for Mesh.rotation (XYZ).
+function eulerFromQuat(q: Quat): Vec3 {
+  const [x, y, z, w] = q;
+  const m11 = 1 - 2 * (y * y + z * z);
+  const m12 = 2 * (x * y - z * w);
+  const m13 = 2 * (x * z + y * w);
+  const m22 = 1 - 2 * (x * x + z * z);
+  const m23 = 2 * (y * z - x * w);
+  const m32 = 2 * (y * z + x * w);
+  const m33 = 1 - 2 * (x * x + y * y);
+  const ey = Math.asin(Math.max(-1, Math.min(1, m13)));
+  if (Math.abs(m13) < 0.9999999) return [Math.atan2(-m23, m33), ey, Math.atan2(-m12, m11)];
+  return [Math.atan2(m32, m22), ey, 0];
+}
+
+export interface SeahorseSpineInput {
+  unit: number; // scene units per source unit
+  fullness: number; // weather body fullness: scales the middle radii (1 = the source radii), blended to the unchanged ends
+  leanRad: number; // posture lean about z, grows from the body base to the neck base
+  droopRad: number; // forward bend of the head-side spine about x through the neck base (0 fresh)
+}
+export interface SeahorseSpine {
+  ctrl: Vec3[]; // control points in the scene frame
+  pivot: Vec3; // the neck base
+  radiusAt: (index: number) => number; // scene radius at a spine index (0 to 24)
+  pointAt: (index: number) => Vec3;
+  frameAt: (index: number) => { P: Vec3; T: Vec3; B: Vec3; N: Vec3; r: number };
+  surface: (index: number, theta: number, lift?: number) => { pos: Vec3; normal: Vec3; T: Vec3 };
+}
+
+// The fullness weight along the spine: 0 at the ends, 1 over the middle of the body.
+export function seahorseFullnessWeight(index: number): number {
+  const [a, b, c, d] = SEAHORSE_FULLNESS_KNOTS;
+  return sstep(a, b, index) * (1 - sstep(c, d, index));
+}
+
+export function seahorseSpine(o: SeahorseSpineInput): SeahorseSpine {
+  const s = o.unit;
+  const ctrl: Vec3[] = SEAHORSE_SPINE.map(([x, y, z]): Vec3 => [z * s, (y - SEAHORSE_DEMO_BOTTOM) * s, x * s]);
+  // Posture lean: the segments of the spine above the body base are turned about z by an angle that grows smoothly with the index and then
+  // stays (so the tangent angle itself ramps up to the posture angle, without overshoot); the tail below the body base stays on the ground.
+  const rest = ctrl.map((p): Vec3 => [...p]);
+  for (let i = SEAHORSE_LEAN_START + 1; i < ctrl.length; i++) {
+    const a = o.leanRad * sstep(SEAHORSE_LEAN_START, SEAHORSE_NECK_BASE, i);
+    const dx = rest[i]![0] - rest[i - 1]![0];
+    const dy = rest[i]![1] - rest[i - 1]![1];
+    const dz = rest[i]![2] - rest[i - 1]![2];
+    ctrl[i] = [ctrl[i - 1]![0] + dx * Math.cos(a) - dy * Math.sin(a), ctrl[i - 1]![1] + dx * Math.sin(a) + dy * Math.cos(a), ctrl[i - 1]![2] + dz];
+  }
+  const pivot: Vec3 = [...ctrl[SEAHORSE_NECK_BASE]!];
+  // Species droop: ONE smooth forward bend of the head-side spine about x from the neck base (positive = forward = nose down). The segment
+  // angle grows from 0 at the neck base to the droop angle at the head, which then stays rigid; there is no second angle on the head group.
+  const leaned = ctrl.map((p): Vec3 => [...p]);
+  for (let i = SEAHORSE_NECK_BASE + 1; i < ctrl.length; i++) {
+    const a = o.droopRad * sstep(SEAHORSE_NECK_BASE, SEAHORSE_HEAD_START, i);
+    const dx = leaned[i]![0] - leaned[i - 1]![0];
+    const dy = leaned[i]![1] - leaned[i - 1]![1];
+    const dz = leaned[i]![2] - leaned[i - 1]![2];
+    ctrl[i] = [ctrl[i - 1]![0] + dx, ctrl[i - 1]![1] + dy * Math.cos(a) - dz * Math.sin(a), ctrl[i - 1]![2] + dy * Math.sin(a) + dz * Math.cos(a)];
+  }
+  const pointAt = (index: number): Vec3 => crPoint(ctrl, Math.max(0, Math.min(SPINE_N, index)) / SPINE_N);
+  const radiusAt = (index: number): number => spineRadius(Math.max(0, Math.min(SPINE_N, index)) / SPINE_N) * s * (1 + (o.fullness - 1) * seahorseFullnessWeight(index));
+  const frameAt = (index: number): { P: Vec3; T: Vec3; B: Vec3; N: Vec3; r: number } => {
+    const e = 0.02;
+    const P = pointAt(index);
+    const T = vnorm(vsub(pointAt(index + e), pointAt(index - e)));
+    const L: Vec3 = [1, 0, 0];
+    const B = vnorm(vadd(L, T, -vdot(T, L))); // sideways, toward +x
+    const N = vcross(T, B); // toward the back and the top (the crest side)
+    return { P, T, B, N, r: radiusAt(index) };
+  };
+  // Point and outward normal on the skin. theta 0: +x side (the face side), PI/2: crest (back/top), PI: -x side, -PI/2: throat/belly.
+  const surface = (index: number, theta: number, lift = 0): { pos: Vec3; normal: Vec3; T: Vec3 } => {
+    const f = frameAt(index);
+    const e = 0.05;
+    const ds = Math.hypot(...vsub(pointAt(index + e), pointAt(index - e))) || 1;
+    const drds = (radiusAt(index + e) - radiusAt(index - e)) / ds;
+    const radial = vadd([f.B[0] * Math.cos(theta), f.B[1] * Math.cos(theta), f.B[2] * Math.cos(theta)], f.N, Math.sin(theta));
+    return { pos: vadd(f.P, radial, f.r + lift), normal: vnorm(vadd(radial, f.T, -drds)), T: f.T };
+  };
+  return { ctrl, pivot, radiusAt, pointAt, frameAt, surface };
+}
+
+// Scene scale of the spine from the posture (height) and the wilt squash; the weather bulk goes into the radii, not the height.
+export function seahorseUnit(posture: CreatureModel['posture'], heightFactor: number): number {
+  return (SEAHORSE_HEIGHT_PER_BODY * 2 * POSTURE_Y[posture] * heightFactor) / SEAHORSE_DEMO_HEIGHT;
+}
+
+interface SeahorseBuild {
+  pivot: Vec3;
+  maxBodyRadius: number; // widest scene radius of the body
+  bodyCenterY: number; // scene height of the widest point
+}
+
+function buildSeahorse(
+  add: AddPart, col: (hex: string) => string, model: CreatureModel,
+  o: SeahorseSpineInput & { k: number; wilted: boolean; close: number; droopDeg: number },
+): SeahorseBuild {
+  const s = o.unit;
+  const sp = seahorseSpine(o);
+  const { pivot } = sp;
+  const body = model.palettes.body;
+  const head = model.palettes.head;
+  const k = o.k;
+  const head3 = { group: 'head' as const };
+  const hp = (w: Vec3): Vec3 => [w[0] - pivot[0], w[1] - pivot[1], w[2] - pivot[2]]; // world point to head group coordinates
+  const surf = col(body.primary); // one palette-derived colour for the continuous surface
+
+  // --- The continuous tube. The mesh factor k (the old body horizontal scale, uniform) is divided out of the points and radii.
+  const SEG = SEAHORSE_SPINE_SEGMENTS;
+  const per = SEG / SPINE_N;
+  const pts: Vec3[] = [];
+  const rad: number[] = [];
+  const cum: number[] = [0];
+  for (let j = 0; j <= SEG; j++) {
+    const idx = j / per;
+    pts.push(sp.pointAt(idx));
+    rad.push(sp.radiusAt(idx));
+    if (j > 0) cum.push(cum[j - 1]! + Math.hypot(...vsub(pts[j]!, pts[j - 1]!)));
+  }
+  const total = cum[SEG]!;
+  const maxR = Math.max(...rad);
+  const bodyMaxR = Math.max(...Array.from({ length: 21 }, (_, i) => sp.radiusAt(7 + i * 0.25)));
+  add({
+    kind: 'tube', name: 'body', position: v3(0, 0, 0), scale: v3(k, k, k), rotation: v3(0, 0, 0), color: surf,
+    params: {
+      radius: r4(maxR / k), tubularSegments: SEG, radialSegments: SEAHORSE_SPINE_SIDES,
+      // Plain numbers for the renderer's idle motion and head lift (world units, before the factor k). No time state.
+      spineUnit: r4(s), tailSwayY0: r4((SEAHORSE_TAIL_SWAY_Y[0] - SEAHORSE_DEMO_BOTTOM) * s), tailSwayY1: r4((SEAHORSE_TAIL_SWAY_Y[1] - SEAHORSE_DEMO_BOTTOM) * s),
+      headRampY1: r4(sp.pointAt(SEAHORSE_HEAD_START - 1)[1]), demoBottom: SEAHORSE_DEMO_BOTTOM,
+    },
+    radiusProfile: rad.map((r, j) => ({ t: r4(cum[j]! / total), radius: r4(r / k) })),
+    points: pts.map((p) => v3(p[0] / k, p[1] / k, p[2] / k)),
+  });
+
+  // --- Eyes: layered (eyeball, ring, iris, pupil, two highlights), on the skin at the eye index, normal turned a little toward the front.
+  const eyeR = 0.21 * s;
+  const eyeCenters: Vec3[] = [];
+  const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
+  const gaze = o.wilted ? (wiltGazeDeg(o.droopDeg) * Math.PI) / 180 : 0;
+  for (const side of [-1, 1]) {
+    const theta = side > 0 ? SEAHORSE_EYE_THETA : Math.PI - SEAHORSE_EYE_THETA;
+    const sf = sp.surface(SEAHORSE_EYE_INDEX, theta, -0.045 * s);
+    const n = vnorm(vadd(sf.normal, sf.T, 0.3));
+    const q = quatFromTo([0, 0, 1], n);
+    const rot = v3(...eulerFromQuat(q));
+    const c = sf.pos;
+    eyeCenters.push(c);
+    const nm = side < 0 ? 'left' : 'right';
+    const at = (lx: number, ly: number, lz: number): Vec3 => v3(...hp(vadd(c, rotateByQuat(q, [lx * s, ly * s, lz * s]))));
+    const layer = (name: string, radius: number, sc: Vec3, off: Vec3, color: string): void => {
+      add({ kind: 'sphere', name, position: at(off[0], off[1], off[2]), scale: v3(sc[0], sc[1] * wy, sc[2]), rotation: rot, color, params: { radius: r4(radius * s) }, ...head3 });
+    };
+    const iris = col(headShade(head.secondary));
+    const ringTone = col(headShade(headShade(head.secondary)));
+    const lift = Math.sin(gaze) * 0.21; // wilted: iris and pupil move up on the eyeball, along the eye's own up axis
+    layer(`eye-${nm}`, 0.21, [1, 1, 0.62], [0, 0, 0], col(EYE_BALL_COLOR));
+    layer(`eye-ring-${nm}`, 0.15, [0.97, 0.97, 0.42], [0, 0, 0.077], ringTone);
+    layer(`eye-iris-${nm}`, 0.15, [0.82, 0.82, 0.47], [0, lift, 0.083], iris);
+    layer(`eye-pupil-${nm}`, 0.083, [1, 1, 0.5], [0, lift, 0.1], col(EYE_COLOR));
+    const hiTone = o.wilted ? mixHex(col(EYE_COLOR), EYE_HIGHLIGHT_COLOR, WILT_HIGHLIGHT_STRENGTH) : EYE_HIGHLIGHT_COLOR;
+    layer(`eye-highlight-${nm}`, 0.036, [1, 1, 1], [0.055, o.wilted ? -0.02 : 0.065, 0.14], hiTone);
+    layer(`eye-highlight-b-${nm}`, 0.02, [1, 1, 1], [-0.05, o.wilted ? -0.06 : -0.055, 0.135], hiTone);
+    if (o.wilted) {
+      // L68: lid height and depth from the closure target (lidSolve); lid on the eye's own axes (depth = the eye normal).
+      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
+      const lidOut = WILT_LID_OUT * eyeR - lidSink(lidHy, WILT_LID_RADIUS_MULT * 0.13 * s);
+      const sol = lidSolve(o.close, eyeR * WILT_EYE_SCALE_Y, 0.13 * s, lidHy, 0.55 * WILT_LID_RADIUS_MULT * eyeR, lidOut);
+      add({
+        kind: 'sphere', name: `lid-${nm}`, position: v3(...hp(vadd(c, rotateByQuat(q, [0, sol.lift, lidOut])))),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: rot, color: surf,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
+      });
+    }
+  }
+
+  // --- Mouth: a rolled lip, a dark inner wall and a floor cap the open end of the snout tube.
+  const end = sp.frameAt(SPINE_N);
+  const R = end.r;
+  const zq = quatFromTo([0, 0, 1], end.T);
+  const yq = quatFromTo([0, 1, 0], end.T);
+  const inner = col(mouthInnerColor(body.primary));
+  add({
+    kind: 'torus', name: 'snout-lip', position: v3(...hp(vadd(end.P, end.T, 0.005 * s))), scale: v3(1, 1, 1), rotation: v3(...eulerFromQuat(zq)),
+    color: surf, params: { radius: r4(0.88 * R), tube: r4(0.14 * R) }, ...head3,
+  });
+  add({
+    kind: 'tube', name: 'snout-inner', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: inner,
+    params: { radius: r4(0.76 * R) }, radiusProfile: [{ t: 0, radius: r4(0.76 * R) }, { t: 1, radius: r4(0.7 * R) }],
+    points: [hp(vadd(end.P, end.T, 0.003 * s)), hp(vadd(end.P, end.T, -0.35 * R)), hp(vadd(end.P, end.T, -0.7 * R))].map((p) => v3(p[0], p[1], p[2])), ...head3,
+  });
+  add({
+    kind: 'cylinder', name: 'snout-floor', position: v3(...hp(vadd(end.P, end.T, -0.72 * R))), scale: v3(1, 1, 1), rotation: v3(...eulerFromQuat(yq)),
+    color: inner, params: { radiusTop: r4(0.74 * R), radiusBottom: r4(0.74 * R), height: r4(0.04 * R) }, ...head3,
+  });
+
+  // --- Crown: five round-tipped knobs along the crest line and a low ridge.
+  const shade = col(crownShade(body.primary));
+  const knobs: readonly (readonly [number, number, number])[] = [[19.6, 0.125, 0.15], [19.0, 0.14, 0.2], [18.35, 0.13, 0.22], [17.65, 0.115, 0.2], [16.85, 0.1, 0.17]];
+  knobs.forEach(([idx, size, len], i) => {
+    const sf = sp.surface(idx, Math.PI / 2, -0.07 * s);
+    const dir = vnorm(vadd(sf.normal, sf.T, -0.3));
+    const tip = vadd(sf.pos, dir, len * s);
+    const base = vadd(sf.pos, dir, -0.05 * s);
+    const mid: Vec3 = [(base[0] + tip[0]) / 2, (base[1] + tip[1]) / 2, (base[2] + tip[2]) / 2];
+    add({
+      kind: 'cylinder', name: `crest-stem-${i}`, position: v3(...hp(mid)), scale: v3(1, 1, 1), rotation: v3(...eulerFromQuat(quatFromTo([0, 1, 0], dir))),
+      color: shade, params: { radiusTop: r4(size * 0.55 * s), radiusBottom: r4(size * 0.8 * s), height: r4((len + 0.05) * s) }, ...head3,
+    });
+    add({ kind: 'sphere', name: `crest-${i}`, position: v3(...hp(tip)), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade, params: { radius: r4(size * 0.85 * s) }, ...head3 });
+  });
+  const ridge: Vec3[] = [];
+  for (let q = 0; q <= 8; q++) ridge.push(hp(sp.surface(20 - (20 - 16.5) * (q / 8), Math.PI / 2, -0.03 * s).pos));
+  add({
+    kind: 'tube', name: 'crest-ridge', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade,
+    params: { radius: r4(0.05 * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])), ...head3,
+  });
+
+  // --- Smile (a thin tube on each cheek) and cheek blush.
+  const smileSpec: readonly (readonly [number, number])[] = [[21.3, -6], [20.6, -11], [20.0, -19], [19.55, -24], [19.2, -17]];
+  for (const side of [-1, 1]) {
+    const smile = smileSpec.map(([idx, deg]) => {
+      const th = (deg * Math.PI) / 180;
+      return v3(...hp(sp.surface(idx, side > 0 ? th : Math.PI - th, 0.004 * s).pos));
+    });
+    add({
+      kind: 'tube', name: side < 0 ? 'smile-left' : 'smile-right', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(headShade(headShade(head.primary))),
+      params: { radius: r4(0.02 * s) }, points: smile, ...head3,
+    });
+    const bl = sp.surface(19.9, side > 0 ? (-30 * Math.PI) / 180 : Math.PI + (30 * Math.PI) / 180, -0.01 * s);
+    add({
+      kind: 'sphere', name: side < 0 ? 'blush-left' : 'blush-right', position: v3(...hp(bl.pos)), scale: v3(1, 1, 0.15),
+      rotation: v3(...eulerFromQuat(quatFromTo([0, 0, 1], bl.normal))), color: col(head.secondary), params: { radius: r4(0.2 * s) }, ...head3,
+    });
+  }
+
+  // --- Spots: pale dots on the body (world group) and on the head (head group), deterministic.
+  const rnd = mulberry32(7);
+  const spots: { pos: Vec3; rad: number }[] = [];
+  const dot = col(lightPartTone(body.primary));
+  const place = (count: number, i0: number, i1: number, r0: number, r1: number, grouped: boolean, tag: string): void => {
+    let guard = 0;
+    let made = 0;
+    while (made < count && guard++ < 400) {
+      const idx = i0 + (i1 - i0) * rnd();
+      const theta = rnd() * Math.PI * 2;
+      const rd = (r0 + (r1 - r0) * rnd()) * s;
+      const sf = sp.surface(idx, theta);
+      if (eyeCenters.some((c) => Math.hypot(...vsub(c, sf.pos)) < 0.42 * s)) continue;
+      if (spots.some((p) => Math.hypot(...vsub(p.pos, sf.pos)) < (p.rad + rd) * 1.15)) continue;
+      spots.push({ pos: sf.pos, rad: rd });
+      add({
+        kind: 'sphere', name: `spot-${tag}-${made}`, position: grouped ? v3(...hp(sf.pos)) : v3(...sf.pos), scale: v3(1, 1, 0.2),
+        rotation: v3(...eulerFromQuat(quatFromTo([0, 0, 1], sf.normal))), color: dot, params: { radius: r4(rd) }, ...(grouped ? head3 : {}),
+      });
+      made++;
+    }
+  };
+  place(14, 8.6, 12.0, 0.07, 0.17, false, 'body');
+  place(6, 17.4, 19.2, 0.04, 0.075, true, 'head');
+
+  return { pivot, maxBodyRadius: bodyMaxR, bodyCenterY: sp.pointAt(10)[1] };
+}
+
+// ---- Seahorse presentation helpers (pure, the time is an argument): used by three-renderer.ts, never by the description ----
+// Idle motion of the fresh-seahorse source (breathing, sway, float, blink) and its rates. Nothing here is stored in the scene description.
+export interface MotionRates { speed: number; amplitude: number }
+export const MOTION_FRESH: MotionRates = { speed: 1, amplitude: 1 };
+export const MOTION_WILTED: MotionRates = { speed: 0.55, amplitude: 0.35 };
+export const motionRates = (wilted: boolean): MotionRates => ({ ...(wilted ? MOTION_WILTED : MOTION_FRESH) });
+// Source-style limits: speed 0 to 3, amplitude 0 to 2 (0 under reduced motion).
+export function clampMotion(next: Partial<MotionRates>, current: MotionRates, maxAmplitude = 2): MotionRates {
+  const c = (x: number | undefined, hi: number, old: number): number => (x === undefined || !Number.isFinite(x) ? old : Math.max(0, Math.min(hi, x)));
+  return { speed: c(next.speed, 3, current.speed), amplitude: c(next.amplitude, maxAmplitude, current.amplitude) };
+}
+// Advance the motion clock: a frame step is capped at 50 ms and scaled by the speed (so a speed change keeps the phase).
+export const advanceMotionTime = (time: number, dtSeconds: number, speed: number): number => time + Math.max(0, Math.min(0.05, dtSeconds)) * speed;
+export interface IdlePose { floatY: number; rotZ: number; rotX: number; breath: number; blink: number; shadow: number }
+// All values are absolute functions of (time, amplitude): nothing accumulates. unit = scene units per source unit.
+export function seahorseIdle(time: number, amplitude: number, unit: number): IdlePose {
+  const lift = Math.sin(time * 1.12);
+  const cycle = (time + 1.15) % 4.65;
+  return {
+    floatY: lift * 0.11 * unit * amplitude,
+    rotZ: Math.sin(time * 0.91) * 0.018 * amplitude,
+    rotX: Math.sin(time * 0.78) * 0.009 * amplitude,
+    breath: Math.sin(time * 1.52) * 0.016 * amplitude,
+    blink: Math.min(1, amplitude) * 0.985 * sstep(0, 0.095, cycle) * (1 - sstep(0.12, 0.27, cycle)),
+    shadow: 1 - lift * 0.04 * amplitude,
+  };
+}
+export interface SpineMotion {
+  factor: number; // the mesh factor k (mesh positions are divided by it)
+  unit: number; bottom: number; tailY0: number; tailY1: number;
+  pivot: Vec3; rampY1: number;
+}
+// The deformation inputs of the continuous body tube, from the description (null when the body is not a swept spine).
+export function spineMotionOf(body: ScenePart | undefined, pivot: Vec3): SpineMotion | null {
+  if (body === undefined || body.kind !== 'tube' || body.params.spineUnit === undefined) return null;
+  return {
+    factor: body.scale[0], unit: body.params.spineUnit, bottom: body.params.demoBottom ?? SEAHORSE_DEMO_BOTTOM,
+    tailY0: body.params.tailSwayY0 ?? 0, tailY1: body.params.tailSwayY1 ?? 0, pivot, rampY1: body.params.headRampY1 ?? pivot[1],
+  };
+}
+// Deform the rest positions (mesh coordinates, x y z per vertex) into `out`: the tail sways with the source's travelling wave, and the
+// head-side spine is rotated about the neck base by -headLift (the L70 head lift), weighted 0 at the neck base to 1 at the head, so
+// the skin follows the head group's adornments. Pure and absolute: `out` depends only on (rest, time, amplitude, headLift).
+export function deformSeahorseSpine(rest: ArrayLike<number>, out: { [i: number]: number }, m: SpineMotion, time: number, amplitude: number, headLift: number): void {
+  const k = m.factor;
+  for (let i = 0; i + 2 < rest.length; i += 3) {
+    let x = rest[i]! * k;
+    let y = rest[i + 1]! * k;
+    let z = rest[i + 2]! * k;
+    const tail = 1 - sstep(m.tailY0, m.tailY1, y);
+    if (tail > 0 && amplitude !== 0) {
+      const wave = time * 1.9 + (y / m.unit + m.bottom) * 2.9;
+      x += amplitude * tail * 0.21 * m.unit * Math.sin(wave + z / m.unit);
+      z += amplitude * tail * 0.035 * m.unit * Math.cos(wave);
+    }
+    const w = headLift === 0 ? 0 : sstep(m.pivot[1], m.rampY1, y);
+    if (w > 0) {
+      const ang = -headLift * w;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const dy = y - m.pivot[1];
+      const dz = z - m.pivot[2];
+      y = m.pivot[1] + dy * ca - dz * sa;
+      z = m.pivot[2] + dy * sa + dz * ca;
+    }
+    out[i] = x / k;
+    out[i + 1] = y / k;
+    out[i + 2] = z / k;
+  }
+}
 const EYE_BALL_COLOR = '#e9e6dc';
 
 export const HEAD_WIDTH_RATIO = 0.4335; // head width / body width (L40: 0.51 x 0.85, skull radius 15% smaller)
@@ -269,7 +640,7 @@ const POSTURE_X = { upright: 1, neutral: 1, hunched: 1.07 } as const;
 const EYE_COLOR = '#10161a';
 const EYE_HIGHLIGHT_COLOR = '#ffffff';
 
-const r4 = (x: number): number => Math.round(x * 10000) / 10000;
+const r4 = (x: number): number => Math.round(x * 10000) / 10000 + 0; // + 0: no negative zero (JSON turns it into 0)
 const v3 = (x: number, y: number, z: number): Vec3 => [r4(x), r4(y), r4(z)];
 // Same-hue darker shade of the head primary, for the crest knobs (secondary floats off the head).
 export function headShade(primary: string): string {
@@ -427,22 +798,6 @@ export function mouthInnerColor(primary: string): string {
   return hslToRgb(h + d * 0.5, Math.max(s, 0.35), l);
 }
 
-// Arc-length table of a Catmull-Rom curve (sampleCurve), so radii and plates can be placed by arc length.
-function arcTable(pts: Vec3[], n = 240): { u: number[]; len: number[]; total: number } {
-  const u: number[] = [];
-  const len: number[] = [];
-  let acc = 0;
-  let prev: Vec3 | null = null;
-  for (let i = 0; i <= n; i++) {
-    const [p] = sampleCurve(pts, i / n);
-    if (prev !== null) acc += Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]);
-    u.push(i / n);
-    len.push(acc);
-    prev = p;
-  }
-  return { u, len, total: acc };
-}
-
 function profileAt(profile: { t: number; radius: number }[], t: number): number {
   for (let i = 1; i < profile.length; i++) {
     const a = profile[i - 1]!;
@@ -450,197 +805,6 @@ function profileAt(profile: { t: number; radius: number }[], t: number): number 
     if (t <= b.t) return a.radius + ((b.radius - a.radius) * (t - a.t)) / (b.t - a.t || 1);
   }
   return profile[profile.length - 1]!.radius;
-}
-
-// L56 (v2.17): coiled tail. One variable-radius tube leaves the lower back of the body (toward the camera side), runs out and down,
-// then curls forward in a spiral of about 1.25 turns; the tip is closed by a sphere. Head primary colour, no head group.
-function buildSeahorseTail(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H: number, bodyY: number, bodyScale: Vec3): void {
-  const C = SEAHORSE_TAIL_COIL;
-  const nx = Math.sin(SEAHORSE_TAIL_AZIMUTH_RAD);
-  const nz = -Math.cos(SEAHORSE_TAIL_AZIMUTH_RAD);
-  // Body surface distance along the outward direction at the root height (ellipsoid about the body centre).
-  const u = (SEAHORSE_TAIL_ROOT_Y * H - bodyY) / bodyScale[1];
-  const ring = Math.sqrt(Math.max(0, 1 - u * u));
-  const surf = ring / Math.sqrt((nx / bodyScale[0]) ** 2 + (nz / bodyScale[2]) ** 2);
-  const at = (n: number, y: number): Vec3 => v3((surf + n * H) * nx, y * H, (surf + n * H) * nz);
-  const pts: [number, number][] = [];
-  // Lead-in: quadratic Bezier, horizontal at the root, vertical at the coil start.
-  const q0: [number, number] = [-SEAHORSE_TAIL_ROOT_BURY, SEAHORSE_TAIL_ROOT_Y];
-  const s0: [number, number] = [C.cn + C.r0, C.cy];
-  const q1: [number, number] = [s0[0], q0[1]];
-  const LEAD = 6;
-  for (let i = 0; i < LEAD; i++) {
-    const t = i / LEAD;
-    pts.push([(1 - t) ** 2 * q0[0] + 2 * (1 - t) * t * q1[0] + t * t * s0[0], (1 - t) ** 2 * q0[1] + 2 * (1 - t) * t * q1[1] + t * t * s0[1]]);
-  }
-  // Coil: starts at the outer back point moving down, then forward along the bottom, up the front, back over the top.
-  const STEPS = 16;
-  const total = C.turns * 2 * Math.PI;
-  for (let i = 0; i <= Math.round(STEPS * C.turns); i++) {
-    const f = i / Math.round(STEPS * C.turns);
-    const th = f * total;
-    const rho = C.r0 + (C.r1 - C.r0) * f;
-    pts.push([C.cn + rho * Math.cos(th), C.cy - rho * Math.sin(th)]);
-  }
-  const pos = pts.map(([n, y]) => at(n, y));
-  // Radius along the arc length: linear taper from the root to the tip.
-  const profile = [0, 0.25, 0.5, 0.75, 1].map((t) => ({ t, radius: r4((SEAHORSE_TAIL_RADIUS[0] + (SEAHORSE_TAIL_RADIUS[1] - SEAHORSE_TAIL_RADIUS[0]) * t) * H) }));
-  add({
-    kind: 'tube', name: 'tail', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
-    params: { radius: r4(SEAHORSE_TAIL_RADIUS[0] * H) }, radiusProfile: profile, points: pos.map((q) => v3(r4(q[0]), r4(q[1]), r4(q[2]))),
-  });
-  add({
-    kind: 'sphere', name: 'tail-tip', position: pos[pos.length - 1]!, scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(head.primary),
-    params: { radius: r4(SEAHORSE_TAIL_RADIUS[1] * H) },
-  });
-}
-
-// Seahorse head and neck (L51). All lengths in the spec are fractions of H, the full height. Spec (X, Y, Z) maps to
-// scene (z, y, x); the head group origin is the neck root P0, so part positions are relative to it.
-function buildSeahorseHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], H0: number, wilted: boolean, bt: number, close: number): void {
-  const head3 = { group: 'head' as const };
-  // L52: the assembly is enlarged about P0, which is the head group origin, so every offset and size is multiplied by the scale.
-  const H = H0 * SEAHORSE_ASSEMBLY_SCALE;
-  const P0x = SEAHORSE_NECK[0]![0];
-  const loc = (X: number, Y: number, Z: number): Vec3 => v3(Z * H, (Y - SEAHORSE_NECK_ROOT_Y) * H, (X - P0x) * H);
-  const prim = col(head.primary);
-
-  // --- Neck: one variable-radius tube, no cylinders and no rings.
-  const neckSpec: Vec3[] = SEAHORSE_NECK.map(([X, Y]) => [X, Y, 0]);
-  const neckArc = arcTable(neckSpec);
-  const knotArc = (i: number): number => neckArc.len[Math.round((i / (neckSpec.length - 1)) * (neckArc.len.length - 1))]! / neckArc.total;
-  const neckProfile = SEAHORSE_NECK.map((q, i) => ({ t: r4(knotArc(i)), radius: r4(q[2] * H) }));
-  add({
-    kind: 'tube', name: 'neck', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
-    params: { radius: r4(Math.max(...SEAHORSE_NECK.map((q) => q[2])) * H) }, radiusProfile: neckProfile,
-    points: SEAHORSE_NECK.map(([X, Y]) => loc(X, Y, 0)), ...head3,
-  });
-
-  // --- Skull and cheek: two overlapping ellipsoids in the same slot (head primary), skull axis pitched down.
-  const ellipsoid = (name: string, e: { c: readonly number[]; r: readonly number[] }): void => {
-    add({
-      kind: 'sphere', name, position: loc(e.c[0]!, e.c[1]!, e.c[2]!), scale: v3(e.r[2]! / e.r[0]!, e.r[1]! / e.r[0]!, 1), rotation: v3(bt, 0, 0),
-      color: prim, params: { radius: r4(e.r[0]! * H) }, ...head3,
-    });
-  };
-  ellipsoid('head', SEAHORSE_SKULL);
-  ellipsoid('cheek', SEAHORSE_CHEEK);
-
-  // --- Mouth: a short variable-radius tube, almost horizontal and independent of the skull axis.
-  const mt = SEAHORSE_MOUTH_TILT_RAD;
-  const dir: [number, number] = [Math.cos(mt), -Math.sin(mt)];
-  const frontAt = (e: { c: readonly number[]; r: readonly number[] }, y: number): number =>
-    e.c[0]! + e.r[0]! * Math.sqrt(Math.max(0, 1 - ((y - e.c[1]!) / e.r[1]!) ** 2));
-  const surfaceX = Math.max(frontAt(SEAHORSE_SKULL, SEAHORSE_MOUTH_Y), frontAt(SEAHORSE_CHEEK, SEAHORSE_MOUTH_Y));
-  // L53 muzzle: from deep inside the skull (back radius 0.08H) to the snout root (0.06H), one smooth taper in the head primary.
-  const muzzleBack: [number, number] = [surfaceX - SEAHORSE_MUZZLE_BURY, SEAHORSE_MOUTH_Y];
-  const mzAlong = (d: number): [number, number] => [muzzleBack[0] + dir[0] * d, muzzleBack[1] + dir[1] * d];
-  const muzzleFront = mzAlong(SEAHORSE_MUZZLE_LENGTH);
-  add({
-    kind: 'tube', name: 'muzzle', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
-    params: { radius: r4(SEAHORSE_MUZZLE_RADIUS_BACK * H) },
-    radiusProfile: [{ t: 0, radius: r4(SEAHORSE_MUZZLE_RADIUS_BACK * H) }, { t: 1, radius: r4(SEAHORSE_MOUTH_PROFILE[0]![1] * H) }],
-    points: [loc(muzzleBack[0], muzzleBack[1], 0), loc(...mzAlong(SEAHORSE_MUZZLE_LENGTH / 2), 0), loc(muzzleFront[0], muzzleFront[1], 0)], ...head3,
-  });
-  const root: [number, number] = [muzzleFront[0] - dir[0] * SEAHORSE_MOUTH_BURY, muzzleFront[1] - dir[1] * SEAHORSE_MOUTH_BURY];
-  const mLen = SEAHORSE_MOUTH_EXPOSED + SEAHORSE_MOUTH_BURY;
-  const along = (d: number): [number, number] => [root[0] + dir[0] * d, root[1] + dir[1] * d];
-  const tipPt = along(mLen);
-  const mouthProfile = SEAHORSE_MOUTH_PROFILE.map(([t, r]) => ({ t, radius: r4(r * H) }));
-  add({
-    kind: 'tube', name: 'snout', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
-    params: { radius: r4(0.06 * H) }, radiusProfile: mouthProfile,
-    points: [loc(root[0], root[1], 0), loc(...along(mLen / 2), 0), loc(tipPt[0], tipPt[1], 0)], ...head3,
-  });
-  // Opening: a rounded lip, a dark warm inner wall and a floor 0.025H below the tip. Not a flush black disc.
-  const inner = col(mouthInnerColor(head.primary));
-  const oR = SEAHORSE_MOUTH_OPENING / 2; // opening radius
-  const back = (d: number): [number, number] => [tipPt[0] - dir[0] * d, tipPt[1] - dir[1] * d];
-  const cavA = back(0.002);
-  const cavB = back(SEAHORSE_MOUTH_DEPTH);
-  add({
-    kind: 'tube', name: 'snout-inner', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: inner,
-    params: { radius: r4(oR * 1.08 * H) }, radiusProfile: [{ t: 0, radius: r4(oR * 1.08 * H) }, { t: 1, radius: r4(oR * H) }],
-    points: [loc(cavA[0], cavA[1], 0), loc(...back((0.002 + SEAHORSE_MOUTH_DEPTH) / 2), 0), loc(cavB[0], cavB[1], 0)], ...head3,
-  });
-  const floor = back(SEAHORSE_MOUTH_DEPTH + 0.003);
-  add({
-    kind: 'cylinder', name: 'snout-floor', position: loc(floor[0], floor[1], 0), scale: v3(1, 1, 1), rotation: v3(Math.PI / 2 + mt, 0, 0), color: inner,
-    params: { radiusTop: r4(oR * H), radiusBottom: r4(oR * H), height: r4(0.006 * H) }, ...head3,
-  });
-  const lip = back(0.004);
-  add({
-    kind: 'torus', name: 'snout-lip', position: loc(lip[0], lip[1], 0), scale: v3(1, 1, 1), rotation: v3(mt, 0, 0), color: prim,
-    params: { radius: r4((oR + SEAHORSE_LIP_TUBE) * H), tube: r4(SEAHORSE_LIP_TUBE * H) }, ...head3,
-  });
-
-  // --- Crown (L53): five low tapered supports (thick base buried in the skull) ending in tip spheres, vertex to occiput.
-  const [sc, sr] = [SEAHORSE_SKULL.c, SEAHORSE_SKULL.r];
-  const cs = Math.cos(bt);
-  const sn = Math.sin(bt);
-  const insideSkull = (X: number, Y: number): boolean => {
-    const dx = X - sc[0];
-    const dy = Y - sc[1];
-    const u = dx * cs - dy * sn; // along the pitched skull axis
-    const v = dx * sn + dy * cs;
-    return (u / sr[0]) ** 2 + (v / sr[1]) ** 2 < 1;
-  };
-  const shade = col(crownShade(head.primary));
-  SEAHORSE_CROWN.forEach(([X, Y, tr, baseR, tipR], i) => {
-    const dl = Math.hypot(X - sc[0], Y - sc[1]);
-    const d: [number, number] = [(X - sc[0]) / dl, (Y - sc[1]) / dl]; // from the skull centre toward the tip
-    let surf = 0;
-    while (!insideSkull(X - d[0] * surf, Y - d[1] * surf) && surf < dl) surf += 0.0005;
-    const len = surf + SEAHORSE_CROWN_BURY; // from the tip centre back to the buried base
-    const mid: [number, number] = [X - (d[0] * len) / 2, Y - (d[1] * len) / 2];
-    add({
-      kind: 'cylinder', name: `crest-stem-${i}`, position: loc(mid[0], mid[1], 0), scale: v3(1, 1, 1), rotation: v3(Math.atan2(d[0], d[1]), 0, 0),
-      color: shade, params: { radiusTop: r4(tipR * H), radiusBottom: r4(baseR * H), height: r4(len * H) }, ...head3,
-    });
-    add({
-      kind: 'sphere', name: `crest-${i}`, position: loc(X, Y, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade,
-      params: { radius: r4(tr * H) }, ...head3,
-    });
-  });
-
-  // --- Eyes: layered (eyeball, iris, pupil, highlight), turned from the side toward the front. Wilted: scaleY + lid.
-  const E = SEAHORSE_EYE;
-  const yaw = SEAHORSE_EYE_YAW_RAD;
-  const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  const eyeR = E.ball[1];
-  for (const side of [-1, 1]) {
-    const nrm = [side * Math.cos(yaw), Math.sin(yaw)] as const; // outward normal (scene x, z)
-    const fwd = [-side * Math.sin(yaw), Math.cos(yaw)] as const; // forward tangent (scene x, z)
-    const rot = v3(0, -side * yaw, 0);
-    const c = loc(E.c[0], E.c[1], side * E.c[2]);
-    const at = (out: number, fwdOff: number, up: number): Vec3 =>
-      v3(c[0] + (nrm[0] * out + fwd[0] * fwdOff) * H, c[1] + up * H, c[2] + (nrm[1] * out + fwd[1] * fwdOff) * H);
-    const nm = side < 0 ? 'left' : 'right';
-    const layer = (name: string, dims: readonly number[], pos: Vec3, color: string): void => {
-      add({
-        kind: 'sphere', name, position: pos, scale: v3(dims[2]! / dims[1]!, wy, dims[0]! / dims[1]!), rotation: rot, color,
-        params: { radius: r4(dims[1]! * H) }, ...head3,
-      });
-    };
-    layer(`eye-${nm}`, E.ball, c, col(EYE_BALL_COLOR));
-    layer(`eye-iris-${nm}`, E.iris, at(0.018, E.irisForward, 0), col(headShade(head.secondary)));
-    layer(`eye-pupil-${nm}`, E.pupil, at(0.024, E.irisForward, 0), col(EYE_COLOR));
-    if (wilted) {
-      // L68: lid height and depth from the closure target (lidSolve); positions in H, depth axis = the eye normal (scale x).
-      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
-      const lidOut = WILT_LID_OUT * eyeR - lidSink(lidHy, WILT_LID_RADIUS_MULT * E.ball[0]);
-      const sol = lidSolve(close, E.ball[1] * WILT_EYE_SCALE_Y, E.ball[2], lidHy, 0.55 * WILT_LID_RADIUS_MULT * eyeR, lidOut);
-      add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(lidOut, 0, sol.lift),
-        scale: v3(sol.depth / (WILT_LID_RADIUS_MULT * eyeR), WILT_LID_SCALE_Y, E.ball[0] / eyeR), rotation: rot, color: prim,
-        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR * H) }, ...head3,
-      });
-    }
-    add({
-      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.0305, E.irisForward + 0.008, (wilted ? -0.012 : 0.012) * wy),
-      scale: v3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(E.highlight * H) }, ...head3,
-    });
-  }
 }
 
 // Catmull-Rom curve exactly as three.js CatmullRomCurve3 (centripetal, mirrored end points) builds it, with an arc-length table, so
@@ -1605,10 +1769,8 @@ function layout(model: CreatureModel, wilted: boolean): { sx: number; sy: number
   const bodyHeight = 2 * sy; // nominal (unwilted); head proportions use it
   const effTop = wilted ? 2 * sy * WILT_BODY_SCALE[1] : bodyHeight;
   const hr = HEAD_WIDTH_RATIO * sx; // head width = 0.51 x body width (2 sx)
-  // Seahorse (L51): the neck root sits at 0.47 of the full height (inside the body) and follows the body top when it sinks.
-  const pivotY = model.headFamily === 'Syngnathidae'
-    ? SEAHORSE_NECK_ROOT_Y * SEAHORSE_HEIGHT_PER_BODY * bodyHeight - (bodyHeight - effTop)
-    : effTop - NECK_ROOT_SINK * bodyHeight;
+  // The seahorse pivot (the neck base of its spine) is set by the spine itself; this value is not used for it.
+  const pivotY = effTop - NECK_ROOT_SINK * bodyHeight;
   // Head bottom clears the body top by 0.2 head radii; only the neck root overlaps the body.
   const neckLen = NECK_ROOT_SINK * bodyHeight + 0.2 * hr;
   return { sx, sy, bodyHeight, hr, neckLen, pivotY };
@@ -1630,6 +1792,11 @@ function partTop(p: ScenePart, pivotY: number): number {
     const h = p.params.height ?? 0;
     half = (h / 2) * Math.abs(Math.cos(a)) + r * Math.abs(Math.sin(a)) + (r + h / 2) * Math.abs(Math.sin(p.rotation[2]));
   } else if (p.kind === 'tube') {
+    // The continuous seahorse spine is stored normalised by a uniform mesh factor: its own scale and position apply.
+    if (p.params.spineUnit !== undefined) {
+      const prof = p.radiusProfile ?? [];
+      return Math.max(...(p.points ?? []).map((q, j) => q[1] + (prof[j]?.radius ?? 0))) * p.scale[1] + p.position[1]; // each ring's own radius (profile entry j belongs to point j)
+    }
     return Math.max(...(p.points ?? []).map((q) => q[1])) + pivotY + (p.params.radius ?? 0);
   } else return -Infinity;
   return y + half;
@@ -1668,27 +1835,35 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   // The posture tilt swings the body top about its centre; the neck base follows it.
   const pivot = v3(-Math.sin(tiltZ) * bodyY, pivotY + (Math.cos(tiltZ) - 1) * bodyY, 0);
 
-  // Egg-shaped body: the renderer narrows the top and fills the bottom (params).
-  add({
-    kind: 'sphere', name: 'body', position: v3(0, bodyY, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ),
-    color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
-  });
+  const seahorse = model.headFamily === 'Syngnathidae';
+  // Egg-shaped body: the renderer narrows the top and fills the bottom (params). The seahorse body is its continuous spine tube instead.
+  if (!seahorse) {
+    add({
+      kind: 'sphere', name: 'body', position: v3(0, bodyY, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ),
+      color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
+    });
+  }
+  // What the fins and legs hang on: half width, centre and half height of the body (the egg's own scale, or the seahorse body's actual radius).
+  let limbBody = { w: bodyScale[0], cy: bodyY, hy: bodyScale[1] };
 
   // Head parts are relative to the neck base (headGroup.pivot). The head set (skull, snout, eyes, crest)
   // is built in a skull frame whose long axis is z, then tilted down by the family's base tilt about the
   // skull centre. The positions and rotations below already include that base tilt; the wilt droop is
   // applied on top of it by the head group.
   const shape = (Object.hasOwn(HEAD_SHAPES, model.headFamily) ? HEAD_SHAPES[model.headFamily] : undefined) ?? DEFAULT_HEAD_SHAPE;
-  const seahorse = model.headFamily === 'Syngnathidae';
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
   const bear = isBear(model);
   const koala = isKoala(model);
-  const bt = r4(seahorse ? SEAHORSE_SKULL_TILT_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) || isButterfly(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
+  const bt = r4(seahorse ? SEAHORSE_SNOUT_PITCH_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) || isButterfly(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
-    // L51 (v2.12): the seahorse head and neck are rebuilt from scratch in units of its own height.
-    buildSeahorseHead(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H, wilted, bt, close);
-    buildSeahorseTail(add, col, head, SEAHORSE_HEIGHT_PER_BODY * H * SEAHORSE_ASSEMBLY_SCALE, bodyY, bodyScale);
-    pivot[2] = SEAHORSE_NECK[0]![0] * SEAHORSE_HEIGHT_PER_BODY * H; // L52: the group origin is the neck root P0, which is now ahead of the body centre
+    // The continuous spine: weather bulk (times posture width and wilt) is the fullness of the middle radii, posture is the lean, the species
+    // droop is one smooth forward bend of the head-side spine. The head group itself keeps rest tilt 0, so the droop is not applied twice.
+    const unit = seahorseUnit(model.posture, bs[1]);
+    const sh = buildSeahorse(add, col, model, { unit, fullness: bodyScale[0], leanRad: tiltZ, droopRad: tilt, k: bodyScale[0], wilted, close, droopDeg });
+    pivot[0] = r4(sh.pivot[0]);
+    pivot[1] = r4(sh.pivot[1]);
+    pivot[2] = r4(sh.pivot[2]);
+    limbBody = { w: sh.maxBodyRadius, cy: sh.bodyCenterY, hy: 0.9 * unit };
   } else if (bear) {
     // L57 (v2.18): Ursus head rebuilt in units of H (full height); no neck part, the head sinks into the body.
     buildBearHead(add, col, head, H, wilted, close);
@@ -1828,7 +2003,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
       const row = Math.floor(i / 2);
       add({
         kind: 'cone', name: `${l.type === 'wings' ? 'wing' : 'sail'}-${i}`,
-        position: v3(side * bodyScale[0] * 1.05, bodyY + (0.3 - row * 0.37) * bodyScale[1], 0), scale: v3(1, 1, 0.25),
+        position: v3(side * limbBody.w * 1.05, limbBody.cy + (0.3 - row * 0.37) * limbBody.hy, 0), scale: v3(1, 1, 0.25),
         rotation: v3(0, 0, -side * (wilted ? 2.2 : 1.2)), color: col(body.accent),
         params: { radius: r4(0.3 * model.bulk), height: r4(reach * model.bulk) },
       });
@@ -1840,8 +2015,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     const cap = footR * LEG_FOOT_SQUASH; // L45: the leg ends in a squashed sphere instead of a flat cylinder end
     for (let i = 0; i < c; i++) {
       const x = c === 1 ? 0 : (-48 + (96 * i) / (c - 1)) / 70;
-      const lx = x * bodyScale[0] * 0.7;
-      const lz = x < 0 ? 0.15 * bodyScale[0] : -0.15 * bodyScale[0];
+      const lx = x * limbBody.w * 0.7;
+      const lz = x < 0 ? 0.15 * limbBody.w : -0.15 * limbBody.w;
       add({
         kind: 'cylinder', name: `leg-${i}`, position: v3(lx, (h + cap) / 2, lz), scale: v3(1, 1, 1),
         rotation: v3(0, 0, 0), color: col(body.secondary),
@@ -1873,11 +2048,11 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     }
   }
 
-  if (wilted) applyWiltEyes(parts, droopDeg);
+  if (wilted && !seahorse) applyWiltEyes(parts, droopDeg); // the seahorse places its own wilted gaze
 
   return {
     wilted,
-    headGroup: { pivot, tilt, baseTilt: r4(bt) },
+    headGroup: { pivot, tilt: seahorse ? 0 : tilt, baseTilt: r4(bt) }, // seahorse: the droop is baked into the spine and its head parts
     wilt: wilted
       ? {
           saturationMult: WILT_SATURATION_MULT, lightnessDelta: WILT_LIGHTNESS_DELTA, lightnessFloor: WILT_LIGHTNESS_FLOOR,
