@@ -184,8 +184,7 @@ export const SEAHORSE_LEAN_START = 7; // lean (posture) grows from here to the n
 export const SEAHORSE_NECK_BASE = 13; // droop and head lift pivot
 export const SEAHORSE_HEAD_START = 17; // from here on the head is rigid
 export const SEAHORSE_FULLNESS_KNOTS: readonly [number, number, number, number] = [6, 9, 11, 14]; // fullness: 0 at 6, full from 9 to 11, 0 again at 14
-export const SEAHORSE_SPINE_SEGMENTS = 192; // tube rings (8 per control interval)
-export const SEAHORSE_SPINE_SIDES = 24;
+export const SEAHORSE_SPINE_SEGMENTS = 192; // centre-line samples of the one profiled tube (8 per control interval); the renderer keeps its own ring count
 const SEAHORSE_DEMO_BOTTOM = -1.9; // lowest point of the tail coil (centre y minus radius), source units
 const SEAHORSE_DEMO_TOP = 3.95; // crown top, source units
 export const SEAHORSE_DEMO_HEIGHT = SEAHORSE_DEMO_TOP - SEAHORSE_DEMO_BOTTOM;
@@ -393,7 +392,7 @@ function buildSeahorse(
   add({
     kind: 'tube', name: 'body', position: v3(0, 0, 0), scale: v3(k, k, k), rotation: v3(0, 0, 0), color: surf,
     params: {
-      radius: r4(maxR / k), tubularSegments: SEG, radialSegments: SEAHORSE_SPINE_SIDES,
+      radius: r4(maxR / k),
       // Plain numbers for the renderer's idle motion and head lift (world units, before the factor k). No time state.
       spineUnit: r4(s), tailSwayY0: r4((SEAHORSE_TAIL_SWAY_Y[0] - SEAHORSE_DEMO_BOTTOM) * s), tailSwayY1: r4((SEAHORSE_TAIL_SWAY_Y[1] - SEAHORSE_DEMO_BOTTOM) * s),
       headRampY1: r4(sp.pointAt(SEAHORSE_HEAD_START - 1)[1]), demoBottom: SEAHORSE_DEMO_BOTTOM,

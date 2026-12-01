@@ -79,7 +79,8 @@ test('seahorse body is ONE continuous variable-radius tube named body: uniform m
     assert.equal(b.radiusProfile![0]!.t, 0);
     assert.equal(b.radiusProfile![b.radiusProfile!.length - 1]!.t, 1);
     for (let j = 1; j < b.radiusProfile!.length; j++) assert.ok(b.radiusProfile![j]!.t > b.radiusProfile![j - 1]!.t, 'arc length strictly increases');
-    assert.equal(b.params.tubularSegments, SEAHORSE_SPINE_SEGMENTS);
+    assert.equal(b.params.tubularSegments, undefined, 'no tessellation override: the renderer keeps its own ring and side counts');
+    assert.equal(b.params.radialSegments, undefined);
     for (const gone of ['neck', 'tail', 'tail-tip', 'head', 'cheek', 'muzzle', 'snout']) assert.ok(!s.parts.some((p) => p.name === gone), `${gone} is part of the spine now`);
     assert.equal(s.parts.filter((p) => p.kind === 'tube' && p.group === undefined).length, 1, 'no other world tube');
   }
@@ -392,7 +393,7 @@ test('the scene description carries no time, speed or motion state, and motion i
 
 test('renderer wiring (source): rates on mount, setMotion, composed with the tap reaction and the existing frame loop, no new loop, no changes to the pointer code', () => {
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
-  for (const needle of ['motionRates(description.wilted)', 'setMotion(next', 'seahorseIdle(', 'deformSeahorseSpine(', 'advanceMotionTime(', 'pose.hop + ', 'pose.headLift', 'pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink)', 'computeBoundingSphere', 'tubularSegments']) {
+  for (const needle of ['motionRates(description.wilted)', 'setMotion(next', 'seahorseIdle(', 'deformSeahorseSpine(', 'advanceMotionTime(', 'pose.hop + ', 'pose.headLift', 'pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink)', 'computeBoundingSphere']) {
     assert.ok(src.includes(needle), needle);
   }
   assert.equal((src.match(/requestAnimationFrame\(/g) ?? []).length, 2, 'only the existing tick/wake frame requests');
@@ -400,4 +401,5 @@ test('renderer wiring (source): rates on mount, setMotion, composed with the tap
   assert.ok(src.includes("isTap(down, { x: e.clientX, y: e.clientY, t: e.timeStamp }) && hitsCreature(e.clientX, e.clientY)"), 'tap classification and hit test are unchanged');
   assert.ok(src.includes('if (reaction.start(performance.now())) wake();'));
   assert.ok(src.includes('reduced ? 0 : 2'), 'reduced motion caps the amplitude at 0');
+  assert.ok(src.includes('const tubular = profile !== undefined ? 48 : 24;') && src.includes('const radial = 14;') && !/tubularSegments|radialSegments/.test(src), 'static tube tessellation is the original');
 });

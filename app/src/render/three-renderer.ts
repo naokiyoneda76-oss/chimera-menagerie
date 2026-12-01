@@ -130,8 +130,8 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'tube': {
       const curve = new CatmullRomCurve3((part.points ?? []).map((q) => new Vector3(q[0], q[1], q[2])));
       const profile = part.radiusProfile;
-      const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24); // L51: more rings for variable-radius tubes; the seahorse spine asks for more
-      const radial = p.radialSegments ?? 14;
+      const tubular = profile !== undefined ? 48 : 24; // L51: more rings for variable-radius tubes
+      const radial = 14;
       const base = p.radiusStart ?? p.radius ?? 0.1;
       const g = new TubeGeometry(curve, tubular, base, radial, false);
       const ratioAt = (t: number): number => {
