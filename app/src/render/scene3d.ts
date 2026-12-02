@@ -6,7 +6,7 @@ import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
 import {
   BEAR_BROW, BEAR_EAR, BEAR_EYE, BEAR_INNER_EAR, BEAR_MOUTH, BEAR_MUZZLE, BEAR_NOSE, BEAR_SCALE, BEAR_TAIL, BEAR_WEATHER_RESPONSE, BEAR_YB, bearFront, bearHalf, bearShapeOf,
-  bearShapeParams, bearSpineFacts, bearTailCentre, type BearShape,
+  bearShapeParams, bearSpineFacts, bearTailCentre, type BearShape, type V3,
 } from './bear-body.ts';
 import { bearLimbs, bearMeshNormals } from './bear-limbs.ts';
 
