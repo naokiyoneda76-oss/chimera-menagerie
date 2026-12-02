@@ -2,6 +2,8 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
+import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
+import { buildKoalaSweep, sweepFront, sweepTop, KOALA_REF_GROUND, KOALA_REF_HEIGHT, KOALA_REF_NOSE_CENTER, KOALA_REF_EYE_XY, type SweepSpec } from './koala-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -10,7 +12,7 @@ import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../crea
 export type Vec3 = [number, number, number];
 
 export interface ScenePart {
-  kind: 'sphere' | 'torus' | 'cylinder' | 'cone' | 'tube' | 'ring';
+  kind: 'sphere' | 'torus' | 'cylinder' | 'cone' | 'tube' | 'ring' | 'sweep' | 'mesh';
   name: string;
   // World position, or relative to headGroup.pivot when group === 'head'.
   position: Vec3;
@@ -27,6 +29,10 @@ export interface ScenePart {
   // 'tube' only (L51, the one schema extension of v2.12): radius along the curve. t is the arc-length fraction
   // 0..1 (0 = first point); the renderer interpolates linearly between entries. Replaces radiusStart/radiusEnd when present.
   radiusProfile?: { t: number; radius: number }[];
+  // 'sweep' only (koala body and head as one surface): ring table in world units, rebuilt into mesh buffers by koala-body.ts.
+  sweep?: SweepSpec;
+  // 'mesh' only (koala belly patch and arms): a ready triangle mesh in world units.
+  mesh?: MeshData;
 }
 
 export interface WiltDescription {
@@ -1515,18 +1521,42 @@ export const KOALA_EAR = { size: [0.4, 0.42, 0.12], x: 0.28, y: 0.17, z: -0.02 }
 export const KOALA_INNER_EAR = { size: [0.23, 0.25, 0.03] } as const; // head tint, on the ear front
 export const KOALA_FRINGE = { count: 8, diameter: 0.14, sink: 0.45, depthScale: 0.85 } as const; // L65: sink 0.25 to 0.45, each sphere flattened to 0.85 in depth. L63: sink = how far each sphere centre moves inward, in fringe radii, so the seam with the ear is buried.
 // fluffy rim spheres; centres on the ear outline inset by one radius, so the width stays 0.96H
-export const KOALA_NOSE = { size: [0.175, 0.215, 0.14], y: 0, z: 0.2 } as const; // front at 0.27H, ahead of the skull front 0.25H
-export const KOALA_EYE = { x: 0.16, dy: 0.0538, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013 } as const; // dy: centre of the nose's upper half (0.25 x nose height)
 export const KOALA_BODY_TOP_PER_H = 1 - (0.055 + (KOALA_EAR.y + KOALA_EAR.size[1] / 2)); // body top: 0.565H, so the ear tops are at H
+// L60 nose size is unchanged. Its centre and the eye centres now come from the PR #84 koala at matched scale (world height / reference height).
+const refH = (y84: number): number => (y84 - KOALA_REF_GROUND) / KOALA_REF_HEIGHT; // #84 y -> height in H above the ground
+const KOALA_SKULL_CENTRE_H = KOALA_BODY_TOP_PER_H + 0.055; // the head frame origin (the former skull centre) in H above the ground, 0.62H
+export const KOALA_NOSE = { size: [0.175, 0.215, 0.14], y: refH(KOALA_REF_NOSE_CENTER[1]) - KOALA_SKULL_CENTRE_H, z: KOALA_REF_NOSE_CENTER[2] / KOALA_REF_HEIGHT } as const; // y, z from #84; the nose now stands out of the unified head
+export const KOALA_EYE = { x: KOALA_REF_EYE_XY[0] / KOALA_REF_HEIGHT, dy: (KOALA_REF_EYE_XY[1] - KOALA_REF_NOSE_CENTER[1]) / KOALA_REF_HEIGHT, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013 } as const; // x and dy (above the nose centre) from #84
 export function isKoala(model: CreatureModel): boolean {
   return model.headFamily === 'Mammalia' && model.genus === 'Phascolarctos';
 }
 
-function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], bodyHeight: number, wilted: boolean, close: number): void {
+// Koala (PR #84 port): the body and the head are ONE swept surface (koala-body.ts); ears, nose and eyes are accessories on it.
+// ctx: the unified body needs the weather (mid-spine radius via sx / sy, spine lean via the pivot x), the neck pivot and the wilt widening.
+interface KoalaContext {
+  bodyHeight: number; // nominal body height (2 sy)
+  midScale: number; // sx / sy: the weather's width relative to its height
+  pivot: Vec3; // head group pivot (world)
+  pivotFresh: number; // its height without wilt
+  widen: number; // wilt radial factor
+}
+
+function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], head: CreatureModel['palettes']['head'], k: KoalaContext, wilted: boolean, close: number): void {
+  const bodyHeight = k.bodyHeight;
   const Hk = bodyHeight / KOALA_BODY_TOP_PER_H;
   const head3 = { group: 'head' as const };
   const S = KOALA_SKULL.semi;
   const cy = NECK_ROOT_SINK * bodyHeight - (KOALA_HEAD_OVERLAP - S[1]) * Hk;
+  const frame = { heightUnit: Hk, midScale: k.midScale, pivotFresh: k.pivotFresh, pivot: k.pivot[1], leanX: k.pivot[0], widen: k.widen };
+  const sweep = buildKoalaSweep(frame);
+  const skin = col(body.primary);
+  add({ kind: 'sweep', name: 'body', position: v3(0, 0, 0), scale: v3(sweep.unit, sweep.unit, sweep.unit), rotation: v3(0, 0, 0), color: skin, params: {}, sweep });
+  // PR #84 belly patch (a lighter shade of the body colour, conforming to the body mesh) and the two small forward arms (the body colour).
+  const extras = buildKoalaExtras(sweep, frame);
+  const meshPart = (name: string, mesh: MeshData, color: string): void => add({ kind: 'mesh', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color, params: {}, mesh });
+  meshPart('belly-patch', extras.patch, col(lightPartTone(body.primary)));
+  meshPart('arm-left', extras.armLeft, skin);
+  meshPart('arm-right', extras.armRight, skin);
   const loc = (x: number, y: number, z: number): Vec3 => v3(x * Hk, cy + y * Hk, z * Hk);
   const ell = (name: string, c: Vec3, size: readonly number[], color: string, semi = false): void => {
     const f = semi ? 1 : 0.5;
@@ -1535,8 +1565,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
       params: { radius: r4(size[0]! * f * Hk) }, ...head3,
     });
   };
-  const prim = col(head.primary);
-  ell('head', loc(0, 0, 0), S, prim, true);
+  const prim = skin; // the lids are the skin they close over
 
   // Ears: big round ellipsoids on the head sides, a light inner ear on the front, and eight small fluffy spheres around the rim.
   const E = KOALA_EAR;
@@ -1565,7 +1594,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, head: Creatu
   const Ey = KOALA_EYE;
   const eyeY = N.y + Ey.dy;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  const zs = S[2] * Math.sqrt(Math.max(0, 1 - (Ey.x / S[0]) ** 2 - (eyeY / S[1]) ** 2));
+  const zs = sweepFront(sweep, Ey.x * Hk, k.pivot[1] + cy + eyeY * Hk) / Hk; // on the unified surface at the eye's height (rest pose; the crown turns rigidly with the head)
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, eyeY + dy * wy, zs + dz);
@@ -2132,6 +2161,10 @@ function partTop(p: ScenePart, pivotY: number): number {
       return Math.max(...(p.radiusProfile ?? []).map((e) => c.at(e.t).p[1] + e.radius)) * p.scale[1] + p.position[1];
     }
     return Math.max(...(p.points ?? []).map((q) => q[1])) + pivotY + (p.params.radius ?? 0);
+  } else if (p.kind === 'sweep' && p.sweep !== undefined) {
+    return sweepTop(p.sweep);
+  } else if (p.kind === 'mesh' && p.mesh !== undefined) {
+    return Math.max(...p.mesh.positions.filter((_, i) => i % 3 === 1));
   } else return -Infinity;
   return y + half;
 }
@@ -2170,9 +2203,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const pivot = v3(-Math.sin(tiltZ) * bodyY, pivotY + (Math.cos(tiltZ) - 1) * bodyY, 0);
 
   const seahorse = model.headFamily === 'Syngnathidae';
-  // Egg-shaped body: the renderer narrows the top and fills the bottom (params). The seahorse body is its continuous spine tube instead; the octopus has its own swept body (buildOctopus).
+  // Egg-shaped body: the renderer narrows the top and fills the bottom (params). The seahorse body is its continuous spine tube instead; the octopus has its own swept body (buildOctopus); the koala has one swept body and head (buildKoalaHead).
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
-  if (!seahorse && !octopus) {
+  if (!seahorse && !octopus && !isKoala(model)) {
     add({
       kind: 'sphere', name: 'body', position: v3(0, bodyY, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ),
       color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
@@ -2203,8 +2236,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     buildBearHead(add, col, head, H, wilted, close);
     buildBearTail(add, col, body, H, bodyY, bodyScale);
   } else if (koala) {
-    // L60 (v2.23): Phascolarctos head rebuilt in units of H (full height); no neck part, no muzzle, the head sinks into the body.
-    buildKoalaHead(add, col, head, H, wilted, close);
+    // L60 (v2.23): Phascolarctos in units of H (full height); no neck part, no muzzle. PR #84 port: body and head are one swept surface.
+    buildKoalaHead(add, col, body, head, { bodyHeight: H, midScale: sx / sy, pivot, pivotFresh: layout(model, false).pivotY + (Math.cos(tiltZ) - 1) * sy, widen: bs[0] }, wilted, close);
   } else if (isOwl(model)) {
     // L58 (v2.20): Bubo head rebuilt in units of H (derived from the body width); no neck part, the head sinks into the body.
     buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted, close);
