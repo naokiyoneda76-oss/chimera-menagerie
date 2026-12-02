@@ -78,7 +78,7 @@ test('matched neutral scale: the neutral koala is the #84 koala scaled by H / 3.
   near(sw.rings.at(-1)!.y / sw.scale + sw.ground, 2.72, 1e-4, 'crown pole');
   near(sw.unit, Math.max(...sw.rings.map((r) => r.rx)), 1e-4);
   assert.equal(part(s.parts, 'body').scale.every((v) => v === sw.unit), true, 'part scale = width unit (contact shadow and tap width keep working)');
-  near(s.framing.height, H, 1e-3, 'H is still ground to ear top');
+  near(s.framing.height / H, 0.915, 0.004, 'framing is the ear top, 0.915H since round 2 lowered the ears (H stays the fixed body-height scale)');
 });
 
 test('weather: mid-spine radius follows sx / sy, fades out toward the head, and the head keeps its #84 shape', () => {

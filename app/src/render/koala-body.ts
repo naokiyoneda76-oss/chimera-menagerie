@@ -281,6 +281,17 @@ export function sweepFront(spec: SweepSpec, x: number, y: number): number {
   return rx > 0 ? rz * Math.sqrt(Math.max(0, 1 - (x / rx) ** 2)) : 0;
 }
 
+// x half-width of the rest-pose polygon at world height y.
+export function sweepHalfWidth(spec: SweepSpec, y: number): number {
+  const R = spec.rings;
+  let k = 0;
+  while (k < R.length - 2 && y > R[k + 1]!.y) k++;
+  const a = R[k]!;
+  const b = R[k + 1]!;
+  const t = Math.min(1, Math.max(0, (y - a.y) / (b.y - a.y || 1)));
+  return a.rx + (b.rx - a.rx) * t;
+}
+
 export function sweepTop(spec: SweepSpec): number {
   return spec.rings[spec.rings.length - 1]!.y;
 }

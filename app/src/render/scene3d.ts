@@ -3,7 +3,7 @@ import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
 import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
-import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
+import { buildKoalaSweep, smoothstep as koalaSmoothstep, sweepFront, sweepHalfWidth, sweepTop, type SweepSpec } from './koala-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1517,23 +1517,25 @@ function buildBearHead(add: AddPart, col: (hex: string) => string, head: Creatur
 // Head-local frame as the bear: origin at the skull centre, x left/right, y up, z front. No tilt, no neck part, no muzzle.
 export const KOALA_SKULL = { semi: [0.3, 0.275, 0.25] } as const; // width 0.60H, height 0.55H
 export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the body, so no neck shows
-export const KOALA_EAR = { size: [0.4, 0.4, 0.12], x: 0.32, y: 0.18, z: -0.02 } as const; // polish round 1: round 0.40H ears moved out to the head sides (centres +-0.32H, outer edges +-0.52H); the top stays at H (0.18 + 0.20 = 0.38 above the frame origin)
-export const KOALA_INNER_EAR = { size: [0.23, 0.25, 0.03] } as const; // head tint, on the ear front
-export const KOALA_FRINGE = { count: 8, diameter: 0.14, sink: 0.45, depthScale: 0.85 } as const; // L65: sink 0.25 to 0.45, each sphere flattened to 0.85 in depth. L63: sink = how far each sphere centre moves inward, in fringe radii, so the seam with the ear is buried.
-// fluffy rim spheres; centres on the ear outline inset by one radius, so the width stays 0.96H
-export const KOALA_BODY_TOP_PER_H = 1 - (0.055 + (KOALA_EAR.y + KOALA_EAR.size[1] / 2)); // body top: 0.565H, so the ear tops are at H
-// Polish round 1 face layout. Heights are in H above the ground (the head frame origin is KOALA_SKULL_CENTRE_H); the head frame is local, so the
-// same numbers hold when the wilt lowers the neck pivot. The nose is a short, broad, near-black pad; a small separate muzzle pad and a thin mouth
-// sit below it with a gap of bare skin between them; both eyes are raised on one level above the nose and share one x and one depth rule.
+export const KOALA_EAR = { size: [0.35, 0.35, 0.11], x: 0.3, y: 0.12, z: -0.02 } as const; // round 2: modestly smaller (0.35H) and lower, centres +-0.30H, top 0.915H
+export const KOALA_INNER_EAR = { size: [0.19, 0.2, 0.03] } as const; // flush inset on the ear front, in the lightest head tint
+export const KOALA_EAR_RIM = { radius: 0.13, tube: 0.02, z: 0.03 } as const; // one joined torus rim around the inset (replaces the eight round fringe spheres)
+export const KOALA_BODY_TOP_PER_H = 0.565; // body top / H. Fixed since round 2 (it used to be derived from the ear top, which the lower ears no longer set)
+// Face layout (round 2). Heights are in H above the ground (the head frame origin is KOALA_SKULL_CENTRE_H); the head frame is local, so the same numbers
+// hold when the wilt lowers the neck pivot. A low bridge of the skin colour runs from between the eyes into a short, broad, near-black nose with two
+// nostril ovals; a thin philtrum and a small smile are dark tube creases on the skin (no separate pad). Both eyes sit on one level, each turned to
+// its own surface normal (the same fraction of the head's side slope) so the gaze is parallel, and each sits in a slightly darker socket.
 const KOALA_SKULL_CENTRE_H = KOALA_BODY_TOP_PER_H + 0.055; // the head frame origin (the former skull centre) in H above the ground, 0.62H
-export const KOALA_NOSE = { size: [0.2, 0.11, 0.12], y: 0.66 - KOALA_SKULL_CENTRE_H, front: 0.07 } as const; // front: how far the nose front stands out of the head surface (H)
-export const KOALA_MUZZLE = { size: [0.12, 0.062, 0.06], y: 0.555 - KOALA_SKULL_CENTRE_H, front: 0.03 } as const; // small light pad under the nose, clear of it
-export const KOALA_MOUTH = { size: [0.075, 0.014, 0.03], y: 0.55 - KOALA_SKULL_CENTRE_H } as const; // thin dark mouth line on the muzzle pad
-export const KOALA_EYE = { x: 0.13, dy: 0.725 - 0.66, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013 } as const; // dy: above the nose centre (eyes at 0.725H, 0.065H above the nose)
-// Near-black nose: the head hue at lightness 0.07 and saturation at most 0.25, so it stays dark against any head and ear colour.
-export function koalaNoseShade(primary: string): string {
+export const KOALA_NOSE = { size: [0.2, 0.105, 0.11], y: 0.66 - KOALA_SKULL_CENTRE_H, front: 0.06 } as const; // front: how far the nose front stands out of the head surface (H)
+export const KOALA_BRIDGE = { size: [0.11, 0.2, 0.06], y: 0.7 - KOALA_SKULL_CENTRE_H, front: 0.014 } as const; // low ridge between the eyes down to the nose
+export const KOALA_NOSTRIL = { size: [0.042, 0.026, 0.02], dx: 0.05, dy: -0.008, tilt: 0.45 } as const; // dark ovals on the nose front, tilted outward-down
+export const KOALA_SMILE = { y: 0.575 - KOALA_SKULL_CENTRE_H, halfWidth: 0.05, lift: 0.012, radius: 0.0065 } as const; // creases: philtrum from the nose down to the smile
+export const KOALA_SOCKET = { size: [0.128, 0.118, 0.045], dz: -0.012 } as const; // darker skin ring behind each eye ball
+export const KOALA_EYE = { x: 0.13, dy: 0.725 - 0.66, ball: [0.09, 0.09, 0.04], iris: [0.06, 0.06, 0.016], pupil: [0.038, 0.038, 0.012], highlight: 0.013, turn: 0.5 } as const; // dy: above the nose centre (eyes at 0.725H); turn: fraction of the side slope the eyes follow
+// Near-black nose: the head hue at the given lightness (default 0.10) and saturation at most 0.25, so it stays dark against any head and ear colour.
+export function koalaNoseShade(primary: string, lightness = 0.1): string {
   const [h, s] = rgbToHsl(primary);
-  return hslToRgb(h, Math.min(0.25, s), 0.07);
+  return hslToRgb(h, Math.min(0.25, s), lightness);
 }
 export function isKoala(model: CreatureModel): boolean {
   return model.headFamily === 'Mammalia' && model.genus === 'Phascolarctos';
@@ -1547,6 +1549,7 @@ interface KoalaContext {
   pivot: Vec3; // head group pivot (world)
   pivotFresh: number; // its height without wilt
   widen: number; // wilt radial factor
+  droop: number; // wilt head droop (rad), 0 when fresh
 }
 
 function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], head: CreatureModel['palettes']['head'], k: KoalaContext, wilted: boolean, close: number): void {
@@ -1568,58 +1571,86 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   meshPart('leg-0', extras.legLeft, skin); // tapered hind limbs replace the generic cylinder and ball pair (see the limbs below)
   meshPart('leg-1', extras.legRight, skin);
   const loc = (x: number, y: number, z: number): Vec3 => v3(x * Hk, cy + y * Hk, z * Hk);
-  const ell = (name: string, c: Vec3, size: readonly number[], color: string, semi = false): void => {
-    const f = semi ? 1 : 0.5;
+  const ell = (name: string, c: Vec3, size: readonly number[], color: string, rot: Vec3 = v3(0, 0, 0)): void => {
     add({
-      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
-      params: { radius: r4(size[0]! * f * Hk) }, ...head3,
+      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: rot, color,
+      params: { radius: r4(size[0]! * 0.5 * Hk) }, ...head3,
     });
   };
   const prim = skin; // the lids are the skin they close over
 
-  // Ears: big round ellipsoids on the head sides, a light inner ear on the front, and eight small fluffy spheres around the rim.
+  // Ears: round ellipsoids on the head sides. Each has one joined torus rim (a fuzzy edge) around a flush inset of the lightest head tint.
   const E = KOALA_EAR;
   const I = KOALA_INNER_EAR;
-  const fr = KOALA_FRINGE.diameter / 2;
-  const fringeColor = col(mixHex(head.secondary, lightPartTone(head.secondary), 0.5));
+  const R = KOALA_EAR_RIM;
+  const rimColor = col(mixHex(head.secondary, lightPartTone(head.secondary), 0.3));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, col(head.secondary));
-    ell(`ear-inner-${nm}`, loc(side * E.x, E.y, E.z + E.size[2] / 2 - I.size[2] / 2 + 0.004), I.size, col(lightPartTone(head.secondary)));
-    for (let i = 0; i < KOALA_FRINGE.count; i++) {
-      const a = ((i + 0.5) * 2 * Math.PI) / KOALA_FRINGE.count;
-      ell(
-        `ear-fringe-${nm}-${i}`,
-        loc(side * (E.x + (E.size[0] / 2 - fr * (1 + KOALA_FRINGE.sink)) * Math.cos(a)), E.y + (E.size[1] / 2 - fr * (1 + KOALA_FRINGE.sink)) * Math.sin(a), E.z),
-        [KOALA_FRINGE.diameter, KOALA_FRINGE.diameter, KOALA_FRINGE.diameter * KOALA_FRINGE.depthScale], fringeColor,
-      );
-    }
+    ell(`ear-inner-${nm}`, loc(side * E.x, E.y, E.z + E.size[2] / 2 + 0.004 - I.size[2] / 2), I.size, col(lightPartTone(head.secondary)));
+    add({
+      kind: 'torus', name: `ear-rim-${nm}`, position: loc(side * E.x, E.y, E.z + R.z), scale: v3(1, I.size[1] / I.size[0], 0.8), rotation: v3(0, 0, 0), color: rimColor,
+      params: { radius: r4(R.radius * Hk), tube: r4(R.tube * Hk) }, ...head3,
+    });
   }
 
-  // Nose: one short, broad, near-black ellipsoid on the front centre; its centre follows the head surface at its height (rest pose) so the front
-  // always stands out by N.front. Below it a small separate muzzle pad and a thin mouth line (the generic 'muzzle' part is not used).
+  // Nose: a low skin bridge, then one short, broad, near-black ellipsoid with two nostril ovals. Centres follow the head surface at their height (rest
+  // pose) so each front stands out by a fixed amount. Below the nose: a thin philtrum and a small smile, dark tube creases lying on the skin.
   const N = KOALA_NOSE;
-  const surfaceAt = (y: number): number => sweepFront(sweep, 0, k.pivot[1] + cy + y * Hk) / Hk; // front of the unified head at local height y, in H
-  ell('nose', loc(0, N.y, surfaceAt(N.y) + N.front - N.size[2] / 2), N.size, col(koalaNoseShade(head.primary)));
-  const M = KOALA_MUZZLE;
-  ell('mouth-pad', loc(0, M.y, surfaceAt(M.y) + M.front - M.size[2] / 2), M.size, col(lightPartTone(body.primary)));
-  const Mo = KOALA_MOUTH;
-  ell('mouth', loc(0, Mo.y, surfaceAt(Mo.y) + M.front + 0.004 - Mo.size[2] / 2), Mo.size, col(koalaNoseShade(head.primary)));
+  const surfaceAt = (y: number, x = 0): number => sweepFront(sweep, x * Hk, k.pivot[1] + cy + y * Hk) / Hk; // front of the unified head at local height y, in H
+  const B = KOALA_BRIDGE;
+  ell('nose-bridge', loc(0, B.y, surfaceAt(B.y) + B.front - B.size[2] / 2), B.size, skin);
+  const noseZ = surfaceAt(N.y) + N.front - N.size[2] / 2;
+  ell('nose', loc(0, N.y, noseZ), N.size, col(koalaNoseShade(head.primary)));
+  const Ns = KOALA_NOSTRIL;
+  for (const side of [-1, 1]) {
+    ell(`nostril-${side < 0 ? 'left' : 'right'}`, loc(side * Ns.dx, N.y + Ns.dy, noseZ + N.size[2] / 2 * 0.86), Ns.size, col(koalaNoseShade(head.primary, 0.035)), v3(0, 0, side * Ns.tilt));
+  }
+  const Sm = KOALA_SMILE;
+  // Wilted: the head group turns by the droop but the body surface only turns by that angle times its bend weight (0 at the neck pivot, 1 from the
+  // crown control height up). A crease low on the face would sink into the body, so it is placed where the bent surface will be: rotate the rest point
+  // by the surface's share of the angle, then back by the full head angle.
+  const onBent = (p: Vec3): Vec3 => {
+    if (k.droop === 0) return p;
+    const w = koalaSmoothstep(sweep.bend.y0, sweep.bend.y1, k.pivot[1] + p[1]);
+    const a = k.droop * w;
+    const y = p[1] * Math.cos(a) - p[2] * Math.sin(a);
+    const z = p[1] * Math.sin(a) + p[2] * Math.cos(a);
+    const c = Math.cos(-k.droop);
+    const sn = Math.sin(-k.droop);
+    return v3(p[0], y * c - z * sn, y * sn + z * c);
+  };
+  const crease = (name: string, pts: [number, number][], radius: number): void => {
+    add({
+      kind: 'tube', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(koalaNoseShade(head.primary, 0.14)),
+      points: pts.map(([x, y]) => onBent(loc(x, y, surfaceAt(y, x) + 0.004))), params: { radius: r4(radius * Hk) }, ...head3,
+    });
+  };
+  const noseBottom = N.y - N.size[1] / 2;
+  crease('philtrum', [[0, noseBottom + 0.004], [0, (noseBottom + Sm.y) / 2], [0, Sm.y]], Sm.radius * 0.8);
+  crease('smile', [-1, -0.5, 0, 0.5, 1].map((u) => [u * Sm.halfWidth, Sm.y + Sm.lift * u * u] as [number, number]), Sm.radius);
 
-  // Eyes: forward, left and right of the nose at the height of its upper half. Layered like the seahorse and octopus; wilted = scaled eye + lid.
+  // Eyes: raised above the nose, both on one level. Each eye is turned about the vertical axis to the slope of the head side at its height (a fixed
+  // fraction, KOALA_EYE.turn), so the two gazes are mirror images and parallel to the surface; the layers and the highlight use the same local offsets.
+  // Layered like the seahorse and octopus (socket, ball, iris, pupil, highlight); wilted = scaled eye + lid.
   const Ey = KOALA_EYE;
   const eyeY = N.y + Ey.dy;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  const zs = sweepFront(sweep, Ey.x * Hk, k.pivot[1] + cy + eyeY * Hk) / Hk; // on the unified surface at the eye's height (rest pose; the crown turns rigidly with the head)
+  const eyeWorldY = k.pivot[1] + cy + eyeY * Hk;
+  const zs = sweepFront(sweep, Ey.x * Hk, eyeWorldY) / Hk; // on the unified surface at the eye's height (rest pose; the crown turns rigidly with the head)
+  const turn = Math.asin(Math.min(0.7, (Ey.x * Hk) / Math.max(1e-6, sweepHalfWidth(sweep, eyeWorldY)))) * Ey.turn;
+  const socketColor = col(mixHex(body.primary, headShade(body.primary), 0.3));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, eyeY + dy * wy, zs + dz);
-    const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
+    const phi = side * turn;
+    const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, eyeY + dy * wy, zs + dz); // layers stack straight forward: the gaze is forward and parallel
+    const layer = (name: string, size: readonly number[], dz: number, color: string, flat = wy): void => {
       add({
-        kind: 'sphere', name, position: at(0, 0, dz), scale: v3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
+        kind: 'sphere', name, position: at(0, 0, dz), scale: v3(1, (size[1]! / size[0]!) * flat, size[2]! / size[0]!), rotation: v3(0, r4(phi), 0), color,
         params: { radius: r4(size[0]! * 0.5 * Hk) }, ...head3,
       });
     };
+    layer(`socket-${nm}`, KOALA_SOCKET.size, KOALA_SOCKET.dz, socketColor, 1);
     layer(`eye-${nm}`, Ey.ball, -0.004, col(EYE_BALL_COLOR));
     layer(`eye-iris-${nm}`, Ey.iris, 0.006, col(headShade(head.secondary)));
     layer(`eye-pupil-${nm}`, Ey.pupil, 0.012, col(EYE_COLOR));
@@ -1631,14 +1662,15 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
       const lidDz = -lidSink(lidHy, lidTz);
       const sol = lidSolve(close, (Ey.ball[1] / 2) * Hk * WILT_EYE_SCALE_Y, (Ey.ball[2] / 2) * Hk, lidHy, lidTz, lidDz);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + sol.lift, (zs - 0.004) * Hk + lidDz),
-        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, 0, 0), color: prim,
+        kind: 'sphere', name: `lid-${nm}`, // the lid keeps its offset in the (turned) eye frame, so the closure share does not depend on the turn
+        position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR * Math.cos(phi) + lidDz * Math.sin(phi), cy + eyeY * Hk + sol.lift, (zs - 0.004) * Hk - side * WILT_LID_OUT * eyeR * Math.sin(phi) + lidDz * Math.cos(phi)),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, r4(phi), 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
     add({
       kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.01, wilted ? -0.008 : 0.012, 0.016),
-      scale: v3(1, wy, 1), rotation: v3(0, 0, 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(Ey.highlight * 0.5 * Hk) }, ...head3,
+      scale: v3(1, wy, 1), rotation: v3(0, r4(phi), 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(Ey.highlight * 0.5 * Hk) }, ...head3,
     });
   }
 }
@@ -2253,7 +2285,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     buildBearTail(add, col, body, H, bodyY, bodyScale);
   } else if (koala) {
     // L60 (v2.23): Phascolarctos in units of H (full height); no neck part, no muzzle. PR #84 port: body and head are one swept surface.
-    buildKoalaHead(add, col, body, head, { bodyHeight: H, midScale: sx / sy, pivot, pivotFresh: layout(model, false).pivotY + (Math.cos(tiltZ) - 1) * sy, widen: bs[0] }, wilted, close);
+    buildKoalaHead(add, col, body, head, { bodyHeight: H, midScale: sx / sy, pivot, pivotFresh: layout(model, false).pivotY + (Math.cos(tiltZ) - 1) * sy, widen: bs[0], droop: tilt }, wilted, close);
   } else if (isOwl(model)) {
     // L58 (v2.20): Bubo head rebuilt in units of H (derived from the body width); no neck part, the head sinks into the body.
     buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted, close);

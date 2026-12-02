@@ -3,7 +3,7 @@
 // renderer needs one generic 'mesh' case. Neither mesh changes shape at runtime: they sit below the neck pivot, where the headward bend
 // does not reach, and they hang from the same group as the body, so the idle breathing moves them with it.
 import {
-  KOALA_FLAT_Z, SweepMesh, koalaLean, koalaProfile, koalaToWorld, koalaUnit, koalaWeatherProfile, r4, ringVertexScale, spline,
+  KOALA_FLAT_Z, SweepMesh, koalaLean, koalaProfile, koalaToWorld, koalaUnit, koalaWeatherProfile, r4, ringVertexScale, smoothstep, spline,
   type KoalaBodyInput, type SweepSpec,
 } from './koala-body.ts';
 
@@ -17,13 +17,13 @@ export interface MeshData {
 // Arm control points of the +x side: x, y, z, radius. The -x arm mirrors x. In #84 each arm is a field tube joined to the body
 // (same grey as the body), sampled with 20 segments.
 export const KOALA_REF_ARM_84: readonly (readonly [number, number, number, number])[] = [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]];
-// Polish round 1: the same three-point arm with a little more reach (the paw ends further forward and lower) and a taper. The shoulder end is
-// thicker (0.28) and sunk into the chest (its z is behind the surface), so the arm grows out of the body instead of starting as a ball; the
-// radius falls to a small paw (0.15). Same x / y layout as #84, so the belly patch notch and the idle motion are unaffected.
-export const KOALA_REF_ARM: readonly (readonly [number, number, number, number])[] = [[0.74, 1.5, 0.45, 0.27], [0.78, 1.26, 0.74, 0.2], [0.58, 0.92, 0.93, 0.15]];
+// Polish round 2: four points. The root is recessed deep inside the chest and thick (0.34), so the visible arm grows out of the flank on a wide,
+// continuous base instead of a ball; it tapers to the wrist (0.19) and ends in a paw of nearly the same radius (0.185), so there is no knob at the hand. Round 1 had already given it more
+// reach than #84 (the hand ends lower and further out).
+export const KOALA_REF_ARM: readonly (readonly [number, number, number, number])[] = [[0.52, 1.52, 0.05, 0.34], [0.8, 1.34, 0.5, 0.27], [0.72, 1.12, 0.84, 0.19], [0.58, 0.96, 0.94, 0.185]];
 export const KOALA_REF_ARM_SAMPLES = 20;
 // The cream patch of #84's colorize(): on the front (z >= 0.1), inside the ellipse hypot(x / 0.77, (y - 0.95) / 0.57) < 1, and not within
-// 1.1 to 1.3 arm radii of an arm point (smoothstep feather, so 1.2 is its middle).
+// 1.1 to 1.3 arm radii of an arm point (smoothstep feather, so 1.2 is its middle). Round 2 does not notch it any more (armCut is kept for reference).
 export const KOALA_REF_PATCH = { cx: 0, cy: 0.95, rx: 0.77, ry: 0.57, zMin: 0.1, armCut: 1.2 } as const;
 
 // Budget: patch ring count x segments; arm radial vertices, cap rings. Chosen with the measured errors in koala-extras.test.ts.
@@ -193,61 +193,39 @@ export class FrontCaster {
   }
 }
 
-// The patch: the #84 ellipse (in #84 x, y, mapped through the same frame as the body) with a notch around each arm, as a grid of polar
-// rings. Every vertex is put on the body mesh itself (ray along z) and lifted along its normal by KOALA_PATCH_LIFT * H, so the patch
-// follows the final curved, bent-free belly surface instead of floating on it.
-export function koalaPatchMesh(spec: SweepSpec, input: KoalaBodyInput, arms: readonly ArmControl[]): MeshData {
+// The patch (polish round 2): the #84 ellipse in the same frame as the body, as a grid of polar rings. Round 2 drops the arm notch (the arms now
+// grow out of the flanks and lie over the patch edge), narrows the upper half a little so the outline is an egg that follows the torso, and
+// feathers the rim: the lift above the body falls from KOALA_PATCH_LIFT to 70% of it over the outer 30% of the radius, so the edge sinks into
+// the surface instead of standing up like a sticker. Every vertex is put on the body mesh itself (ray along z) and lifted along its normal.
+export const KOALA_PATCH_UPPER_NARROW = 0.18; // the x extent shrinks by this fraction at the top of the patch
+export const KOALA_PATCH_EDGE_LIFT = 0.7; // lift at the rim, as a fraction of KOALA_PATCH_LIFT
+export function koalaPatchMesh(spec: SweepSpec, input: KoalaBodyInput): MeshData {
   const P = KOALA_REF_PATCH;
   const scale = koalaUnit(input.heightUnit);
   const toWorld = koalaToWorld(input);
-  const weather = koalaWeatherProfile(input.midScale);
   const caster = new FrontCaster(spec);
   const lift = KOALA_PATCH_LIFT * input.heightUnit;
   const S = KOALA_PATCH_SEGMENTS;
   const R = KOALA_PATCH_RINGS;
   const world = (x84: number, y84: number): [number, number] => { const yw = toWorld(y84); return [koalaLean(input, yw) + x84 * scale * input.widen, yw]; };
-  // distance to the arms, in arm radii, of the body surface point under (x84, y84)
-  const armDistance = (x84: number, y84: number): number => {
-    const [xw, yw] = world(x84, y84);
-    const zw = KOALA_FLAT_Z * Math.sqrt(Math.max(0, weather.halfWidth(y84) ** 2 - x84 * x84)) * scale * input.widen;
-    let best = Infinity;
-    for (const a of arms) {
-      const path = spline(a.points, KOALA_REF_ARM_SAMPLES);
-      const rad = spline(a.radii.map((r) => [r, 0, 0]), KOALA_REF_ARM_SAMPLES);
-      path.forEach((q, i) => { best = Math.min(best, Math.hypot(xw - q[0]!, yw - q[1]!, zw - q[2]!) / Math.max(1e-3, rad[i]![0]!)); });
-    }
-    return best;
-  };
-  const extent: number[] = [];
-  for (let s = 0; s < S; s++) {
-    const a = (2 * Math.PI * s) / S;
-    let rho = 1;
-    for (let q = 1; q <= 40; q++) {
-      const t = q / 40;
-      if (armDistance(P.cx + P.rx * t * Math.cos(a), P.cy + P.ry * t * Math.sin(a)) < P.armCut) { rho = (q - 1) / 40; break; }
-    }
-    extent.push(rho);
-  }
-  // Smooth the notch outline (erode by one ray, then two box blurs) so neighbouring rays do not end at very different radii: that would
-  // leave thin spikes of patch along the arm edge.
-  const wrap = (a: number[], s: number): number => a[(s + S) % S]!;
-  let ext = extent.map((_, s) => Math.min(wrap(extent, s - 1), wrap(extent, s), wrap(extent, s + 1)));
-  for (let pass = 0; pass < 2; pass++) { const e = ext; ext = e.map((_, s) => (wrap(e, s - 1) + 2 * wrap(e, s) + wrap(e, s + 1)) / 4); }
+  const liftAt = (f: number): number => lift * (1 - (1 - KOALA_PATCH_EDGE_LIFT) * smoothstep(0.7, 1, f));
   const positions: number[] = [];
   const normals: number[] = [];
-  const put = (x84: number, y84: number): void => {
+  const put = (x84: number, y84: number, f: number): void => {
     const [xw, yw] = world(x84, y84);
     const h = caster.hit(xw, yw);
     if (h === null) throw new Error('belly patch is off the body');
-    positions.push(h.p[0] + h.n[0] * lift, h.p[1] + h.n[1] * lift, h.p[2] + h.n[2] * lift);
+    const l = liftAt(f);
+    positions.push(h.p[0] + h.n[0] * l, h.p[1] + h.n[1] * l, h.p[2] + h.n[2] * l);
     normals.push(...h.n);
   };
-  put(P.cx, P.cy);
+  put(P.cx, P.cy, 0);
   for (let i = 1; i <= R; i++) {
     for (let s = 0; s < S; s++) {
       const a = (2 * Math.PI * s) / S;
-      const rho = (ext[s]! * i) / R;
-      put(P.cx + P.rx * rho * Math.cos(a), P.cy + P.ry * rho * Math.sin(a));
+      const rho = i / R;
+      const narrow = 1 - KOALA_PATCH_UPPER_NARROW * Math.max(0, Math.sin(a));
+      put(P.cx + P.rx * rho * Math.cos(a) * narrow, P.cy + P.ry * rho * Math.sin(a), rho);
     }
   }
   const idx: number[] = [];
@@ -267,7 +245,7 @@ export function koalaPatchMesh(spec: SweepSpec, input: KoalaBodyInput, arms: rea
 // Replaces the generic cylinder and squashed-ball leg pair of the koala only. One tapered tube per side, from a hip buried in the body down and
 // slightly forward to a small foot that rests on the ground, so the hip blends into the body instead of ending in a ball. Units of H (the
 // creature height): x, y, z, radius of each control point, +x side. The last two points are ground contacts (centre height = radius), so the foot lies flat on the ground.
-export const KOALA_LEG: readonly (readonly [number, number, number, number])[] = [[0.13, 0.2, -0.02, 0.1], [0.145, 0.11, 0.04, 0.076], [0.153, 0.058, 0.1, 0.058], [0.157, 0.05, 0.145, 0.05]];
+export const KOALA_LEG: readonly (readonly [number, number, number, number])[] = [[0.1, 0.24, -0.03, 0.14], [0.135, 0.13, 0.03, 0.108], [0.15, 0.08, 0.1, 0.08], [0.155, 0.074, 0.18, 0.074]];
 export const KOALA_LEG_SAMPLES = 16;
 export const KOALA_LEG_RADIAL = 14;
 export const KOALA_LEG_CAP_RINGS = 4;
@@ -304,9 +282,8 @@ export interface KoalaExtras {
 }
 
 export function buildKoalaExtras(spec: SweepSpec, input: KoalaBodyInput): KoalaExtras {
-  const arms = [koalaArmControl(input, -1), koalaArmControl(input, 1)];
   return {
-    patch: koalaPatchMesh(spec, input, arms), armLeft: koalaArmMesh(input, -1), armRight: koalaArmMesh(input, 1),
+    patch: koalaPatchMesh(spec, input), armLeft: koalaArmMesh(input, -1), armRight: koalaArmMesh(input, 1),
     legLeft: koalaLegMesh(input, -1), legRight: koalaLegMesh(input, 1),
   };
 }
