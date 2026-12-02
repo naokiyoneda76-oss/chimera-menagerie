@@ -42,7 +42,7 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
-import { OwlDecal, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
+import { OwlDecal, OwlPlume, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
 import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
@@ -136,12 +136,14 @@ class RingPath extends Curve<Vector3> {
 
 // Owl only (the body surface, its decals and the folded wings): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the
 // source object is kept here so the mount can find it again. Every other species never reaches this.
-type OwlSource = OwlSurface | OwlDecal | OwlWing;
+type OwlSource = OwlSurface | OwlDecal | OwlWing | OwlPlume;
 const owlSource = new WeakMap<BufferGeometry, OwlSource>();
 function owlGeometry(part: ScenePart): BufferGeometry {
   const shape = owlShapeOf(part.params);
   const src: OwlSource =
-    part.kind === 'surface'
+    part.kind === 'plume'
+      ? new OwlPlume((part.points ?? []).map((q): [number, number, number] => [q[0], q[1], q[2]]), (part.radiusProfile ?? []).map((e) => e.radius), part.params.flat ?? 0.4)
+      : part.kind === 'surface'
       ? new OwlSurface(shape, part.scale[0])
       : part.kind === 'wing' || part.kind === 'loft'
         ? new OwlWing(shape, part.scale[0], part.params.side ?? 1, owlLoftSpecOf(part.params))
@@ -150,6 +152,20 @@ function owlGeometry(part: ScenePart): BufferGeometry {
   g.setAttribute('position', new BufferAttribute(src.positions, 3));
   g.setAttribute('normal', new BufferAttribute(src.normals, 3));
   g.setIndex(new BufferAttribute(src.indices, 1));
+  if (src instanceof OwlDecal && part.edgeColor !== undefined) {
+    // Per-vertex colour: the part colour in the middle of the patch, fading to the edge colour toward the outline (no colour border). Working-space colours.
+    const centre = new Color(part.color);
+    const edge = new Color(part.edgeColor);
+    const rgb = new Float32Array(src.vertexCount * 3);
+    const c = new Color();
+    for (let v = 0; v < src.vertexCount; v++) {
+      c.copy(edge).lerp(centre, src.fade[v]!);
+      rgb[v * 3] = c.r;
+      rgb[v * 3 + 1] = c.g;
+      rgb[v * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new BufferAttribute(rgb, 3));
+  }
   g.computeBoundingSphere();
   owlSource.set(g, src);
   return g;
@@ -162,6 +178,7 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'decal':
     case 'wing':
     case 'loft':
+    case 'plume':
       return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
@@ -333,17 +350,24 @@ function buildCreature(
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.color),
+      color: new Color(part.edgeColor === undefined ? part.color : '#ffffff'), // owl decals with an edge colour take their colour from the vertices
+      vertexColors: part.edgeColor !== undefined,
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,
       opacity: part.opacity,
       side: isRipple || part.name === 'snout-inner' ? DoubleSide : FrontSide, // the mouth's inner wall is seen from inside the open tube
       depthWrite: !isRipple,
-      polygonOffset: part.name === 'belly-patch', // the patch lies a hair above the body surface; keep it in front at any depth precision
+      polygonOffset: part.name === 'belly-patch', // the patch lies a hair above the body surface; keep it in front at any depth precision // the patch lies a hair above the body surface; keep it in front at any depth precision
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    if (part.kind === 'decal') {
+      // Owl decals (the face plane, eye layers) lie a hair above the surface, which is tessellated: keep them in front.
+      material.polygonOffset = true;
+      material.polygonOffsetFactor = -2;
+      material.polygonOffsetUnits = -2;
+    }
     geometries.push(geometry);
     materials.push(material);
     const mesh = new Mesh(geometry, material);

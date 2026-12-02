@@ -6,7 +6,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, owlBeakShade, headShade, lightPartTone, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
-  OWL_BEAK_84, OWL_DISC_84, OWL_NECK, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_WING, OwlWing, owlLoftSpecOf, OWL_EYE_84, OWL_DECAL_DEFAULT, owlDecalCentre, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlDecal, OwlSpine, OwlSurface, owlBodyRange, owlDecalSpecOf, owlEggField, owlHalf,
+  OWL_BEAK_84, OWL_FACE, OWL_PROFILE, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OwlWing, OwlPlume, owlDecalCentre, owlLoftSpecOf, owlFaceHeight, owlChestZ, owlRingPoint, OWL_EYE_84, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlDecal, OwlSpine, OwlSurface, owlBodyRange, owlDecalSpecOf, owlEggField, owlHalf,
   owlMapY, owlNeckFactor, owlNeutralHalf, owlShapeOf, owlSpineFacts, owlTuft, type OwlShape,
 } from './owl-body.ts';
 
@@ -71,7 +71,7 @@ test('owl is one continuous surface: no neck, no separate head, face discs and e
   for (const gone of ['head', 'neck', 'chest-feather-0']) assert.ok(!names.includes(gone), gone);
   assert.equal(part(s.parts, 'body').kind, 'surface');
   assert.equal(s.parts.filter((p) => p.kind === 'surface').length, 1);
-  for (const n of ['facial-disc-left', 'facial-disc-right', 'facial-disc-bridge', 'ear-tuft-left-0', 'ear-tuft-right-1', 'beak']) assert.ok(names.includes(n), n);
+  for (const n of ['face', 'ear-tuft-left-0', 'ear-tuft-right-1', 'beak']) assert.ok(names.includes(n), n);
 });
 
 test('owl colours are app-derived only (palettes, wilt rule, the owl iris constant); none of the #84 demo colours', () => {
@@ -79,11 +79,10 @@ test('owl colours are app-derived only (palettes, wilt rule, the owl iris consta
   const f = buildScene(m, 'fresh').parts;
   const w = buildScene(m, 'stale').parts;
   assert.equal(part(f, 'body').color, m.palettes.body.primary);
-  assert.equal(part(f, 'facial-disc-left').color, lightPartTone(m.palettes.head.primary));
-  assert.equal(part(f, 'ear-tuft-left-0').color, headShade(m.palettes.head.primary));
-  assert.equal(part(f, 'ear-tuft-left-1').color, m.palettes.head.primary);
+  assert.equal(part(f, 'face').color, lightPartTone(m.palettes.head.primary));
+  assert.notEqual(part(f, 'ear-tuft-left-0').color, headShade(m.palettes.head.primary), 'the plumes blend the head tone into the surface colour');
   assert.equal(part(f, 'eye-iris-left').color, OWL_IRIS_COLOR);
-  for (const n of ['body', 'facial-disc-left', 'ear-tuft-left-0', 'eye-iris-left', 'beak']) assert.equal(part(w, n).color, wiltColor(part(f, n).color), n);
+  for (const n of ['body', 'face', 'eye-iris-left', 'beak']) assert.equal(part(w, n).color, wiltColor(part(f, n).color), n);
   const demo = ['#a4693f', '#5a3a2c', '#d29a5e', '#e2c396', '#ecd3a8', '#5b4033', '#ee7d1a', '#6d655c'];
   for (const p of [...f, ...w]) assert.ok(!demo.includes(p.color), `${p.name} ${p.color}`);
 });
@@ -112,7 +111,7 @@ test('owl posture lean: the spine leans, the head is translated and not turned, 
   assert.equal(b.cy[0], a.cy[0]);
   assert.ok(b.pivot()[0] < -0.05, 'positive tilt moves the head toward -x like the old body rotation');
   assert.equal(b.phi[b.n - 1], 0, 'head upright');
-  for (let i = 0; i + 1 < b.n; i++) near(Math.hypot(b.cx[i + 1]! - b.cx[i]!, b.cy[i + 1]! - b.cy[i]!, b.cz[i + 1]! - b.cz[i]!), b.wy[i + 1]! - b.wy[i]!, 1e-12);
+  for (let i = 0; i + 1 < b.n; i++) near(Math.hypot(b.cx[i + 1]! - b.cx[i]!, b.cy[i + 1]! - b.cy[i]!, b.cz[i + 1]! - b.dz[i + 1]! - (b.cz[i]! - b.dz[i]!)), b.wy[i + 1]! - b.wy[i]!, 1e-12); // the chest's forward offset is added on top of the arc
   const mirror = lean(-12);
   near(mirror.pivot()[0], -b.pivot()[0], 1e-12);
   assert.ok(b.phi.some((v) => Math.abs(v - (12 * Math.PI) / 180) < 1e-9), 'full lean reached on the body');
@@ -142,7 +141,7 @@ test('owl droop: the species droop is one smooth forward bend of the spine into 
     near(sp.cy[i]! - p[1], dy * Math.cos(th), 1e-12);
     near(sp.cz[i]! - p[2], dy * Math.sin(th), 1e-12);
   }
-  for (let i = 0; i + 1 < sp.n; i++) near(Math.hypot(sp.cx[i + 1]! - sp.cx[i]!, sp.cy[i + 1]! - sp.cy[i]!, sp.cz[i + 1]! - sp.cz[i]!), sp.wy[i + 1]! - sp.wy[i]!, 1e-12);
+  for (let i = 0; i + 1 < sp.n; i++) near(Math.hypot(sp.cx[i + 1]! - sp.cx[i]!, sp.cy[i + 1]! - sp.cy[i]!, sp.cz[i + 1]! - sp.dz[i + 1]! - (sp.cz[i]! - sp.dz[i]!)), sp.wy[i + 1]! - sp.wy[i]!, 1e-12);
   assert.equal(w.headGroup.tilt, w.wilt?.headTilt);
   assert.deepEqual(w.headGroup.pivot.map((v) => Math.round(v * 1e4)), owlSpineFacts(owlShapeOf({ ...ownShape(m, true) }), th).pivot.map((v) => Math.round(v * 1e4)));
 });
@@ -214,7 +213,7 @@ test('owl surface is a closed, consistently oriented, outward-facing mesh in res
 // Distance to the polished surface: the #84 zero level set with the waist applied (x and z scaled by owlNeckFactor(y)), by |g| / |grad g|.
 function polished(x: number, y: number, z: number): number {
   const f = owlNeckFactor(y);
-  return owlEggField(x / f, y, z / f);
+  return owlEggField(x / f, y, (z - owlChestZ(y)) / f); // s = 1: the chest sits forward by owlChestZ
 }
 function fieldDistance(x: number, y: number, z: number): number {
   const e = 1e-4;
@@ -237,11 +236,11 @@ const restError = (rings: number, sides: number): { max: number; vertices: numbe
   return { max: max / OWL_TUFT_TIP_TOP, vertices: s.vertexCount, triangles: s.triangleCount };
 };
 
-test('owl tessellation: 24 rings x 30 sides = 662 vertices, 1320 triangles; rest error to the #84 field with the waist within 0.3% of the height; a coarse mesh fails', () => {
-  assert.deepEqual(OWL_TESSELLATION, { rings: 24, sides: 30 });
+test('owl tessellation: 28 rings x 30 sides = 782 vertices, 1560 triangles; rest error to the #84 field with the waist within 0.3% of the height; a coarse mesh fails', () => {
+  assert.deepEqual(OWL_TESSELLATION, { rings: 28, sides: 30 });
   const r = restError(OWL_TESSELLATION.rings, OWL_TESSELLATION.sides);
-  assert.equal(r.vertices, 662);
-  assert.equal(r.triangles, 1320);
+  assert.equal(r.vertices, 782);
+  assert.equal(r.triangles, 1560);
   assert.ok(r.max <= 0.003, `max error ${(r.max * 100).toFixed(3)}% of the height`);
   assert.ok(restError(16, 20).max > 0.005, 'the budget is not trivially met');
 });
@@ -328,224 +327,253 @@ test('owl description is pure: JSON round trip, deterministic, no time or speed 
   }
 });
 
-// ---- polish round 1 (critique: tufts, neck, beak, wings, face disc) ----
-const windy = (): CreatureModel => owl({ windSpeedKmh: 90 });
 
-test('polish tufts: short, rounded, feather-like plumes, not horns (outer tip radius >= 0.18, near upright, inner plume shorter and in front)', () => {
-  const o = owlTuft(0);
-  const i = owlTuft(1);
-  const tip = (t: ReturnType<typeof owlTuft>): { y: number; r: number } => ({ y: t.points[t.points.length - 1]![1], r: t.radius[t.radius.length - 1]! });
-  assert.ok(tip(o).r >= 0.18, 'a round tip, not a point');
-  assert.ok(tip(o).y + tip(o).r <= 2.85 && tip(o).y + tip(o).r < OWL_TUFT_TIP_TOP - 0.15, 'shorter than the #84 tuft (3.02)');
-  assert.ok(tip(i).y + tip(i).r < tip(o).y + tip(o).r, 'the inner plume is shorter');
-  const a = o.points[0]!;
-  const b = o.points[o.points.length - 1]!;
-  const lean = (Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI;
-  assert.ok(lean > 15 && lean < 35, `outward lean ${lean}`); // #84: about 46
-  assert.ok(i.points[0]![2] > o.points[0]![2] + 0.1, 'the inner plume is in front of the outer one');
-  const minR = Math.min(...o.radius.slice(Math.floor(o.radius.length / 2)));
-  assert.ok(minR >= 0.18, 'no taper to a point along the outer half');
-  const s = buildScene(owl(), 'fresh');
-  assert.equal(s.framing.height, buildScene({ ...owl(), aura: null }, 'fresh').framing.height);
-  for (const n of ['ear-tuft-tip-left-0', 'ear-tuft-tip-right-0', 'ear-tuft-tip-left-1', 'ear-tuft-tip-right-1', 'ear-tuft-root-left-0']) assert.equal(part(s.parts, n).kind, 'sphere', n);
-});
+// ---- structure round (perched raptor): measured proportions, one face plane, closed plumes, wing-to-tail continuity ----
+const sIn = OWL_SCALE;
+const SH = owlShapeOf({ s: sIn });
+const HB = owlBodyRange()[1] * sIn; // body height without tufts, neutral posture
+const widthAt = (f: number): number => owlHalf(SH, (f * HB) / sIn)[0] * sIn;
+const frontAt = (f: number): number => (owlHalf(SH, (f * HB) / sIn)[1] + owlChestZ((f * HB) / sIn)) * sIn;
+const backAt = (f: number): number => (-owlHalf(SH, (f * HB) / sIn)[1] + owlChestZ((f * HB) / sIn)) * sIn;
+const scan = (a: number, b: number, fn: (f: number) => number, sign = 1): number => {
+  let r = -Infinity;
+  for (let f = a; f <= b + 1e-9; f += 0.005) r = Math.max(r, sign * fn(f));
+  return sign * r;
+};
+const structModel = (): CreatureModel => ({ ...owl({ windSpeedKmh: 40 }), bulk: 1, posture: 'neutral', postureTiltDeg: 0 });
+// dense world-space vertices of every loft part (wings and tail), on the real spec at a finer tessellation
+const loftPoints = (sc: ReturnType<typeof buildScene>, names: (n: string) => boolean): number[][] => {
+  const out: number[][] = [];
+  for (const p of sc.parts.filter((q) => (q.kind === 'wing' || q.kind === 'loft') && names(q.name))) {
+    const w = new OwlWing(owlShapeOf(p.params), p.scale[0], p.params.side ?? 1, { ...owlLoftSpecOf(p.params), rows: 120, cols: 41 });
+    for (let i = 0; i < w.positions.length; i += 3) out.push([w.positions[i]! * p.scale[0], w.positions[i + 1]! * p.scale[0], w.positions[i + 2]! * p.scale[0]]);
+  }
+  return out;
+};
 
-test('polish neck: a shallow waist between head and trunk (8% radius dip, smooth, no ring), applied to the surface, decals and wings alike', () => {
-  const sh = NEUTRAL;
-  const w = (y: number): number => owlHalf(sh, y)[0] / owlNeutralHalf(y)[0];
-  near(w(OWL_NECK.y), 1 - OWL_NECK.depth + OWL_NECK.shoulder * Math.exp(-0.5 * ((OWL_NECK.y - OWL_NECK.shoulderY) / OWL_NECK.shoulderSigma) ** 2), 1e-9);
-  assert.ok(w(OWL_NECK.y) < 0.95 && w(OWL_NECK.y) > 0.88, 'subtle: 5 to 12% narrower than the #84 section');
-  assert.ok(w(0.3) > 0.999 && w(2.2) > 0.999, 'bottom and crown are the #84 shape');
-  // A real contour break: the width has a local minimum at the waist with the head above and the shoulder below both wider.
-  const ys = Array.from({ length: 200 }, (_, k) => 1.0 + k * 0.005);
-  const widths = ys.map((y) => owlHalf(sh, y)[0]);
-  const iMin = widths.indexOf(Math.min(...widths.slice(40, 120)));
-  assert.ok(iMin > 40 && iMin < 120, 'the minimum is inside the range');
-  assert.ok(widths[iMin - 40]! > widths[iMin]! * 1.025 && Math.max(...widths.slice(iMin)) > widths[iMin]! * 1.02, 'wider below and above');
-  // smooth: no jump between neighbouring heights
-  for (let k = 1; k < widths.length; k++) assert.ok(Math.abs(widths[k]! - widths[k - 1]!) < 0.012, 'no step');
-  const s = new OwlSpine(sh);
-  const iw = s.uy.findIndex((v) => v >= OWL_NECK.y);
-  near(s.rx[iw]! / owlNeutralHalf(s.uy[iw]!)[0], owlNeckFactor(s.uy[iw]!), 1e-12); // s = 1 here
-});
-
-test('round 2 beak: a hooked, narrowed tube sunk into the face, running forward and curving down to a rounded tip; darkest head shade', () => {
-  const m = owl();
-  const s = buildScene(m, 'fresh');
-  const b = part(s.parts, 'beak');
-  const tip = part(s.parts, 'beak-tip');
-  assert.equal(b.kind, 'tube');
-  assert.equal(b.color, owlBeakShade(m.palettes.head.primary));
-  assert.equal(tip.color, b.color);
-  assert.ok(b.scale[0] < 0.9 && b.scale[1] === 1 && b.scale[2] === 1, 'narrowed sideways');
-  const pts = b.points!;
-  const first = pts[0]!;
-  const last = pts[pts.length - 1]!;
-  const [, hz] = owlHalf(owlShapeOf({ s: OWL_SCALE }), OWL_BEAK_84.y);
-  assert.ok(first[2] < hz * OWL_SCALE, 'the root is sunk into the face');
-  assert.ok(last[2] - hz * OWL_SCALE > 0.2 * OWL_SCALE, 'the tip stands out of the face');
-  assert.ok(last[1] < first[1] - 0.15 * OWL_SCALE, 'the bill curves down');
-  const dz = pts.map((q, i) => (i ? q[2] - pts[i - 1]![2] : 0));
-  const dy = pts.map((q, i) => (i ? q[1] - pts[i - 1]![1] : 0));
-  assert.ok(dz[1]! > Math.abs(dy[1]!) && Math.abs(dy[dy.length - 1]!) > dz[dz.length - 1]!, 'forward at the root, falling at the tip (a hook)');
-  const prof = b.radiusProfile!;
-  for (let i = 1; i < prof.length; i++) assert.ok(prof[i]!.radius <= prof[i - 1]!.radius + 1e-9, 'tapers');
-  assert.ok(prof[0]!.radius > 0.12 * OWL_SCALE && prof[prof.length - 1]!.radius < 0.05 * OWL_SCALE);
-  assert.deepEqual(tip.position, last);
-  const lum = (hex: string): number => {
-    const n = parseInt(hex.slice(1), 16);
-    return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+test('structure front: head 0.80 of the chest or less, waist about half the chest, a slight neck dip, a shoulder gain from the folded wings', () => {
+  const chest = scan(0.3, 0.55, widthAt);
+  const head = scan(0.62, 0.95, widthAt);
+  let neck = Infinity;
+  for (let f = 0.5; f <= 0.64; f += 0.005) neck = Math.min(neck, widthAt(f));
+  const dip = 1 - neck / scan(0.6, 0.9, widthAt);
+  const waist = widthAt(0.12) / chest;
+  const wings = loftPoints(buildScene(structModel(), 'fresh'), () => true);
+  const silhouette = (f: number): number => {
+    let r = widthAt(f);
+    for (const q of wings) if (Math.abs(q[1]! / HB - f) < 0.01) r = Math.max(r, Math.abs(q[0]!));
+    return r;
   };
-  assert.ok(lum(part(s.parts, 'facial-disc-left').color) - lum(b.color) > 0.3, 'readable against the disc');
-  assert.equal(OWL_BEAK_84.off < 0, true);
+  const gain = scan(0.35, 0.5, silhouette) / scan(0.35, 0.5, widthAt) - 1;
+  console.log(`# front: head/chest ${(head / chest).toFixed(3)} waist/chest ${waist.toFixed(3)} neck dip ${(dip * 100).toFixed(1)}% shoulder gain ${(gain * 100).toFixed(1)}%`);
+  assert.ok(head / chest <= 0.8, `head ${head / chest}`);
+  assert.ok(waist <= 0.62 && waist >= 0.35, `waist ${waist}`);
+  assert.ok(dip >= 0.03 && dip <= 0.06, `dip ${dip}`);
+  assert.ok(gain >= 0.06 && gain <= 0.1, `gain ${gain}`);
 });
 
-test('round 2 eyes: a brow (upper lid) in the head shade over each eye, under the wilted lid, never part of the eye blink', () => {
-  for (const h of ['fresh', 'stale'] as HealthState[]) {
-    const sc = buildScene(owl(), h);
-    for (const nm of ['left', 'right']) {
-      const brow = part(sc.parts, `brow-${nm}`);
-      const eye = part(sc.parts, `eye-${nm}`);
-      assert.equal(brow.color, h === 'fresh' ? headShade(owl().palettes.head.primary) : wiltColor(headShade(owl().palettes.head.primary)));
-      assert.equal(brow.params.bcy, undefined, 'the brow stays when the eye blinks');
-      assert.ok(brow.params.base! > eye.params.base!, 'above the eye layers');
-      if (h === 'stale') assert.ok(part(sc.parts, `lid-${nm}`).params.base! > brow.params.base! + brow.params.lift!, 'the wilted lid covers the brow');
-      assert.ok(!brow.name.startsWith('eye'));
+test('structure side: the chest leans forward of the head, the back stays near upright, the wings run into a tail behind the back line, the beak is a wedge out of the face', () => {
+  const sc = buildScene(structModel(), 'fresh');
+  const overhang = (scan(0.3, 0.55, frontAt) - scan(0.62, 0.9, frontAt)) / HB;
+  const pts: [number, number][] = [];
+  for (let f = 0.25; f <= 0.85; f += 0.03) pts.push([f, backAt(f)]);
+  const n = pts.length;
+  const sx = pts.reduce((a, q) => a + q[0], 0);
+  const sy = pts.reduce((a, q) => a + q[1], 0);
+  const sxx = pts.reduce((a, q) => a + q[0] ** 2, 0);
+  const sxy = pts.reduce((a, q) => a + q[0] * q[1], 0);
+  const lean = (Math.atan((n * sxy - sx * sy) / (n * sxx - sx * sx) / HB) * 180) / Math.PI;
+  const backLine = scan(0.15, 0.6, backAt, -1);
+  const tail = loftPoints(sc, () => true);
+  const tailMin = Math.min(...tail.map((q) => q[2]!));
+  const behind = (backLine - tailMin) / HB;
+  const beak = part(sc.parts, 'beak');
+  const bp = beak.points!;
+  const pivot = sc.headGroup.pivot;
+  const tipY = bp[bp.length - 1]![1] + pivot[1];
+  const tipZ = bp[bp.length - 1]![2] + pivot[2];
+  const faceFront = frontAt((OWL_BEAK_84.y * sIn) / HB);
+  const fwd = (tipZ - faceFront) / HB;
+  const drop = (bp[0]![1] - bp[bp.length - 1]![1]) / HB;
+  const belowEye = (OWL_EYE_84.y * sIn - tipY) / HB;
+  console.log(`# side: chest overhang ${overhang.toFixed(3)}H back lean ${lean.toFixed(1)}deg tail behind back line ${behind.toFixed(3)}H beak forward ${fwd.toFixed(3)}H drop ${drop.toFixed(3)}H tip below eye line ${belowEye.toFixed(3)}H`);
+  assert.ok(overhang >= 0.12, `overhang ${overhang}`);
+  assert.ok(Math.abs(lean) <= 8, `lean ${lean}`);
+  assert.ok(behind >= 0.2, `tail ${behind}`);
+  assert.ok(fwd >= 0.07 && drop >= 0.04 && belowEye >= 0.04, `beak ${fwd} ${drop} ${belowEye}`);
+});
+
+test('structure diagonal (35 degrees): the wing tapers to the tail, hugs the flank, and adds no contour concavity; the body alone is convex there', () => {
+  const sc = buildScene(structModel(), 'fresh');
+  // taper: the width of the mantle at 90% of its length against its widest row
+  const mantle = part(sc.parts, 'wing-right-0');
+  const sp = owlLoftSpecOf(mantle.params);
+  const w = new OwlWing(owlShapeOf(mantle.params), mantle.scale[0], 1, sp);
+  const widths: number[] = [];
+  for (let r = 0; r < sp.rows; r++) {
+    const a = r * sp.cols * 3;
+    const b = (r * sp.cols + sp.cols - 1) * 3;
+    widths.push(Math.hypot(...[0, 1, 2].map((i) => (w.positions[a + i]! - w.positions[b + i]!) * mantle.scale[0])));
+  }
+  const taper = widths[Math.round(0.9 * (sp.rows - 1))]! / Math.max(...widths);
+  // offset of the wing from the body surface where it lies on the flank (y / H above 0.3)
+  const wingPts = loftPoints(sc, (n) => n.startsWith('wing-'));
+  const off = (q: number[]): number => {
+    const y = q[1]! / sIn;
+    const [hx, hz] = owlHalf(SH, y);
+    const r = Math.hypot(q[0]! / sIn / hx, (q[2]! / sIn - owlChestZ(y)) / hz);
+    return Math.max(0, r - 1) * Math.min(hx, hz) * sIn;
+  };
+  const offset = Math.max(...wingPts.filter((q) => q[1]! / HB > 0.3).map(off)) / HB;
+  // contour concavity at 35 degrees: body analytic, wings and tail dense, band 0.15..0.5 and 0.7..0.95 of H
+  const yaw = (35 * Math.PI) / 180;
+  const all = loftPoints(sc, () => true);
+  const bodyEdge = (f: number): number => {
+    const y = (f * HB) / sIn;
+    const [a, b] = owlHalf(SH, y);
+    let r = -Infinity;
+    for (let t = 0; t < 720; t++) {
+      const ps = (t / 720) * 2 * Math.PI;
+      r = Math.max(r, (a * Math.cos(ps) * Math.cos(yaw) + (b * Math.sin(ps) + owlChestZ(y)) * Math.sin(yaw)) * sIn);
     }
-  }
+    return r / HB;
+  };
+  const withEdge = (f: number): number => {
+    let r = bodyEdge(f);
+    for (const q of all) if (Math.abs(q[1]! / HB - f) < 0.004) r = Math.max(r, (q[0]! * Math.cos(yaw) + q[2]! * Math.sin(yaw)) / HB);
+    return r;
+  };
+  const concavity = (fn: (f: number) => number, lo: number, hi: number): number => {
+    const e: [number, number][] = [];
+    for (let f = lo; f <= hi + 1e-9; f += 0.005) e.push([f, fn(f)]);
+    const hull: [number, number][] = [];
+    for (const p of e) {
+      while (hull.length >= 2) {
+        const a = hull[hull.length - 2]!;
+        const b = hull[hull.length - 1]!;
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0) hull.pop();
+        else break;
+      }
+      hull.push(p);
+    }
+    const at = (f: number): number => {
+      for (let i = 1; i < hull.length; i++) if (f <= hull[i]![0]) return hull[i - 1]![1] + ((hull[i]![1] - hull[i - 1]![1]) * (f - hull[i - 1]![0])) / (hull[i]![0] - hull[i - 1]![0] || 1);
+      return hull[hull.length - 1]![1];
+    };
+    return Math.max(...e.map(([f, x]) => at(f) - x));
+  };
+  const added = Math.max(concavity(withEdge, 0.15, 0.5), concavity(withEdge, 0.7, 0.95)) - Math.max(concavity(bodyEdge, 0.15, 0.5), concavity(bodyEdge, 0.7, 0.95));
+  console.log(`# diagonal: wing tip/shoulder width ${taper.toFixed(3)} wing offset ${offset.toFixed(3)}H added contour concavity ${added.toFixed(3)}H (body alone ${concavity(bodyEdge, 0.15, 0.5).toFixed(3)}H)`);
+  assert.ok(taper <= 0.25, `taper ${taper}`);
+  assert.ok(offset <= 0.06, `offset ${offset}`);
+  assert.ok(concavity(bodyEdge, 0.15, 0.5) < 0.005, 'the body alone is convex');
+  assert.ok(added <= 0.02, `added ${added}`);
 });
 
-test('polish face disc: a dished, layered disc (floor on the surface, raised rim, dark ruff ring under it); the eye stack sits clear of the rim', () => {
-  const s = buildScene(owl(), 'fresh');
-  const m = owl();
-  for (const nm of ['left', 'right']) {
-    const ruff = part(s.parts, `facial-disc-ruff-${nm}`);
-    const disc = part(s.parts, `facial-disc-${nm}`);
-    assert.equal(disc.params.dish, 1);
-    assert.equal(ruff.color, headShade(m.palettes.head.primary));
-    assert.ok(ruff.params.rx! > disc.params.rx! * 1.05 && ruff.params.ry! > disc.params.ry! * 1.05, 'the ruff is wider');
-    assert.ok(s.parts.indexOf(ruff) < s.parts.indexOf(disc), 'drawn under the disc');
-  }
-  // Heights above the true surface, measured on the mesh (unit space)
-  const spec = owlDecalSpecOf(part(s.parts, 'facial-disc-right').params);
-  const d = new OwlDecal(owlShapeOf({ s: OWL_SCALE }), spec);
-  const c = owlDecalCentre(owlShapeOf({ s: OWL_SCALE }), spec);
-  const pivotY = owlMapY(owlShapeOf({ s: OWL_SCALE }), OWL_YB);
-  const h: { x: number; y: number; d: number }[] = [];
-  for (let v = 0; v < d.vertexCount; v++) {
-    const x = (d.positions[v * 3]! + c[0]) / OWL_SCALE;
-    const y = (d.positions[v * 3 + 1]! + c[1] + pivotY) / OWL_SCALE;
-    const z = (d.positions[v * 3 + 2]! + c[2]) / OWL_SCALE;
-    h.push({ x, y, d: fieldDistance(x, y, z) });
-  }
-  near(h[0]!.d, spec.base, 0.003, 'floor');
-  const peak = Math.max(...h.map((q) => q.d));
-  assert.ok(peak > spec.base + 0.8 * spec.lift && peak < spec.base + 1.1 * spec.lift, `rim peak ${peak}`);
-  assert.ok(peak > 8 * h[0]!.d, 'concave: the rim stands well above the floor');
-  const outline = h.slice(-spec.segs);
-  assert.ok(Math.max(...outline.map((q) => q.d)) < spec.base + 0.003, 'the outline returns to the surface (no stick-on edge)');
-  const eyeBase = Math.min(...['eye-right', 'eye-iris-right', 'eye-pupil-right'].map((n) => part(s.parts, n).params.base!));
-  const inEye = h.filter((q) => Math.hypot(q.x - OWL_EYE_84.x, q.y - OWL_EYE_84.y) < OWL_EYE_84.r * 1.12);
-  assert.ok(Math.max(...inEye.map((q) => q.d)) < eyeBase - 0.005, 'the eye stack clears the dish');
-  // lit by its own slope: some normals of the dished disc differ from the convex patch normal by more than 3 degrees
-  const flat = new OwlDecal(owlShapeOf({ s: OWL_SCALE }), { ...spec, dish: 0 });
-  let tilted = 0;
-  for (let v = 0; v < d.vertexCount; v++) {
-    const dot = d.normals[v * 3]! * flat.normals[v * 3]! + d.normals[v * 3 + 1]! * flat.normals[v * 3 + 1]! + d.normals[v * 3 + 2]! * flat.normals[v * 3 + 2]!;
-    if (dot < Math.cos(0.05)) tilted++;
-    near(Math.hypot(d.normals[v * 3]!, d.normals[v * 3 + 1]!, d.normals[v * 3 + 2]!), 1, 1e-5);
-  }
-  assert.ok(tilted > d.vertexCount / 4, `${tilted} tilted normals`);
-  assert.equal(OWL_DECAL_DEFAULT.dish, 0, 'other decals (eyes, bridge) stay convex patches');
-});
-
-test('round 2 wings, bib, ruff, tail and feet: always built for the owl, on the spine, stepped, close to the body, grounded', () => {
-  for (const wind of [5, 90]) {
+test('structure parts: wings, tail and feet for every limb type and health; no ruff, bib, brow, disc rim or cap spheres; wing tones are low contrast', () => {
+  for (const wind of [5, 40, 90]) {
     const m = owl({ windSpeedKmh: wind });
     for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
       const sc = buildScene(m, h);
       const names = sc.parts.map((p) => p.name);
-      const wings = sc.parts.filter((p) => p.kind === 'wing');
-      assert.deepEqual(wings.map((p) => p.name), ['left', 'right'].flatMap((n) => [0, 1, 2].map((t) => `wing-${n}-${t}`)));
-      assert.ok(!sc.parts.some((p) => /^(wing|sail|leg|foot)-\d+$/.test(p.name)), 'no generic limbs');
-      const acc = h === 'fresh' ? m.palettes.body.accent : wiltColor(m.palettes.body.accent);
-      assert.equal(part(sc.parts, 'wing-left-1').color, acc);
-      assert.notEqual(part(sc.parts, 'wing-left-0').color, part(sc.parts, 'wing-left-2').color, 'selective tones');
-      for (const w of wings) assert.equal(w.group, undefined);
-      for (const n of ['chest-bib', 'throat-ruff']) assert.equal(part(sc.parts, n).kind, 'loft', n);
-      assert.equal(part(sc.parts, 'throat-ruff').color, h === 'fresh' ? m.palettes.body.primary : wiltColor(m.palettes.body.primary));
-      assert.equal(names.filter((n) => n.startsWith('tail-feather-')).length, 5);
+      assert.deepEqual(sc.parts.filter((p) => p.kind === 'wing').map((p) => p.name), ['wing-left-0', 'wing-left-1', 'wing-right-0', 'wing-right-1']);
+      assert.equal(part(sc.parts, 'tail').kind, 'loft');
       assert.equal(names.filter((n) => n.startsWith('toe-')).length, 6);
+      for (const gone of ['chest-bib', 'throat-ruff', 'facial-disc-bridge', 'brow-left', 'facial-disc-left', 'facial-disc-ruff-left', 'beak-tip']) assert.ok(!names.includes(gone), gone);
+      assert.ok(!names.some((n) => /^ear-tuft-(tip|root)-/.test(n) || /^tail-feather-/.test(n)), 'no balls on the tufts, no spike feathers');
+      assert.ok(!sc.parts.some((p) => /^(wing|sail|leg|foot)-\d+$/.test(p.name)), 'no generic limbs');
       assert.deepEqual(buildScene(m, h), sc);
-      // toes rest on the ground; the tail is short, behind the body and pointing down and back
       for (const t of sc.parts.filter((p) => p.name.startsWith('toe-'))) near(t.position[1] - t.params.radius! * t.scale[1], 0, 1e-3, 'toe on the ground');
-      const centre = part(sc.parts, 'tail-feather-2');
-      assert.ok(centre.position[2] < -0.5 && centre.params.radius! * 2 < 0.7 * OWL_SCALE);
-      assert.ok(centre.rotation[0] < 0, 'pitched down');
+      const lum = (hex: string): number => {
+        const n = parseInt(hex.slice(1), 16);
+        return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+      };
+      assert.ok(Math.abs(lum(part(sc.parts, 'wing-left-0').color) - lum(part(sc.parts, 'wing-left-1').color)) <= 0.12, 'wing tones stay close');
     }
   }
-  const sh = owlShapeOf({ s: OWL_SCALE });
-  const sc = buildScene(owl({ windSpeedKmh: 90 }), 'fresh');
-  // stepped tiers: each is shorter and narrower than the one under it and rests on it (its edge is lifted)
-  const spec = (n: string) => owlLoftSpecOf(part(sc.parts, n).params);
-  for (const side of ['left', 'right']) {
-    const [a, b, c] = [0, 1, 2].map((t) => spec(`wing-${side}-${t}`));
-    assert.ok(a!.bottom < b!.bottom && b!.bottom < c!.bottom, 'lower edges step up');
-    assert.ok(a!.half > b!.half && b!.half > c!.half, 'narrower toward the shoulder');
-    assert.ok(a!.lift < b!.lift && b!.lift < c!.lift);
-    assert.ok(c!.lift + c!.thick < 0.2, 'the folded wing stays close to the body');
-  }
-  for (const side of [-1, 1]) {
-    for (const t of [0, 1, 2]) {
-      const w = new OwlWing(sh, 1, side, spec(`wing-${side < 0 ? 'left' : 'right'}-${t}`));
-      const P = w.positions;
-      for (const v of P) assert.ok(Number.isFinite(v));
-      const R = w.spec.rows;
-      const C = w.spec.cols;
-      let proud = 0;
-      let rowSpanMax = 0;
-      let rowSpanTop = 0;
-      let rowSpanTip = Infinity;
-      for (let r = 0; r < R; r++) {
-        let lo = Infinity;
-        let hi = -Infinity;
-        for (let c = 0; c < C; c++) {
-          const k = (r * C + c) * 3;
-          assert.ok(P[k]! * side > -0.1, 'on its own side');
-          proud = Math.max(proud, fieldDistance(P[k]! / OWL_SCALE, P[k + 1]! / OWL_SCALE, P[k + 2]! / OWL_SCALE));
-          lo = Math.min(lo, P[k + 2]!);
-          hi = Math.max(hi, P[k + 2]!);
-        }
-        rowSpanMax = Math.max(rowSpanMax, hi - lo);
-        if (r === 2) rowSpanTop = hi - lo;
-        if (r === R - 3) rowSpanTip = hi - lo;
-      }
-      assert.ok(proud < 0.2 && proud > 0.03, `tier ${t} stands ${proud} off the body`);
-      assert.ok(rowSpanTop > rowSpanTip, 'tapers toward the tip');
-      if (t === 0) assert.ok(rowSpanMax > 0.7, 'the base sheet is broad');
-      let bad = 0;
-      for (let v = 0; v < w.vertexCount; v++) {
-        assert.ok(Math.abs(Math.hypot(w.normals[v * 3]!, w.normals[v * 3 + 1]!, w.normals[v * 3 + 2]!) - 1) < 1e-5);
-        if (w.normals[v * 3]! * P[v * 3]! + w.normals[v * 3 + 2]! * P[v * 3 + 2]! < -0.02 && Math.hypot(P[v * 3]!, P[v * 3 + 2]!) > 0.2) bad++;
-      }
-      assert.ok(bad <= 2 * C, `${bad} inward normals`);
-      const rest = Float32Array.from(P);
-      w.update(0.25);
-      assert.equal(w.positions, P);
-      assert.ok(P.some((v, k) => Math.abs(v - rest[k]!) > 1e-4));
-      w.update(0);
-      assert.deepEqual(Array.from(P), Array.from(rest));
-    }
-  }
-  // weather: the lofts follow the belly width
-  const fat = new OwlWing({ ...sh, fullness: 1.2 }, 1, 1);
-  const thin = new OwlWing({ ...sh, fullness: 0.9 }, 1, 1);
-  assert.ok(Math.max(...Array.from(fat.positions).filter((_, k) => k % 3 === 0)) > Math.max(...Array.from(thin.positions).filter((_, k) => k % 3 === 0)));
 });
 
-test('polish scope: other species are untouched (no owl kinds, no waist, same parts as the koala stack)', () => {
-  for (const [fam, genus] of [['Mammalia', 'Phascolarctos'], ['Syngnathidae', 'Hippocampus'], ['Octopodidae', 'Octopus'], ['Aves', 'Corvus'], ['Mammalia', 'Ursus']] as const) {
-    const kinds = new Set(buildScene({ ...windy(), headFamily: fam, genus }, 'fresh').parts.map((p) => p.kind));
-    assert.ok(!kinds.has('surface') && !kinds.has('decal') && !kinds.has('wing') && !kinds.has('loft'), genus);
+test('structure face: ONE plane, smooth heart outline, height eases to the surface at the rim, colour fades into the body colour, eyes lie on it', () => {
+  const m = owl();
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const sc = buildScene(m, h);
+    const face = part(sc.parts, 'face');
+    assert.equal(face.color, h === 'fresh' ? lightPartTone(m.palettes.head.primary) : wiltColor(lightPartTone(m.palettes.head.primary)));
+    assert.equal(face.edgeColor, h === 'fresh' ? m.palettes.body.primary : wiltColor(m.palettes.body.primary), 'fades into the surface colour: no colour border');
+    const spec = owlDecalSpecOf(face.params);
+    assert.ok(spec.heart > 0 && spec.faceFollow === 1 && spec.lobes === 0 && spec.dish === 0);
+    const d = new OwlDecal(owlShapeOf(face.params), spec);
+    const c = owlDecalCentre(owlShapeOf(face.params), spec);
+    const pivotY = owlMapY(owlShapeOf(face.params), OWL_YB);
+    const hts: number[] = [];
+    for (let v = 0; v < d.vertexCount; v++) hts.push(fieldDistance((d.positions[v * 3]! + c[0]) / sIn, (d.positions[v * 3 + 1]! + c[1] + pivotY) / sIn, (d.positions[v * 3 + 2]! + c[2]) / sIn));
+    assert.equal(d.fade[0], 1);
+    assert.ok(Math.max(...Array.from(d.fade).slice(-spec.segs)) < 1e-9, 'colour is the edge colour at the outline');
+    if (h !== 'fresh') continue; // the heights are measured against the neutral fresh surface; the wilted shape is squashed and widened
+    const outline = hts.slice(-spec.segs);
+    assert.ok(Math.max(...outline) <= OWL_FACE.base + 0.003, `rim height ${Math.max(...outline)}`);
+    assert.ok(Math.max(...hts) >= OWL_FACE.lift * 0.9, 'a plateau above the surface');
+    // no step: adjacent vertices (along rings and along radii) differ by at most 0.004 H
+    let step = 0;
+    for (let r = 1; r <= spec.rings; r++) {
+      for (let s = 0; s < spec.segs; s++) {
+        const v = 1 + (r - 1) * spec.segs + s;
+        step = Math.max(step, Math.abs(hts[v]! - hts[1 + (r - 1) * spec.segs + ((s + 1) % spec.segs)]!), Math.abs(hts[v]! - (r > 1 ? hts[v - spec.segs]! : hts[0]!)));
+      }
+    }
+    console.log(`# face (${h}): max adjacent height step ${((step * sIn) / HB).toFixed(4)}H, rim height ${Math.max(...outline).toFixed(4)}`);
+    assert.ok((step * sIn) / HB <= 0.004, `step ${step}`);
+    assert.equal(d.fade[0], 1);
+    assert.ok(Math.max(...Array.from(d.fade).slice(-spec.segs)) < 1e-9, 'colour is the edge colour at the outline');
+    for (const nm of ['left', 'right']) {
+      assert.equal(owlDecalSpecOf(part(sc.parts, `eye-iris-${nm}`).params).faceFollow, 1);
+      assert.equal(owlDecalSpecOf(part(sc.parts, `eye-${nm}`).params).faceFollow, 1);
+      assert.ok(part(sc.parts, `eye-${nm}`).edgeColor !== undefined, 'a soft halo, not a ring');
+      assert.ok(owlFaceHeight(OWL_EYE_84.x, OWL_EYE_84.y) > OWL_FACE.lift * 0.9, 'the eyes are on the plateau');
+    }
   }
+  assert.equal(owlFaceHeight(5, 5), OWL_FACE.base, 'far outside the outline the height is the rim height');
+});
+
+test('structure plumes: closed flat ribbons, short, near upright, round tips, no horn', () => {
+  const sc = buildScene(owl(), 'fresh');
+  const pivotY = sc.headGroup.pivot[1];
+  for (const side of ['left', 'right']) {
+    for (const k of [0, 1]) {
+      const p = part(sc.parts, `ear-tuft-${side}-${k}`);
+      assert.equal(p.kind, 'plume');
+      const pl = new OwlPlume(p.points! as [number, number, number][], p.radiusProfile!.map((e) => e.radius), p.params.flat!);
+      // closed: every edge is shared by exactly two triangles
+      const edges = new Map<string, number>();
+      for (let t = 0; t < pl.indices.length; t += 3) {
+        for (const [a, b] of [[0, 1], [1, 2], [2, 0]] as const) {
+          const i = pl.indices[t + a]!;
+          const j = pl.indices[t + b]!;
+          const key = i < j ? `${i}-${j}` : `${j}-${i}`;
+          edges.set(key, (edges.get(key) ?? 0) + 1);
+        }
+      }
+      assert.ok([...edges.values()].every((c) => c === 2), `${p.name} is closed`);
+      for (const v of pl.positions) assert.ok(Number.isFinite(v));
+      const pts = p.points!;
+      const lean = (Math.atan2(Math.abs(pts[pts.length - 1]![0] - pts[0]![0]), pts[pts.length - 1]![1] - pts[0]![1]) * 180) / Math.PI;
+      assert.ok(lean <= 20, `${p.name} leans ${lean}`);
+      assert.ok(p.radiusProfile![p.radiusProfile!.length - 1]!.radius >= 0.09 * sIn, 'a round tip, not a horn point');
+      let top = -Infinity;
+      for (let i = 1; i < pl.positions.length; i += 3) top = Math.max(top, pl.positions[i]! + pivotY);
+      assert.ok(top - HB <= 0.2 * 1.2 * HB * 0.6, `${p.name} rises ${(top - HB) / HB}H above the crown`);
+    }
+  }
+});
+
+test('structure profile: perched shape constants, the chest forward offset is 0 from the head-group ring up and the head is not moved', () => {
+  assert.equal(owlChestZ(OWL_YB), 0);
+  assert.equal(owlChestZ(2), 0);
+  assert.ok(owlChestZ(0.95) > 0.1, 'the chest sits forward');
+  assert.ok(OWL_PROFILE.baseTaper >= 0.2 && OWL_PROFILE.headShrink > 0);
+  const calm = buildScene(structModel(), 'fresh');
+  near(calm.headGroup.pivot[2], 0, 1e-9, 'rest pivot z');
+  const ring = owlRingPoint(SH, 0.25, Math.PI / 2);
+  assert.ok(ring[2] > 0, 'ring points include the forward offset');
+  assert.equal(calm.framing.height, 3.1616, 'framing keeps the reference tip');
 });
