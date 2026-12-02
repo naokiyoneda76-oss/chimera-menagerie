@@ -16,7 +16,11 @@ export interface MeshData {
 // ---- #84 data ----
 // Arm control points of the +x side: x, y, z, radius. The -x arm mirrors x. In #84 each arm is a field tube joined to the body
 // (same grey as the body), sampled with 20 segments.
-export const KOALA_REF_ARM: readonly (readonly [number, number, number, number])[] = [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]];
+export const KOALA_REF_ARM_84: readonly (readonly [number, number, number, number])[] = [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]];
+// Polish round 1: the same three-point arm with a little more reach (the paw ends further forward and lower) and a taper. The shoulder end is
+// thicker (0.28) and sunk into the chest (its z is behind the surface), so the arm grows out of the body instead of starting as a ball; the
+// radius falls to a small paw (0.15). Same x / y layout as #84, so the belly patch notch and the idle motion are unaffected.
+export const KOALA_REF_ARM: readonly (readonly [number, number, number, number])[] = [[0.74, 1.5, 0.45, 0.27], [0.78, 1.26, 0.74, 0.2], [0.58, 0.92, 0.93, 0.15]];
 export const KOALA_REF_ARM_SAMPLES = 20;
 // The cream patch of #84's colorize(): on the front (z >= 0.1), inside the ellipse hypot(x / 0.77, (y - 0.95) / 0.57) < 1, and not within
 // 1.1 to 1.3 arm radii of an arm point (smoothstep feather, so 1.2 is its middle).
@@ -25,7 +29,7 @@ export const KOALA_REF_PATCH = { cx: 0, cy: 0.95, rx: 0.77, ry: 0.57, zMin: 0.1,
 // Budget: patch ring count x segments; arm radial vertices, cap rings. Chosen with the measured errors in koala-extras.test.ts.
 export const KOALA_PATCH_RINGS = 10;
 export const KOALA_PATCH_SEGMENTS = 48;
-export const KOALA_PATCH_LIFT = 0.004; // of H: patch vertices sit this far above the body surface (over the body mesh's own 0.275% facet error)
+export const KOALA_PATCH_LIFT = 0.0046; // of H: patch vertices sit this far above the body surface (over the body mesh's own 0.275% facet error)
 export const KOALA_ARM_RADIAL = 16;
 export const KOALA_ARM_CAP_RINGS = 5;
 
@@ -259,14 +263,51 @@ export function koalaPatchMesh(spec: SweepSpec, input: KoalaBodyInput, arms: rea
   return { positions: positions.map(r4), normals: normals.map(r4), indices: idx };
 }
 
+// ---- legs (polish round 1) ----
+// Replaces the generic cylinder and squashed-ball leg pair of the koala only. One tapered tube per side, from a hip buried in the body down and
+// slightly forward to a small foot that rests on the ground, so the hip blends into the body instead of ending in a ball. Units of H (the
+// creature height): x, y, z, radius of each control point, +x side. The last two points are ground contacts (centre height = radius), so the foot lies flat on the ground.
+export const KOALA_LEG: readonly (readonly [number, number, number, number])[] = [[0.13, 0.2, -0.02, 0.1], [0.145, 0.11, 0.04, 0.076], [0.153, 0.058, 0.1, 0.058], [0.157, 0.05, 0.145, 0.05]];
+export const KOALA_LEG_SAMPLES = 16;
+export const KOALA_LEG_RADIAL = 14;
+export const KOALA_LEG_CAP_RINGS = 4;
+
+// The leg of one side in world units. The wilt squash lowers the hip and knee with the body (pivot / pivotFresh), the widening moves them out;
+// the foot keeps its radius above the ground.
+export function koalaLegControl(input: KoalaBodyInput, side: -1 | 1): ArmControl {
+  const H = input.heightUnit;
+  const squash = input.pivot / input.pivotFresh;
+  const last = KOALA_LEG.length - 1;
+  const points: [number, number, number][] = [];
+  const radii: number[] = [];
+  KOALA_LEG.forEach(([x, y, z, r], i) => {
+    const rw = r * H * input.widen;
+    points.push([side * x * H * input.widen, i >= last - 1 ? rw : y * H * squash, z * H]);
+    radii.push(rw);
+  });
+  return { points, radii };
+}
+
+export function koalaLegMesh(input: KoalaBodyInput, side: -1 | 1): MeshData {
+  const c = koalaLegControl(input, side);
+  const pts = spline(c.points, KOALA_LEG_SAMPLES) as V[];
+  const rad = spline(c.radii.map((r) => [r, 0, 0]), KOALA_LEG_SAMPLES).map((p) => Math.max(1e-3, p[0]!));
+  return tubeMesh(pts, rad, KOALA_LEG_RADIAL, KOALA_LEG_CAP_RINGS);
+}
+
 export interface KoalaExtras {
   patch: MeshData;
   armLeft: MeshData;
   armRight: MeshData;
+  legLeft: MeshData;
+  legRight: MeshData;
 }
 
 export function buildKoalaExtras(spec: SweepSpec, input: KoalaBodyInput): KoalaExtras {
   const arms = [koalaArmControl(input, -1), koalaArmControl(input, 1)];
-  return { patch: koalaPatchMesh(spec, input, arms), armLeft: koalaArmMesh(input, -1), armRight: koalaArmMesh(input, 1) };
+  return {
+    patch: koalaPatchMesh(spec, input, arms), armLeft: koalaArmMesh(input, -1), armRight: koalaArmMesh(input, 1),
+    legLeft: koalaLegMesh(input, -1), legRight: koalaLegMesh(input, 1),
+  };
 }
 

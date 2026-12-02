@@ -6,7 +6,7 @@ import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../type
 import { buildScene, wiltColor, WILT_DROOP_DEG, KOALA_BODY_TOP_PER_H } from './scene3d.ts';
 import type { ScenePart } from './scene3d.ts';
 import {
-  KOALA_FLAT_Z, KOALA_REF_GROUND, KOALA_REF_HEIGHT, KOALA_SPINE_CTRL, KOALA_SWEEP_RADIAL, KOALA_SWEEP_RINGS, SweepMesh, buildKoalaSweep,
+  KOALA_FLAT_Z, KOALA_HEAD_TRIM, koalaHeadTrim, KOALA_REF_GROUND, KOALA_REF_HEIGHT, KOALA_SPINE_CTRL, KOALA_SWEEP_RADIAL, KOALA_SWEEP_RINGS, SweepMesh, buildKoalaSweep,
   koalaProfile, koalaSpine, koalaUnit, koalaWeatherProfile, ringVertexScale, smoothstep, sweepFront, type SweepSpec,
 } from './koala-body.ts';
 
@@ -67,7 +67,7 @@ test('matched neutral scale: the neutral koala is the #84 koala scaled by H / 3.
   near(H, 2 / KOALA_BODY_TOP_PER_H, 1e-9, 'neutral H from the body height 2');
   near(sw.scale, koalaUnit(H), 1e-5);
   near(sw.scale, 2 / KOALA_BODY_TOP_PER_H / KOALA_REF_HEIGHT, 1e-5);
-  const prof = koalaProfile(1);
+  const prof = koalaWeatherProfile(1); // the #84 outline times the polish head trim (identical below the shoulder line, y84 <= 1.55)
   sw.rings.forEach((r, k) => {
     const y84 = r.y / sw.scale + sw.ground;
     if (k > 0 && k < sw.rings.length - 1) near(r.rx / sw.scale, prof.halfWidth(y84), 2e-4, `ring ${k} half-width`);
@@ -106,7 +106,10 @@ test('weather: mid-spine radius follows sx / sy, fades out toward the head, and 
   near(ring(big, 1.4), ring(neutral, 1.4), 2e-3);
   const wp = koalaWeatherProfile(1.2588);
   assert.ok(wp.halfWidth(1.4) > koalaProfile(1).halfWidth(1.4));
-  assert.equal(wp.halfWidth(2.3), koalaProfile(1).halfWidth(2.3));
+  assert.equal(wp.halfWidth(1.5), koalaWeatherProfile(1.2588).halfWidth(1.5));
+  near(wp.halfWidth(2.3), koalaProfile(1).halfWidth(2.3) * (1 - KOALA_HEAD_TRIM.depth), 1e-12, 'the head is the #84 head trimmed by the polish factor, whatever the weather');
+  assert.equal(koalaHeadTrim(1.55), 1, 'the trunk keeps the #84 width');
+  assert.ok(koalaHeadTrim(2.0) < 1 && koalaHeadTrim(2.0) > koalaHeadTrim(2.3), 'smooth shoulder and neck flow, no step');
   assert.equal(wp.top, koalaProfile(1).top);
 });
 
