@@ -4,7 +4,7 @@ import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
 import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
-import { RAVEN_BODY_LENGTH_RATIO, RAVEN_LIFT, RAVEN_SKULL_CENTRE, RAVEN_SKULL_SEMI, ravenBeak, ravenLeg, ravenNeck, ravenNeckAt, ravenTail, ravenWing, type RavenBody } from './raven-form.ts';
+import { RAVEN_BODY_HEIGHT_RATIO, RAVEN_BODY_LENGTH_RATIO, RAVEN_LIFT, ravenBib, ravenHead, ravenHeadSurface, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, type RavenBody } from './raven-form.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1771,79 +1771,58 @@ function buildOwlHead(add: AddPart, col: (hex: string) => string, head: Creature
   }
 }
 
-// ---- Raven (Corvus), silhouette rebuilt (stage 2 candidate; builds on L59) ----
+// ---- Raven (Corvus), silhouette rebuilt (stage 4 candidate; builds on L59) ----
 // H = raven scale, derived from the shared body width (the weather body is not shrunk): body width = CORVUS_BODY_WIDTH_PER_H x H.
-// The shapes (neck, beak, wings, tail, legs and toes) are raven-local triangle meshes from raven-form.ts, built here into the generic 'mesh' part;
-// the skull, the eyes and the hackles stay the L59 primitives, resized to the smaller head. Head-frame parts are relative to the neck pivot.
+// The shapes (torso, head with beak, wings, tail, bib, legs and toes) are raven-local triangle meshes from raven-form.ts, built here into the generic
+// 'mesh' part; only the eyes (and the wilted lids) stay primitives. Head-frame parts are relative to the neck pivot, which sits on the upper chest.
 export const CORVUS_BODY_WIDTH_PER_H = 0.56;
-export const CORVUS_SKULL = { semi: RAVEN_SKULL_SEMI } as const; // width 0.2H: about 0.36 of the body width
 export const CORVUS_EYE = {
-  x: 0.07, y: 0.024, ball: 0.062, ballT: 0.03, iris: 0.044, irisT: 0.024, pupil: 0.026, pupilT: 0.018, highlight: 0.01,
+  z: 0.36, q: 24 * (Math.PI / 180), ball: 0.062, ballT: 0.03, iris: 0.044, irisT: 0.024, pupil: 0.026, pupilT: 0.018, highlight: 0.01,
   sink: 0.008, irisDz: 0.007, pupilDz: 0.012, highlightDz: 0.018,
-} as const; // diameters, skull-local H; dz = centre offset along the eye normal from the ball centre
+} as const; // z: head-frame depth of the eye on the head surface; q: angle above the width axis; diameters in H; dz = offset along the surface normal
 export const CORVUS_IRIS_LIGHTNESS = 0.55; // iris = head secondary shade, darker still
-export const CORVUS_HACKLE_COUNT = { throatUpper: 3, throatLower: 4, cheekPerSide: 0, nape: 0 } as const; // a quieter set than L59's 28: 7 flat feathers on the throat
-export const CORVUS_HACKLE_SIZE = [0.05, 0.07, 0.018] as const; // base width, length, thickness; each feather varies about +-15% by its part seed
-// Colours: only the model's palettes. The body keeps a share of the weather body colour (the reflected hue); the rest is the head's blue-grey.
-export const RAVEN_BODY_REFLECT = 0.16; // share of body.primary in the corvid body colour
-export const RAVEN_SHEEN_REFLECT = 0.3; // share of body.primary in the sheen stripes (on the head accent)
+// Colours: only the model's palettes. The body is exactly body.primary (the weather colour). The wings and the inner tail plates are the head
+// secondary (L69), the primaries and the outer plates its darker shade, the bib is the head primary with a fringe halfway to the weather colour.
+export const RAVEN_FRINGE_MIX = 0.5; // share of body.primary in the bib fringe (the one place the weather colour reaches the dark parts)
 export const RAVEN_LEG_HEAD_MIX = 0.25; // share of head.primary in the leg and toe colour (on the darkest beak shade)
 export function ravenBeakShade(primary: string): string {
   return bearNoseShade(primary); // the darkest shade of the head primary (lightness x0.3, capped at 0.14)
 }
-export const ravenBodyColor = (head: CreatureModel['palettes']['head'], body: CreatureModel['palettes']['body']): string => mixHex(head.secondary, body.primary, RAVEN_BODY_REFLECT);
-export const ravenSheenColor = (head: CreatureModel['palettes']['head'], body: CreatureModel['palettes']['body']): string => mixHex(head.accent, body.primary, RAVEN_SHEEN_REFLECT);
 export const ravenLegColor = (head: CreatureModel['palettes']['head']): string => mixHex(ravenBeakShade(head.primary), head.primary, RAVEN_LEG_HEAD_MIX);
-export const ravenGapeColor = (head: CreatureModel['palettes']['head']): string => hslToRgb(...((): [number, number, number] => { const [h, s, l] = rgbToHsl(ravenBeakShade(head.primary)); return [h, s, l * 0.45]; })());
+export const ravenFringeColor = (head: CreatureModel['palettes']['head'], body: CreatureModel['palettes']['body']): string => mixHex(head.primary, body.primary, RAVEN_FRINGE_MIX);
 export function isRaven(model: CreatureModel): boolean {
   return model.headFamily === 'Aves' && model.genus === 'Corvus';
-}
-// Deterministic stream for one hackle group, from the species-seed palette (no Math.random).
-function ravenStream(head: CreatureModel['palettes']['head'], group: string): () => number {
-  return mulberry32(fnv1a(`corvus-hackle:${head.primary}${head.secondary}${head.accent}:${group}`));
 }
 
 function buildRavenHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], Hc: number, wilted: boolean, close: number): void {
   const head3 = { group: 'head' as const };
-  const S = CORVUS_SKULL.semi;
-  const C = RAVEN_SKULL_CENTRE;
-  const loc = (x: number, y: number, z: number): Vec3 => v3(C[0] + x * Hc, C[1] * Hc + y * Hc, C[2] * Hc + z * Hc); // skull-local H to head frame
   const mesh = (name: string, m: MeshData, color: string): void =>
     add({ kind: 'mesh', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color, params: {}, mesh: m, ...head3 });
-  const ell = (name: string, c: Vec3, size: readonly number[], color: string, rot: Vec3 = v3(0, 0, 0), semi = false): void => {
-    const f = semi ? 1 : 0.5;
-    add({
-      kind: 'sphere', name, position: c, scale: v3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: rot, color,
-      params: { radius: r4(size[0]! * f * Hc) }, ...head3,
-    });
-  };
   const prim = col(head.primary);
-  const shadeHex = headShade(head.primary);
-  const tintHex = headTint(head.primary);
-  ell('head', loc(0, 0, 0), S, prim, v3(0, 0, 0), true);
-  // The neck: a tapered loft from inside the chest to the skull, thinnest at the waist.
-  mesh('raven-neck', ravenNeck(Hc), prim);
-  // The beak: an upper wedge with a slight upper curve and a point, a shorter lower mandible rising into it, and a dark gape line in the groove.
-  const beak = ravenBeak(Hc);
   const beakColor = col(ravenBeakShade(head.primary));
-  mesh('beak-upper', beak.upper, beakColor);
-  mesh('beak-lower', beak.lower, beakColor);
-  mesh('beak-gape', beak.gape, col(ravenGapeColor(head)));
+  // One swept head (neck, skull, forehead); the upper beak starts from its last ring; a slim lower mandible rises into the upper one.
+  const h = ravenHead(Hc);
+  mesh('head', h.head, prim);
+  mesh('beak-upper', h.upper, beakColor);
+  mesh('beak-lower', h.lower, beakColor);
 
-  // Eyes: layered (white, iris, pupil, highlight), on the skull side-front, normal turned outward from +z to follow the skull surface.
+  // Eyes: layered (white, iris, pupil, highlight), set on the swept head's own surface and turned along its normal.
   const E = CORVUS_EYE;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  const surfZ = S[2] * Math.sqrt(1 - (E.x / S[0]) ** 2 - (E.y / S[1]) ** 2);
-  const yaw = Math.atan2(E.x / S[0] ** 2, surfZ / S[2] ** 2);
+  const surf = ravenHeadSurface(E.z, E.q);
+  const yaw = Math.atan2(surf.n[0], surf.n[2]);
+  const pitch = -Math.atan2(surf.n[1], Math.hypot(surf.n[0], surf.n[2]));
   const eyeR = (E.ball / 2) * Hc;
   const [ih, is, il] = rgbToHsl(head.secondary);
   const irisHex = hslToRgb(ih, is, il * CORVUS_IRIS_LIGHTNESS);
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    const nrm = [side * Math.sin(yaw), Math.cos(yaw)] as const; // outward-forward normal (scene x, z)
-    const rot = v3(0, side * yaw, 0);
-    const c0: Vec3 = [side * E.x, E.y, surfZ - E.sink]; // eye ball centre (skull-local, H)
-    const at = (dz: number, up: number): Vec3 => loc(c0[0] + nrm[0] * dz, c0[1] + up, c0[2] + nrm[1] * dz);
+    const rot = v3(pitch, side * yaw, 0);
+    const c0: Vec3 = [side * surf.p[0], surf.p[1], surf.p[2]];
+    // The eye's own axes after its rotation (pitch about x, then yaw about y): depth along the surface normal, up along the tilted vertical.
+    const ez: Vec3 = [Math.sin(rot[1]), -Math.sin(rot[0]) * Math.cos(rot[1]), Math.cos(rot[0]) * Math.cos(rot[1])];
+    const ey: Vec3 = [0, Math.cos(rot[0]), Math.sin(rot[0])];
+    const at = (dz: number, up: number): Vec3 => v3((c0[0] + ez[0] * (dz - E.sink) + ey[0] * up) * Hc, (c0[1] + ez[1] * (dz - E.sink) + ey[1] * up) * Hc, (c0[2] + ez[2] * (dz - E.sink) + ey[2] * up) * Hc);
     const layer = (name: string, dia: number, t: number, dz: number, color: string): void => {
       add({
         kind: 'sphere', name, position: at(dz, 0), scale: v3(1, wy, t / dia), rotation: rot, color,
@@ -1855,9 +1834,10 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
     layer(`eye-pupil-${nm}`, E.pupil, E.pupilT, E.pupilDz, col(EYE_COLOR));
     if (wilted) {
       // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
+      const kz = E.ballT / 0.05; // the L59 lid depths (0.022 and 0.02 H) scaled with the eye's thickness
       const lidHy = WILT_LID_RADIUS_MULT * (E.ball / 2) * WILT_LID_SCALE_Y;
-      const lidDz = 0.022 * (E.ball / 0.11) - lidSink(lidHy, 0.02 * (E.ball / 0.11));
-      const sol = lidSolve(close, (E.ball / 2) * WILT_EYE_SCALE_Y, E.ballT / 2, lidHy, 0.02 * (E.ball / 0.11), lidDz);
+      const lidDz = 0.022 * kz - lidSink(lidHy, 0.02 * kz);
+      const sol = lidSolve(close, (E.ball / 2) * WILT_EYE_SCALE_Y, E.ballT / 2, lidHy, 0.02 * kz, lidDz);
       add({
         kind: 'sphere', name: `lid-${nm}`, position: at(lidDz, sol.lift),
         scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball / 2))), rotation: rot, color: prim,
@@ -1869,55 +1849,31 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
       scale: v3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4((E.highlight / 2) * Hc) }, ...head3,
     });
   }
-
-  // Hackles: flat ellipsoids in head shade / tint, size and angle varied by the part seed. Two throat rows lie on the neck's front, then the nape.
-  const [W, L, T] = CORVUS_HACKLE_SIZE;
-  const hackle = (name: string, rng: () => number, c: Vec3, rot: Vec3): void => {
-    const k = (): number => 1 + (rng() - 0.5) * 0.3;
-    const f = k();
-    const color = col(rng() < 0.5 ? shadeHex : tintHex);
-    ell(name, c, [W * f, L * k(), T * k()], color, v3(rot[0] + (rng() - 0.5) * 0.24, rot[1], rot[2] + (rng() - 0.5) * 0.2));
-  };
-  for (const [row, count, y0, xr, rx] of [['upper', CORVUS_HACKLE_COUNT.throatUpper, 0.125, 0.5, 0.75], ['lower', CORVUS_HACKLE_COUNT.throatLower, 0.05, 0.58, 0.85]] as const) {
-    const rng = ravenStream(head, `throat-${row}`);
-    const ring = ravenNeckAt(y0);
-    for (let i = 0; i < count; i++) {
-      const u = -1 + (2 * i) / (count - 1);
-      const x = u * xr * ring.halfWidth + (rng() - 0.5) * 0.008;
-      const y = y0 + 0.012 * u * u + (rng() - 0.5) * 0.008;
-      const z = ring.cz + ring.halfDepth * Math.sqrt(Math.max(0.05, 1 - (x / ring.halfWidth) ** 2)) - 0.006;
-      hackle(`hackle-throat-${row}-${i}`, rng, v3(x * Hc, y * Hc, z * Hc), v3(rx, 0, 1.1 * x / ring.halfWidth * 0.5));
-    }
-  }
-  {
-    const rng = ravenStream(head, 'nape');
-    for (let i = 0; i < CORVUS_HACKLE_COUNT.nape; i++) {
-      const x = ((i % 2) - 0.5) * 0.08 + (rng() - 0.5) * 0.008;
-      const y = (i < 2 ? 0.02 : -0.04) + (rng() - 0.5) * 0.008;
-      const z = -S[2] * Math.sqrt(Math.max(0.05, 1 - (x / S[0]) ** 2 - (y / S[1]) ** 2));
-      hackle(`hackle-nape-${i}`, rng, loc(x, y, z), v3(-0.3, Math.PI, 0));
-    }
-  }
 }
 
-// The body-side shapes of the raven, in world units: two folded wings (each with a sheen stripe), the wedge tail, and two legs with four toes each.
-// They are not part of the head group; they follow the body's lean and the wilt sag (wings and tail hang lower).
+// The body-side shapes of the raven, in world units: the bib, two folded wings in three tiers each, the five-plate tail, and two legs with thighs and
+// four toes each. They are not part of the head group; they follow the body's lean and the wilt sag (wing tips and tail hang lower).
 function buildRavenBody(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], body: CreatureModel['palettes']['body'], rb: RavenBody): void {
   const mesh = (name: string, m: MeshData, color: string): void =>
     add({ kind: 'mesh', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color, params: {}, mesh: m });
-  const wing = col(head.secondary); // L69: wings and tail keep the head secondary
-  const sheen = col(ravenSheenColor(head, body));
+  const wing = col(head.secondary); // L69: the wings keep the head secondary
+  const wingDark = col(headShade(head.secondary));
+  const bib = ravenBib(rb);
+  mesh('raven-bib-fringe', bib.fringe, col(ravenFringeColor(head, body)));
+  mesh('raven-bib', bib.bib, col(head.primary));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const w = ravenWing(rb, side);
-    mesh(`folded-wing-${nm}`, w.wing, wing);
-    mesh(`wing-sheen-${nm}`, w.sheen, sheen);
+    mesh(`wing-primary-${nm}`, w.primaries, wingDark);
+    mesh(`folded-wing-${nm}`, w.secondaries, wing);
+    mesh(`wing-covert-${nm}`, w.coverts, wing);
   }
-  mesh('raven-tail', ravenTail(rb), wing);
+  ravenTail(rb).forEach((m, i) => mesh(`tail-plate-${i}`, m, i === 0 || i === 4 ? wingDark : wing));
   const legColor = col(ravenLegColor(head));
   [-1, 1].forEach((side, i) => {
     const lg = ravenLeg(rb, side);
     mesh(`leg-${i}`, lg.leg, legColor);
+    mesh(`thigh-${i}`, lg.thigh, wingDark);
     mesh(`foot-${i}`, lg.foot, legColor);
   });
 }
@@ -2158,7 +2114,13 @@ function partTop(p: ScenePart, pivotY: number): number {
     return sweepTop(p.sweep);
   } else if (p.kind === 'mesh' && p.mesh !== undefined) {
     // Head-group meshes (the raven's neck and beak) are relative to the neck pivot; the koala's meshes are not in the group, so they are unchanged.
-    return Math.max(...p.mesh.positions.filter((_, i) => i % 3 === 1)) + (p.group === 'head' ? pivotY : 0);
+    const plain = p.scale[0] === 1 && p.scale[1] === 1 && p.scale[2] === 1 && p.position[1] === 0 && p.rotation[2] === 0;
+    if (plain) return Math.max(...p.mesh.positions.filter((_, i) => i % 3 === 1)) + (p.group === 'head' ? pivotY : 0);
+    // A scaled, placed and leaned mesh (the raven torso): the exact top of its vertices.
+    let top = -Infinity;
+    const [c, sn] = [Math.cos(p.rotation[2]), Math.sin(p.rotation[2])];
+    for (let i = 0; i < p.mesh.positions.length; i += 3) top = Math.max(top, p.mesh.positions[i]! * p.scale[0] * sn + p.mesh.positions[i + 1]! * p.scale[1] * c);
+    return top + p.position[1] + (p.group === 'head' ? pivotY : 0);
   } else return -Infinity;
   return y + half;
 }
@@ -2168,7 +2130,24 @@ function partTop(p: ScenePart, pivotY: number): number {
 function nominalHeight(model: CreatureModel): number {
   const s = buildSceneInner({ ...model, aura: null }, 'fresh', 0);
   const pivotY = s.headGroup.pivot[1];
-  return Math.max(...s.parts.map((p) => partTop(p, pivotY)));
+  const top = Math.max(...s.parts.map((p) => partTop(p, pivotY)));
+  // The raven is long: its stage height must also fit its length when the camera orbits to the side. The camera and the stage are unchanged; only the
+  // nominal height the description reports grows, the same for every health.
+  return isRaven(model) ? Math.max(top, RAVEN_FRAMING_FILL * horizontalExtent(s.parts, s.headGroup.pivot)) : top;
+}
+export const RAVEN_FRAMING_FILL = 0.85; // framing height / the raven's horizontal extent (beak tip to tail tip), so a side view fits the square stage
+function horizontalExtent(parts: ScenePart[], pivot: Vec3): number {
+  let [lo, hi] = [Infinity, -Infinity];
+  for (const p of parts) {
+    if (p.kind !== 'mesh' || p.mesh === undefined) continue;
+    const o = p.group === 'head' ? pivot[2] : 0;
+    for (let i = 2; i < p.mesh.positions.length; i += 3) {
+      const z = p.mesh.positions[i]! * p.scale[2] + o;
+      lo = Math.min(lo, z);
+      hi = Math.max(hi, z);
+    }
+  }
+  return hi - lo;
 }
 
 export function buildScene(model: CreatureModel, health: HealthState): SceneDescription {
@@ -2191,22 +2170,27 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const raven = isRaven(model);
   const ravenHc = (2 * sx) / CORVUS_BODY_WIDTH_PER_H; // raven scale H (the weather body is not shrunk by the wilt)
   const lift = raven ? RAVEN_LIFT * ravenHc : 0; // the raven's body is raised so its legs show; every other species sits on the ground
-  const bodyScale = v3(sx * bs[0], sy * bs[1], raven ? sx * bs[2] * RAVEN_BODY_LENGTH_RATIO : sx * bs[2]); // wilt factors apply after posture; the raven body is a teardrop, longer than wide
+  const bodyScale = raven // wilt factors apply after posture; the raven torso is longer and shallower than the shared egg
+    ? v3(sx * bs[0], sy * bs[1] * RAVEN_BODY_HEIGHT_RATIO, sx * bs[2] * RAVEN_BODY_LENGTH_RATIO)
+    : v3(sx * bs[0], sy * bs[1], sx * bs[2]);
   const bodyY = bodyScale[1]; // unit sphere sits on the ground
   const droopDeg = wiltDroopDeg(model);
   const tilt = wilted ? (droopDeg * Math.PI) / 180 : 0; // L68: per-species droop
   const close = wiltLidClose(model);
   // The posture tilt swings the body top about its centre; the neck base follows it.
-  const pivot = v3(-Math.sin(tiltZ) * bodyY, pivotY + lift + (Math.cos(tiltZ) - 1) * bodyY, 0);
+  const pivot = v3(-Math.sin(tiltZ) * bodyY, pivotY + (Math.cos(tiltZ) - 1) * bodyY, 0);
 
   const seahorse = model.headFamily === 'Syngnathidae';
   // Egg-shaped body: the renderer narrows the top and fills the bottom (params). The seahorse body is its continuous spine tube instead; the octopus has its own swept body (buildOctopus); the koala has one swept body and head (buildKoalaHead).
   const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
   if (!seahorse && !octopus && !isKoala(model)) {
-    add({
-      kind: 'sphere', name: 'body', position: v3(0, bodyY + lift, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ),
-      color: col(raven ? ravenBodyColor(head, body) : body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
-    });
+    add(raven
+      // The raven torso: one long shallow loft in unit space, with the egg's own contract (scale = half extents, centre, lean). Exactly the weather colour.
+      ? { kind: 'mesh', name: 'body', position: v3(0, bodyY + lift, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ), color: col(body.primary), params: {}, mesh: ravenTorsoUnit() }
+      : {
+        kind: 'sphere', name: 'body', position: v3(0, bodyY, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ),
+        color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
+      });
   }
   // What the fins and legs hang on: half width, centre and half height of the body (the egg's own scale, or the seahorse body's actual radius).
   let limbBody = { w: bodyScale[0], cy: bodyY, hy: bodyScale[1] };
@@ -2240,8 +2224,13 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     buildOwlHead(add, col, head, H, (2 * sx) / OWL_BODY_WIDTH_PER_H, wilted, close);
   } else if (isRaven(model)) {
     // Corvus in units of H (derived from the body width): tapered neck, small head, wedge beak, then folded wings, wedge tail, legs and toes.
+    const rb: RavenBody = { Hc: ravenHc, half: [bodyScale[0], bodyScale[1], bodyScale[2]], centre: [0, bodyY + lift, 0], lean: tiltZ, sag: wilted ? 1 : 0 };
+    const rp = ravenPivot(rb); // the neck base sits on the upper chest, not at the body top
+    pivot[0] = r4(rp[0]);
+    pivot[1] = r4(rp[1]);
+    pivot[2] = r4(rp[2]);
     buildRavenHead(add, col, head, ravenHc, wilted, close);
-    buildRavenBody(add, col, head, body, { Hc: ravenHc, half: [bodyScale[0], bodyScale[1], bodyScale[2]], centre: [0, bodyY + lift, 0], lean: tiltZ, sag: wilted ? 1 : 0 });
+    buildRavenBody(add, col, head, body, rb);
   } else if (isButterfly(model)) {
     // L61 (v2.24): Insecta rebuilt in units of H (derived from the body width): four wings, a wide head fused with its cheeks, no neck part.
     const Hb = (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H;

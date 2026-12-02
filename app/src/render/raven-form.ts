@@ -1,12 +1,17 @@
 // Raven (Corvus) silhouette geometry, raven-local and pure (no three.js, no DOM, no scene3d import).
-// Everything here comes out as plain triangle meshes (MeshData, the same shape the koala accessories use), so the scene description stays JSON and
-// the renderer needs nothing new: the generic 'mesh' part already exists. Sizes are in H (the raven scale: body width = 0.56 H) unless a name says
-// world. Head-group parts (neck, beak) are in the head frame: origin at the neck pivot, +y up, +z facing the viewer. Body-side parts (wings, tail,
-// legs, toes) are in world units, built from the actual weather body (half extents, centre, lean).
+// Everything comes out as plain triangle meshes (MeshData, the shape the koala accessories use), so the scene description stays JSON and the renderer
+// needs nothing new: the generic 'mesh' part already exists. Sizes are in H (the raven scale: body width = 0.56 H) unless a name says world.
 //
-// Targets (the approved proportions, pinned in raven-form.test.ts): a skull about 0.36 of the body width on a tapered neck that is visibly
-// thinner than the chest; a wedge beak about 0.85 of the head length with a clean point, a slight upper curve and a gape line; folded wings that
-// run along the flank and cross over the tail base; a long wedge tail; two thin legs ending in four distinct toes lying on the ground.
+// Structure (stage 4):
+//  - torso: ONE long, shallow loft in unit space, used as the part 'body' with the egg's own contract (scale = half extents, centre, lean about z),
+//    so breathing, wilt scale, the contact shadow and the framing keep working. Widest at the chest, a flat belly, a back line that runs into the tail.
+//  - head: one swept loft (neck, skull, forehead) that leans forward out of the chest; the upper beak continues the same swept path from the very
+//    same ring (no seam); a slim lower mandible rises into it. The mouth is the groove between them, no mask, no extra gape part.
+//  - wings: three stepped tiers (coverts, secondaries, primaries) built as shells ON the torso surface (a patch in the torso's own surface
+//    parameters), so they are flush at every posture and lean; the primaries run on past the rump and lie on the tail.
+//  - tail: five overlapping plates fanned from the rump into a wedge, the centre plate longest and highest.
+//  - bib: a partial shell on the upper chest and shoulders from the neck, with a soft fringe under it. The flank and the lower breast stay bare.
+//  - legs: a thigh bulge, a thin leg, four distinct toes lying on the ground.
 import type { MeshData } from './koala-extras.ts';
 
 export type V3 = [number, number, number];
@@ -22,51 +27,45 @@ const unit = (a: V3): V3 => {
   return [a[0] / l, a[1] / l, a[2] / l];
 };
 const r4 = (x: number): number => Math.round(x * 1e4) / 1e4 + 0; // + 0 turns -0 into 0 so the description round-trips through JSON
-const smooth = (a: number, b: number, x: number): number => {
-  const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return u * u * (3 - 2 * u);
-};
+const DEG = Math.PI / 180;
 
-// ---- Proportions (H) ----
-export const RAVEN_BODY_LENGTH_RATIO = 1.3; // body half depth / half width: a horizontal teardrop, longer than it is wide
-export const RAVEN_LIFT = 0.075; // the body is raised by this much so the legs show; the egg no longer sits on the ground
-// Head frame (origin at the neck pivot). The skull centre, its semi axes, and the neck knots.
-export const RAVEN_SKULL_CENTRE: Readonly<V3> = [0, 0.28, 0.215];
-export const RAVEN_SKULL_SEMI: Readonly<V3> = [0.1, 0.095, 0.125]; // width 0.2 (0.36 of the body width), length 0.25
-// Neck knots: x, y, z, half width, half depth (fore-aft). The waist is the thinnest part, 0.7 of the head width; the base is buried in the chest.
-export const RAVEN_NECK: readonly (readonly number[])[] = [
-  [0, -0.09, 0.03, 0.165, 0.165],
-  [0, 0.02, 0.085, 0.118, 0.125],
-  [0, 0.11, 0.15, 0.07, 0.082],
-  [0, 0.2, 0.19, 0.082, 0.092],
-  [0, 0.26, 0.2, 0.078, 0.088],
+// ---- Proportions ----
+export const RAVEN_BODY_LENGTH_RATIO = 1.7; // body half depth / half width (the egg was 1.0): a long teardrop
+export const RAVEN_BODY_HEIGHT_RATIO = 0.72; // torso half height / the shared posture half height: shallower than the egg
+export const RAVEN_LIFT = 0.1; // H: the belly is lifted this much so the legs show
+// Head frame (origin at the neck base pivot on the upper chest, +y up, +z forward). Knots: x, y, z, half width, half height above, half height below.
+export const RAVEN_HEAD_KNOTS: readonly (readonly number[])[] = [
+  [0, -0.045, -0.02, 0.13, 0.125, 0.125], // buried base, wider than the neck so the neck grows out of the chest
+  [0, 0.015, 0.04, 0.105, 0.1, 0.1],
+  [0, 0.07, 0.095, 0.08, 0.082, 0.082], // waist: about 0.7 of the head width
+  [0, 0.12, 0.155, 0.09, 0.094, 0.09],
+  [0, 0.17, 0.225, 0.104, 0.105, 0.097], // back of the skull
+  [0, 0.2, 0.3, 0.112, 0.107, 0.099], // skull
+  [0, 0.205, 0.37, 0.096, 0.095, 0.082], // face
+  [0, 0.2, 0.425, 0.06, 0.064, 0.05], // beak root: the head loft ends here and the upper beak starts from this very ring
+  [0, 0.196, 0.5, 0.042, 0.045, 0.034],
+  [0, 0.187, 0.57, 0.025, 0.027, 0.019],
+  [0, 0.17, 0.633, 0.0045, 0.005, 0.0045], // the point
 ];
-export const RAVEN_NECK_WAIST = 2;
-// Beak knots: x, y, z, half width, half height above the centre line, half height below. z is head frame; the skull front is at z = 0.34.
-export const RAVEN_BEAK_UPPER: readonly (readonly number[])[] = [
-  [0, 0.262, 0.285, 0.056, 0.066, 0.046],
-  [0, 0.266, 0.34, 0.052, 0.062, 0.042],
-  [0, 0.263, 0.41, 0.04, 0.05, 0.032],
-  [0, 0.249, 0.48, 0.026, 0.03, 0.02],
-  [0, 0.226, 0.5525, 0.0045, 0.005, 0.0045],
+export const RAVEN_BEAK_ROOT = 7; // knot index of the shared ring
+export const RAVEN_HEAD_BACK_Z = 0.18; // back of the skull (head frame)
+export const RAVEN_HEAD_FRONT_Z = 0.425; // skull front = beak root
+export const RAVEN_BEAK_TIP_Z = 0.633;
+export const RAVEN_HEAD_PER_SEG = 7;
+export const RAVEN_HEAD_RADIAL = 24;
+// Lower mandible knots: z, half width, half height above, half height below (the top of it rises into the upper beak).
+export const RAVEN_LOWER_KNOTS: readonly (readonly number[])[] = [
+  [0.4, 0.045, 0.02, 0.034],
+  [0.45, 0.042, 0.018, 0.032],
+  [0.52, 0.03, 0.013, 0.022],
+  [0.58, 0.016, 0.009, 0.012],
+  [0.612, 0.0045, 0.005, 0.0045],
 ];
-export const RAVEN_BEAK_LOWER: readonly (readonly number[])[] = [
-  // z, half width, half height above, half height below (the centre line is computed from the upper mandible's underside)
-  [0.29, 0.046, 0.022, 0.034],
-  [0.34, 0.044, 0.02, 0.03],
-  [0.41, 0.034, 0.016, 0.022],
-  [0.47, 0.02, 0.011, 0.012],
-  [0.5105, 0.0045, 0.005, 0.0045],
-];
-export const RAVEN_BEAK_TIP_Z = 0.5525;
-export const RAVEN_SKULL_FRONT_Z = RAVEN_SKULL_CENTRE[2] + RAVEN_SKULL_SEMI[2];
-export const RAVEN_BEAK_OVERLAP = 0.4; // the lower mandible rises into the upper by this share of its own upper half height (that is the gape groove)
-export const RAVEN_GAPE_RADIUS = 0.0034;
+export const RAVEN_LOWER_OVERLAP = 0.45; // share of its own upper half height by which the lower mandible rises into the upper beak
 
 // ---- Mesh machinery ----
 export interface Station { c: V3; ra: number; rt: number; rb: number }
 interface Frame { a: V3; b: V3; t: V3 } // a x b = t; the ring is c + a cos q ra + b sin q (rt above, rb below)
-type CapKind = 'none' | 'cap';
 
 // Uniform Catmull-Rom through numeric knots (clamped ends), every channel at once; perSeg samples per interval, end point included.
 export function catmull(knots: readonly (readonly number[])[], perSeg: number): number[][] {
@@ -96,46 +95,66 @@ class MeshBuilder {
     this.acc.push(0, 0, 0);
     return this.positions.length / 3 - 1;
   }
-  private tri(a: number, b: number, c: number): void {
-    this.indices.push(a, b, c);
-    const P = (i: number): V3 => [this.positions[3 * i]!, this.positions[3 * i + 1]!, this.positions[3 * i + 2]!];
-    const n = cross(sub(P(b), P(a)), sub(P(c), P(a))); // area weighted
-    for (const i of [a, b, c]) {
-      this.acc[3 * i]! += n[0];
-      this.acc[3 * i + 1]! += n[1];
-      this.acc[3 * i + 2]! += n[2];
-    }
+  private P(i: number): V3 {
+    return [this.positions[3 * i]!, this.positions[3 * i + 1]!, this.positions[3 * i + 2]!];
   }
-  // One tube along stations. Closed at the ends with a short cone of length capLen x the end radius (0 = flat), or open.
-  loft(st: readonly Station[], fr: readonly Frame[], radial: number, start: CapKind, end: CapKind, capLen = 0.6): void {
+  // Closed tube through rings of equal point count. An end may be left open (null) or closed by a cone apex at the given length along the end's axis.
+  // Winding is fixed up afterwards so the faces look outward whatever the ring order was. Cap faces do not shade the ring (the ring keeps its side normals).
+  rings(rings: readonly (readonly V3[])[], startCap: number | null, endCap: number | null): void {
+    const n = rings[0]!.length;
     const base = this.positions.length / 3;
-    for (let i = 0; i < st.length; i++) {
-      const { c, ra, rt, rb } = st[i]!;
-      const { a, b } = fr[i]!;
-      for (let j = 0; j < radial; j++) {
-        const q = (2 * Math.PI * j) / radial;
-        const s = Math.sin(q);
-        this.vert(add(c, add(mul(a, Math.cos(q) * ra), mul(b, s * (s >= 0 ? rt : rb)))));
+    const first = this.indices.length;
+    const ids = rings.map((r) => r.map((p) => this.vert(p)));
+    const tris: number[] = [];
+    for (let i = 0; i < ids.length - 1; i++) {
+      for (let j = 0; j < n; j++) {
+        const [a, b, c, d] = [ids[i]![j]!, ids[i]![(j + 1) % n]!, ids[i + 1]![(j + 1) % n]!, ids[i + 1]![j]!];
+        tris.push(a, b, d, b, c, d);
       }
     }
-    const V = (i: number, j: number): number => base + i * radial + (j % radial);
-    for (let i = 0; i < st.length - 1; i++) {
-      for (let j = 0; j < radial; j++) {
-        this.tri(V(i, j), V(i, j + 1), V(i + 1, j));
-        this.tri(V(i, j + 1), V(i + 1, j + 1), V(i + 1, j));
+    const centroid = (r: readonly V3[]): V3 => mul(r.reduce((s, p) => add(s, p), [0, 0, 0] as V3), 1 / r.length);
+    const radius = (r: readonly V3[], c: V3): number => r.reduce((s, p) => s + len(sub(p, c)), 0) / r.length;
+    const capTris: number[] = [];
+    const apex = (ring: readonly V3[], ringIds: readonly number[], nextRing: readonly V3[], length: number, start: boolean): void => {
+      const c = centroid(ring);
+      const dir = unit(sub(c, centroid(nextRing)));
+      const a = this.vert(add(c, mul(dir, length * radius(ring, c))));
+      for (let j = 0; j < n; j++) capTris.push(...(start ? [a, ringIds[(j + 1) % n]!, ringIds[j]!] : [ringIds[j]!, ringIds[(j + 1) % n]!, a]));
+      this.acc[3 * a] = dir[0];
+      this.acc[3 * a + 1] = dir[1];
+      this.acc[3 * a + 2] = dir[2];
+    };
+    const last = rings.length - 1;
+    if (startCap !== null) apex(rings[0]!, ids[0]!, rings[1]!, startCap, true);
+    if (endCap !== null) apex(rings[last]!, ids[last]!, rings[last - 1]!, endCap, false);
+    // fix the winding from the signed volume of the closed shape (side faces and caps together), then shade from the side faces only
+    let vol = 0;
+    const all = [...tris, ...capTris];
+    for (let i = 0; i < all.length; i += 3) vol += dot(this.P(all[i]!), cross(this.P(all[i + 1]!), this.P(all[i + 2]!))) / 6;
+    const flip = (t: number[]): number[] => {
+      const o: number[] = [];
+      for (let i = 0; i < t.length; i += 3) o.push(t[i]!, t[i + 2]!, t[i + 1]!);
+      return o;
+    };
+    const side = vol < 0 ? flip(tris) : tris;
+    const caps = vol < 0 ? flip(capTris) : capTris;
+    for (let i = 0; i < side.length; i += 3) {
+      const [a, b, c] = [side[i]!, side[i + 1]!, side[i + 2]!];
+      const nn = cross(sub(this.P(b), this.P(a)), sub(this.P(c), this.P(a))); // area weighted
+      for (const k of [a, b, c]) {
+        this.acc[3 * k]! += nn[0];
+        this.acc[3 * k + 1]! += nn[1];
+        this.acc[3 * k + 2]! += nn[2];
       }
     }
-    const last = st.length - 1;
-    if (start === 'cap') {
-      const a0 = this.vert(sub(st[0]!.c, mul(fr[0]!.t, capLen * Math.max(st[0]!.ra, st[0]!.rt))));
-      for (let j = 0; j < radial; j++) this.tri(a0, V(0, j + 1), V(0, j));
-    }
-    if (end === 'cap') {
-      const a1 = this.vert(add(st[last]!.c, mul(fr[last]!.t, capLen * Math.max(st[last]!.ra, st[last]!.rt))));
-      for (let j = 0; j < radial; j++) this.tri(V(last, j), V(last, j + 1), a1);
-    }
+    this.indices.push(...side, ...caps);
+    void base;
+    void first;
   }
-  mesh(scale: number): MeshData {
+  loft(st: readonly Station[], fr: readonly Frame[], radial: number, startCap: number | null, endCap: number | null): void {
+    this.rings(st.map((s, i) => ringPoints(s, fr[i]!, radial)), startCap, endCap);
+  }
+  mesh(scale = 1): MeshData {
     const normals: number[] = [];
     for (let i = 0; i < this.acc.length; i += 3) {
       const n = unit([this.acc[i]!, this.acc[i + 1]!, this.acc[i + 2]!]);
@@ -145,7 +164,16 @@ class MeshBuilder {
   }
 }
 
-// Frame along a path: a = hint x t (the width axis), b = t x a. A right-handed ring about the tangent, whatever the sign conventions.
+function ringPoints(s: Station, f: Frame, radial: number): V3[] {
+  const out: V3[] = [];
+  for (let j = 0; j < radial; j++) {
+    const q = (2 * Math.PI * j) / radial;
+    const sn = Math.sin(q);
+    out.push(add(s.c, add(mul(f.a, Math.cos(q) * s.ra), mul(f.b, sn * (sn >= 0 ? s.rt : s.rb)))));
+  }
+  return out;
+}
+// Frame along a path: a = hint x t (the width axis), b = t x a.
 function pathFrames(pts: readonly V3[], hint: V3): Frame[] {
   return pts.map((_, i) => {
     const t = unit(sub(pts[Math.min(pts.length - 1, i + 1)]!, pts[Math.max(0, i - 1)]!));
@@ -153,41 +181,98 @@ function pathFrames(pts: readonly V3[], hint: V3): Frame[] {
     return { a, b: cross(t, a), t };
   });
 }
-const toStations = (rows: readonly number[][], at = 0): Station[] =>
-  rows.map((r) => ({ c: [r[at]!, r[at + 1]!, r[at + 2]!], ra: r[at + 3]!, rt: r[at + 4]!, rb: r[at + 5] ?? r[at + 4]! }));
+const stationsOf = (rows: readonly number[][]): Station[] => rows.map((r) => ({ c: [r[0]!, r[1]!, r[2]!], ra: r[3]!, rt: r[4]!, rb: r[5]! }));
 
-// ---- Head frame: neck ----
-const NECK_RADIAL = 22;
-const NECK_PER_SEG = 6;
-export function ravenNeckStations(): Station[] {
-  return toStations(catmull(RAVEN_NECK, NECK_PER_SEG));
+// ---- Torso (unit space) ----
+// Position along the body s: 0 = the rump, 1 = the chest front; phi around the section: 0 = right side, pi/2 = the back, pi = left side, 3 pi / 2 = the belly.
+const peak = (s: number, a: number, b: number): number => {
+  const sp = a / (a + b);
+  return (Math.pow(s, a) * Math.pow(1 - s, b)) / (Math.pow(sp, a) * Math.pow(1 - sp, b));
+};
+const spow = (v: number, e: number): number => Math.sign(v) * Math.pow(Math.abs(v), e);
+function torsoRaw(s: number, phi: number): V3 {
+  const w = peak(s, 0.85, 0.42); // widest forward of the middle, pointed at the rump, round at the chest
+  const h = peak(s, 0.7, 0.45);
+  const c = 0.3 * (1 - s); // the axis rises toward the rump: the belly sweeps up into the tail, the back stays level
+  const [cs, sn] = [Math.cos(phi), Math.sin(phi)];
+  return [w * spow(cs, 2 / 2.4), c + h * spow(sn, sn >= 0 ? 1 : 2 / 3.2), 2 * s - 1]; // rounder back, flatter belly
 }
-export function ravenNeck(Hc: number): MeshData {
-  const st = ravenNeckStations();
+const TORSO_BOX = ((): { xMax: number; yMid: number; yHalf: number } => {
+  let [xMax, yMin, yMax] = [0, Infinity, -Infinity];
+  for (let i = 0; i <= 80; i++) {
+    for (let j = 0; j < 72; j++) {
+      const p = torsoRaw(i / 80, (2 * Math.PI * j) / 72);
+      xMax = Math.max(xMax, Math.abs(p[0]));
+      yMin = Math.min(yMin, p[1]);
+      yMax = Math.max(yMax, p[1]);
+    }
+  }
+  return { xMax, yMid: (yMin + yMax) / 2, yHalf: (yMax - yMin) / 2 };
+})();
+// Unit space: x, y in [-1, 1] over the torso, z = 2 s - 1 (rump -1, chest front +1).
+export function torsoUnit(s: number, phi: number): V3 {
+  const p = torsoRaw(s, phi);
+  return [p[0] / TORSO_BOX.xMax, (p[1] - TORSO_BOX.yMid) / TORSO_BOX.yHalf, p[2]];
+}
+const TORSO_RINGS = 34;
+const TORSO_RADIAL = 40;
+let torsoCache: MeshData | null = null;
+export function ravenTorsoUnit(): MeshData {
+  if (torsoCache !== null) return torsoCache;
+  const rings: V3[][] = [];
+  for (let k = 0; k <= TORSO_RINGS; k++) {
+    const s = 0.003 + 0.994 * (0.5 - 0.5 * Math.cos((Math.PI * k) / TORSO_RINGS)); // denser at both poles
+    const ring: V3[] = [];
+    for (let j = 0; j < TORSO_RADIAL; j++) ring.push(torsoUnit(s, (2 * Math.PI * j) / TORSO_RADIAL));
+    rings.push(ring);
+  }
   const m = new MeshBuilder();
-  // A neck ring: a is the width (x), b the fore-aft axis.
-  m.loft(st, pathFrames(st.map((s) => s.c), [0, 0, 1]), NECK_RADIAL, 'cap', 'cap', 0.3);
-  return m.mesh(Hc);
-}
-// The neck ring whose centre is nearest to height y (head frame, H): its centre depth, half width and half depth, for seating the throat feathers.
-export function ravenNeckAt(y: number): { cz: number; cy: number; halfWidth: number; halfDepth: number } {
-  const st = ravenNeckStations();
-  let best = st[0]!;
-  for (const q of st) if (Math.abs(q.c[1] - y) < Math.abs(best.c[1] - y)) best = q;
-  return { cz: best.c[2], cy: best.c[1], halfWidth: best.ra, halfDepth: best.rt };
+  m.rings(rings, 0.2, 0.03); // the chest end is blunt (vertical tangent), the rump is pointed
+  torsoCache = m.mesh(1);
+  return torsoCache;
 }
 
-// ---- Head frame: beak ----
-const BEAK_RADIAL = 20;
-const BEAK_PER_SEG = 6;
-export interface RavenBeak { upper: MeshData; lower: MeshData; gape: MeshData }
-export function ravenBeak(Hc: number): RavenBeak {
-  const up = toStations(catmull(RAVEN_BEAK_UPPER, BEAK_PER_SEG)); // knots are [x, y, z, ra, rt, rb]
-  const upFr = pathFrames(up.map((s) => s.c), [0, 1, 0]);
+export interface RavenBody {
+  Hc: number; // raven scale in world units
+  half: V3; // torso half extents (x, y, z), the part 'body' scale
+  centre: V3; // torso centre in the world, lift included
+  lean: number; // posture lean about z (radians), the body's own rotation
+  sag: number; // 0 fresh, 1 wilted: wing tips and the tail hang lower
+}
+const rotZ = (v: V3, a: number): V3 => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a), v[2]];
+const toWorld = (b: RavenBody, p: V3): V3 => add(rotZ(p, b.lean), b.centre);
+const scaled = (b: RavenBody, u: V3): V3 => [u[0] * b.half[0], u[1] * b.half[1], u[2] * b.half[2]];
+// A point on the torso surface in body-local scaled coordinates (before the lean), and its outward normal.
+export function torsoSurface(b: RavenBody, s: number, phi: number): { p: V3; n: V3 } {
+  const e = 1e-3;
+  const P = (ss: number, pp: number): V3 => scaled(b, torsoUnit(ss, pp));
+  const ds = sub(P(Math.min(0.999, s + e), phi), P(Math.max(0.001, s - e), phi));
+  const dp = sub(P(s, phi + e), P(s, phi - e));
+  return { p: P(s, phi), n: unit(cross(dp, ds)) };
+}
+// The neck base: on the upper chest, sunk below the surface so the neck grows out of the chest.
+export const RAVEN_NECK_S = 0.72;
+export const RAVEN_NECK_SINK = 0.04; // H
+export function ravenPivot(b: RavenBody): V3 {
+  const { p, n } = torsoSurface(b, RAVEN_NECK_S, Math.PI / 2);
+  return toWorld(b, sub(p, mul(n, RAVEN_NECK_SINK * b.Hc)));
+}
+
+// ---- Head frame: head, upper beak and lower mandible ----
+export function ravenHeadStations(): Station[] {
+  return stationsOf(catmull(RAVEN_HEAD_KNOTS, RAVEN_HEAD_PER_SEG));
+}
+export interface RavenHead { head: MeshData; upper: MeshData; lower: MeshData }
+export function ravenHead(Hc: number): RavenHead {
+  const st = ravenHeadStations();
+  const fr = pathFrames(st.map((s) => s.c), [0, 1, 0]);
+  const cut = RAVEN_BEAK_ROOT * RAVEN_HEAD_PER_SEG; // the shared ring
+  const mh = new MeshBuilder();
+  mh.loft(st.slice(0, cut + 1), fr.slice(0, cut + 1), RAVEN_HEAD_RADIAL, 0.2, null);
   const mu = new MeshBuilder();
-  mu.loft(up, upFr, BEAK_RADIAL, 'cap', 'cap', 0.9);
-
-  // Underside of the upper mandible by z (linear between its own stations).
+  mu.loft(st.slice(cut), fr.slice(cut), RAVEN_HEAD_RADIAL, null, 0.9);
+  // lower mandible: its top rises into the underside of the upper beak
+  const up = st.slice(cut);
   const underside = (z: number): number => {
     for (let i = 0; i < up.length - 1; i++) {
       const [p, q] = [up[i]!, up[i + 1]!];
@@ -198,151 +283,146 @@ export function ravenBeak(Hc: number): RavenBeak {
     }
     return up[up.length - 1]!.c[1] - up[up.length - 1]!.rb;
   };
-  const lowKnots = catmull(RAVEN_BEAK_LOWER.map((k) => [k[0]!, k[1]!, k[2]!, k[3]!]), BEAK_PER_SEG);
-  const lo: Station[] = lowKnots.map(([z, ra, rt, rb]) => {
-    const top = underside(z!) + RAVEN_BEAK_OVERLAP * rt!; // rises into the upper mandible
-    return { c: [0, top - rt!, z!] as V3, ra: ra!, rt: rt!, rb: rb! };
-  });
+  const lo = catmull(RAVEN_LOWER_KNOTS, 6).map(([z, ra, rt, rb]): Station => ({ c: [0, underside(z!) + RAVEN_LOWER_OVERLAP * rt! - rt!, z!], ra: ra!, rt: rt!, rb: rb! }));
   const ml = new MeshBuilder();
-  ml.loft(lo, pathFrames(lo.map((s) => s.c), [0, 1, 0]), BEAK_RADIAL, 'cap', 'cap', 0.9);
+  ml.loft(lo, pathFrames(lo.map((s) => s.c), [0, 1, 0]), 18, 0.5, 0.9);
+  return { head: mh.mesh(Hc), upper: mu.mesh(Hc), lower: ml.mesh(Hc) };
+}
+// A point and its outward normal on the head surface at path height z (head frame, H), at the angle q above the width axis (+x side).
+export function ravenHeadSurface(z: number, q: number): { p: V3; n: V3 } {
+  const st = ravenHeadStations();
+  const fr = pathFrames(st.map((s) => s.c), [0, 1, 0]);
+  let k = 0;
+  for (let i = 0; i < st.length; i++) if (Math.abs(st[i]!.c[2] - z) < Math.abs(st[k]!.c[2] - z)) k = i;
+  const [s, f] = [st[k]!, fr[k]!];
+  const [c, sn] = [Math.cos(q), Math.sin(q)];
+  const r = sn >= 0 ? s.rt : s.rb;
+  const p = add(s.c, add(mul(f.a, c * s.ra), mul(f.b, sn * r)));
+  return { p, n: unit(add(mul(f.a, c / s.ra), mul(f.b, sn / r))) };
+}
 
-  // The gape: where the two mandible outlines cross, on each side, as one thin dark tube following the groove.
-  const mg = new MeshBuilder();
-  for (const side of [-1, 1]) {
-    const pts: V3[] = [];
-    const rows: Station[] = [];
-    for (const s of lo) {
-      if (s.ra < 0.012) continue; // the last stretch is the closed tip
-      const u = up.reduce((best, q) => (Math.abs(q.c[2] - s.c[2]) < Math.abs(best.c[2] - s.c[2]) ? q : best), up[0]!);
-      // Point on the lower ellipse's top half whose height equals the upper mandible's underside plus the overlap: the groove line.
-      const y = u.c[1] - u.rb + RAVEN_BEAK_OVERLAP * s.rt * 0.5;
-      const dy = (y - s.c[1]) / (y >= s.c[1] ? s.rt : s.rb);
-      const x = s.ra * Math.sqrt(Math.max(0, 1 - Math.min(1, dy * dy)));
-      pts.push([side * Math.max(x, 0.004), y, s.c[2]]);
-    }
-    const g = pathFrames(pts, [0, 1, 0]);
-    for (const p of pts) rows.push({ c: p, ra: RAVEN_GAPE_RADIUS, rt: RAVEN_GAPE_RADIUS, rb: RAVEN_GAPE_RADIUS });
-    mg.loft(rows, g, 6, 'cap', 'cap', 0.8);
+// ---- World frame: tail, wings, bib ----
+const plateau = (v: number): number => Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(v), 6))); // flat top, rounded edge
+const TAIL_PITCH = 10 * DEG;
+const TAIL_SAG = 6 * DEG;
+export const RAVEN_TAIL_ROOT_S = 0.12;
+export const RAVEN_TAIL_PLATES = [-2, -1, 0, 1, 2] as const;
+const TAIL_LENGTH = 0.68; // H, the centre plate from the root
+const TAIL_LENGTH_SHARE = [0.8, 0.91, 1, 0.91, 0.8];
+const TAIL_FAN = 0.085; // rad between neighbouring plates
+const TAIL_THICK = 0.012; // H, half thickness of a plate
+const TAIL_HALF_WIDTH: readonly (readonly number[])[] = [[0, 0.06], [0.35, 0.088], [0.7, 0.078], [0.9, 0.05], [1, 0.016]]; // u, half width (H)
+const interp = (tab: readonly (readonly number[])[], u: number): number => {
+  for (let i = 0; i < tab.length - 1; i++) {
+    if (u <= tab[i + 1]![0]!) return tab[i]![1]! + ((tab[i + 1]![1]! - tab[i]![1]!) * (u - tab[i]![0]!)) / (tab[i + 1]![0]! - tab[i]![0]!);
   }
-  return { upper: mu.mesh(Hc), lower: ml.mesh(Hc), gape: mg.mesh(Hc) };
-}
-
-// ---- World frame: wings, tail, legs and toes ----
-export interface RavenBody {
-  Hc: number; // raven scale in world units
-  half: V3; // body half extents (x, y, z): z already includes the length ratio
-  centre: V3; // body centre in the world, lift included
-  lean: number; // posture lean about z (radians), the body's own rotation
-  sag: number; // 0 fresh, 1 wilted: the wing tips and the tail end hang lower
-}
-const EGG_TOP = 0.14;
-const EGG_BOTTOM = 0.06;
-// Egg half width at (relative height y1 = (y - cy) / half y, z) in the body frame: the renderer's egg (narrower toward the top, fuller toward the bottom).
-export function eggHalfWidth(b: RavenBody, y1: number, z: number): number {
-  const f = y1 > 0 ? 1 - EGG_TOP * y1 : 1 - EGG_BOTTOM * y1;
-  const zz = z / (b.half[2] * f);
-  return b.half[0] * f * Math.sqrt(Math.max(0, 1 - y1 * y1 - zz * zz));
-}
-// Body-frame point (x, y, z with y relative to the body centre) to the world: the lean is the body's own rotation about its centre.
-function toWorld(b: RavenBody, p: V3): V3 {
-  const [c, s] = [Math.cos(b.lean), Math.sin(b.lean)];
-  return [p[0] * c - p[1] * s + b.centre[0], p[0] * s + p[1] * c + b.centre[1], p[2] + b.centre[2]];
-}
-const rotLean = (b: RavenBody, v: V3): V3 => {
-  const [c, s] = [Math.cos(b.lean), Math.sin(b.lean)];
-  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+  return tab[tab.length - 1]![1]!;
 };
-
-// Wing centre line on the flank: (relative height y1, relative depth z1, half width in H, half thickness in H, floor on x as a share of half width).
-export const RAVEN_WING: readonly (readonly number[])[] = [
-  [0.6, 0.5, 0.05, 0.017, 0],
-  [0.42, 0.22, 0.112, 0.018, 0],
-  [0.2, -0.15, 0.135, 0.017, 0],
-  [0.0, -0.62, 0.11, 0.015, 0.2],
-  [-0.15, -1.05, 0.062, 0.012, 0.3],
-  [-0.3, -1.4, 0.008, 0.008, 0.14],
-];
-const WING_SAG = 0.05; // H, the tip hangs this much lower when wilted (ramps in over the rear half)
-const WING_RADIAL = 16;
-const WING_PER_SEG = 7;
-
-function wingPath(b: RavenBody, side: number): { st: Station[]; fr: Frame[]; centre: V3[] } {
-  const rows = catmull(RAVEN_WING, WING_PER_SEG);
-  const n = rows.length;
-  const centre: V3[] = [];
-  const st: Station[] = [];
-  const nrm: V3[] = [];
-  rows.forEach((r, i) => {
-    const [y1, z1, ra, rt, xFloor] = [r[0]!, r[1]!, r[2]! * b.Hc, r[3]! * b.Hc, r[4]!];
-    const y = y1 * b.half[1];
-    const z = z1 * b.half[2];
-    const sag = b.sag * WING_SAG * b.Hc * smooth(0.35, 1, i / (n - 1));
-    const surf = eggHalfWidth(b, Math.max(-1, Math.min(1, y1)), z);
-    const x = Math.max(surf, xFloor * b.half[0] * 1.4) + 0.5 * rt;
-    centre.push([side * x, y - sag, z]);
-    // outward normal of the egg at this point (gradient), kept sideways even where the body ends
-    const g: V3 = unit([side * Math.max(surf, 0.2 * b.half[0]) / (b.half[0] ** 2), y1 / b.half[1], z / (b.half[2] ** 2) * 0.6]);
-    nrm.push(g);
-    st.push({ c: [0, 0, 0], ra, rt, rb: rt });
-  });
-  const fr: Frame[] = centre.map((_, i) => {
-    const t = unit(sub(centre[Math.min(n - 1, i + 1)]!, centre[Math.max(0, i - 1)]!));
-    const bb = unit(sub(nrm[i]!, mul(t, dot(nrm[i]!, t))));
-    return { a: cross(bb, t), b: bb, t };
-  });
-  return { st, fr, centre };
+interface TailFrame { root: V3; dir: V3 } // body-local scaled
+function tailFrame(b: RavenBody): TailFrame {
+  const [top, bottom] = [torsoSurface(b, RAVEN_TAIL_ROOT_S, Math.PI / 2).p, torsoSurface(b, RAVEN_TAIL_ROOT_S, (3 * Math.PI) / 2).p];
+  const pitch = TAIL_PITCH + b.sag * TAIL_SAG;
+  return { root: mul(add(top, bottom), 0.5), dir: [0, -Math.sin(pitch), -Math.cos(pitch)] };
 }
-export function ravenWing(b: RavenBody, side: number): { wing: MeshData; sheen: MeshData } {
-  const { st, fr, centre } = wingPath(b, side);
-  const world = (p: V3): V3 => toWorld(b, p);
-  const wFr: Frame[] = fr.map((f) => ({ a: rotLean(b, f.a), b: rotLean(b, f.b), t: rotLean(b, f.t) }));
-  const wSt: Station[] = st.map((s, i) => ({ ...s, c: world(centre[i]!) }));
-  const m = new MeshBuilder();
-  m.loft(wSt, wFr, WING_RADIAL, 'cap', 'cap', 0.8);
-  // A narrow sheen stripe along the upper half of the outer face (a thin slab lying on the surface).
-  const k0 = Math.round(wSt.length * 0.06);
-  const k1 = Math.round(wSt.length * 0.7);
-  const sh = new MeshBuilder();
-  const sSt: Station[] = [];
-  const sFr: Frame[] = [];
-  for (let i = k0; i <= k1; i++) {
-    const s = st[i]!;
-    const f = wFr[i]!;
-    const lift = s.rt * 0.92; // the slab's centre sits on the wing's outer face
-    const u = (i - k0) / (k1 - k0);
-    const w = s.ra * 0.34 * (1 - 0.35 * u);
-    sSt.push({ c: add(add(wSt[i]!.c, mul(f.b, lift)), mul(f.a, s.ra * 0.32)), ra: w, rt: 0.0045 * b.Hc, rb: 0.0045 * b.Hc });
-    sFr.push(f);
+// The centre line of tail plate i (i = -2 .. 2), body-local scaled coordinates.
+function platePoint(b: RavenBody, tf: TailFrame, i: number, dist: number): V3 {
+  const th = i * TAIL_FAN;
+  const pitch = TAIL_PITCH + b.sag * TAIL_SAG;
+  const d: V3 = [Math.sin(th) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(th) * Math.cos(pitch)];
+  const layer = 0.0035 * (2 - Math.abs(i)) * b.Hc; // the centre plate lies highest
+  return add(add(tf.root, [i * 0.02 * b.Hc, layer, 0]), mul(d, dist));
+}
+export function ravenTail(b: RavenBody): MeshData[] {
+  const tf = tailFrame(b);
+  return RAVEN_TAIL_PLATES.map((i, k) => {
+    const L = TAIL_LENGTH * TAIL_LENGTH_SHARE[k]! * b.Hc;
+    const us = [0, 0.18, 0.4, 0.62, 0.82, 1];
+    const pts = us.map((u) => platePoint(b, tf, i, -0.05 * b.Hc + u * (L + 0.05 * b.Hc)));
+    const st: Station[] = us.map((u, n) => {
+      const hw = interp(TAIL_HALF_WIDTH, u) * b.Hc;
+      return { c: toWorld(b, pts[n]!), ra: hw, rt: TAIL_THICK * b.Hc, rb: TAIL_THICK * b.Hc };
+    });
+    const wp = st.map((s) => s.c);
+    const m = new MeshBuilder();
+    m.loft(st, pathFrames(wp, rotZ([0, 1, 0], b.lean)), 14, null, 0.45); // the plates lean with the body
+    return m.mesh(1);
+  });
+}
+
+// A shell on the torso: columns of (s, phi centre, half angle, thickness in H). Each column is a ring around a thin lens that follows the
+// surface: the lower face a hair inside the torso, the upper face plateau-shaped (flat top, rounded edge), so the edge of the patch is soft.
+interface Col { s: number; phi: number; dphi: number; t: number }
+const SHELL_ACROSS = 9;
+const SHELL_IN = 0.005; // H, how far the lower face sinks into the torso
+function shellColumn(b: RavenBody, c: Col, side: number): V3[] {
+  const top: V3[] = [];
+  const bot: V3[] = [];
+  for (let k = 0; k <= SHELL_ACROSS; k++) {
+    const v = (2 * k) / SHELL_ACROSS - 1;
+    const ph = side > 0 ? c.phi + v * c.dphi : Math.PI - (c.phi + v * c.dphi);
+    const { p, n } = torsoSurface(b, c.s, ph);
+    top.push(toWorld(b, add(p, mul(n, (-SHELL_IN + (c.t + SHELL_IN) * plateau(v)) * b.Hc))));
+    bot.push(toWorld(b, add(p, mul(n, -(SHELL_IN + 0.0015) * b.Hc))));
   }
-  sh.loft(sSt, sFr, 10, 'cap', 'cap', 0.8);
-  return { wing: m.mesh(1), sheen: sh.mesh(1) };
+  return [...top, ...bot.reverse()];
+}
+// A column lying on the tail (free of the torso): a flat ribbon at tail-plate height, centre c, half width w, thickness t, local x-axis across.
+function tailColumn(b: RavenBody, c: V3, w: number, t: number, side: number): V3[] {
+  void side;
+  const top: V3[] = [];
+  const bot: V3[] = [];
+  for (let k = 0; k <= SHELL_ACROSS; k++) {
+    const v = (2 * k) / SHELL_ACROSS - 1;
+    top.push(toWorld(b, [c[0] + v * w, c[1] + (-SHELL_IN + (t + SHELL_IN) * plateau(v)) * b.Hc, c[2]]));
+    bot.push(toWorld(b, [c[0] + v * w, c[1] - SHELL_IN * b.Hc, c[2]]));
+  }
+  return [...top, ...bot.reverse()];
+}
+const colsOf = (rows: readonly (readonly number[])[], perSeg: number): Col[] =>
+  catmull(rows, perSeg).map((r) => ({ s: r[0]!, phi: r[1]! * DEG, dphi: r[2]! * DEG, t: r[3]! }));
+
+// Wing tiers: s, phi centre (deg), half angle (deg), thickness (H). Coverts lie highest on the back and shoulder, secondaries below them,
+// primaries lowest and longest; each is pointed behind, and the primaries run on over the rump onto the tail.
+export const RAVEN_WING_COVERTS: readonly (readonly number[])[] = [[0.84, 66, 5, 0.004], [0.76, 62, 15, 0.021], [0.6, 60, 21, 0.023], [0.44, 58, 17, 0.018], [0.3, 56, 7, 0.007]];
+export const RAVEN_WING_SECONDARIES: readonly (readonly number[])[] = [[0.8, 40, 5, 0.004], [0.69, 36, 15, 0.016], [0.5, 33, 21, 0.017], [0.3, 30, 17, 0.014], [0.14, 30, 8, 0.008], [0.07, 31, 1.5, 0.004]];
+export const RAVEN_WING_PRIMARIES: readonly (readonly number[])[] = [[0.74, 24, 4, 0.004], [0.62, 20, 11, 0.011], [0.42, 18, 14, 0.012], [0.24, 20, 11, 0.01], [0.1, 24, 6, 0.008]];
+// Where the primaries leave the body: distance along the centre tail plate (H), lateral offset (H), half width (H), thickness (H).
+export const RAVEN_WING_TAIL_RUN: readonly (readonly number[])[] = [[0.03, 0.05, 0.05, 0.01], [0.12, 0.06, 0.036, 0.008], [0.23, 0.055, 0.01, 0.004]];
+export interface RavenWings { coverts: MeshData; secondaries: MeshData; primaries: MeshData }
+export function ravenWing(b: RavenBody, side: number): RavenWings {
+  const shell = (rows: readonly (readonly number[])[], tail = false): MeshData => {
+    const cols = colsOf(rows, 5);
+    const rings = cols.map((c) => shellColumn(b, c, side));
+    if (tail) {
+      const tf = tailFrame(b);
+      const centreOf = (d: number): V3 => platePoint(b, tf, 0, d * b.Hc);
+      for (const [d, lat, w, t] of RAVEN_WING_TAIL_RUN) {
+        const c = centreOf(d!);
+        rings.push(tailColumn(b, [side * lat! * b.Hc, c[1] + 0.012 * b.Hc, c[2]], w! * b.Hc, t!, side));
+      }
+    }
+    const m = new MeshBuilder();
+    m.rings(rings, 0.6, 0.6);
+    return m.mesh(1);
+  };
+  return { coverts: shell(RAVEN_WING_COVERTS), secondaries: shell(RAVEN_WING_SECONDARIES), primaries: shell(RAVEN_WING_PRIMARIES, true) };
 }
 
-// Tail: a flat wedge. Knots: z1 (relative depth), relative height, half width (share of the body half width), half thickness (H).
-export const RAVEN_TAIL: readonly (readonly number[])[] = [
-  [-0.66, -0.18, 0.5, 0.016],
-  [-1.05, -0.3, 0.46, 0.0145],
-  [-1.5, -0.44, 0.32, 0.013],
-  [-1.95, -0.56, 0.17, 0.0115],
-  [-2.2, -0.62, 0.075, 0.01],
-];
-const TAIL_SAG = 0.045;
-const TAIL_RADIAL = 16;
-const TAIL_PER_SEG = 7;
-export function ravenTail(b: RavenBody): MeshData {
-  const rows = catmull(RAVEN_TAIL, TAIL_PER_SEG);
-  const n = rows.length;
-  const pts: V3[] = rows.map((r, i) => [0, r[1]! * b.half[1] - b.sag * TAIL_SAG * b.Hc * smooth(0.2, 1, i / (n - 1)), r[0]! * b.half[2]]);
-  const st: Station[] = rows.map((r) => ({ c: [0, 0, 0] as V3, ra: r[2]! * b.half[0], rt: r[3]! * b.Hc, rb: r[3]! * b.Hc }));
-  const fr = pathFrames(pts, [0, 1, 0]).map((f) => ({ a: rotLean(b, f.a), b: rotLean(b, f.b), t: rotLean(b, f.t) }));
-  const wst = st.map((s, i) => ({ ...s, c: toWorld(b, pts[i]!) }));
-  const m = new MeshBuilder();
-  m.loft(wst, fr, TAIL_RADIAL, 'cap', 'cap', 0.35);
-  return m.mesh(1);
+// Bib: a partial shell over the upper chest and shoulders from the neck base, with a soft fringe under its edge. Half angle about the back line.
+export const RAVEN_BIB: readonly (readonly number[])[] = [[0.58, 90, 24, 0.008], [0.66, 90, 38, 0.012], [0.78, 90, 52, 0.014], [0.9, 90, 62, 0.014], [0.975, 90, 62, 0.01], [0.994, 90, 40, 0.004]];
+export const RAVEN_BIB_FRINGE = { extra: 7, thin: 0.5 } as const; // degrees wider, share of the bib thickness
+export function ravenBib(b: RavenBody): { bib: MeshData; fringe: MeshData } {
+  const build = (rows: readonly (readonly number[])[]): MeshData => {
+    const m = new MeshBuilder();
+    m.rings(catmull(rows, 4).map((r) => shellColumn(b, { s: r[0]!, phi: r[1]! * DEG, dphi: r[2]! * DEG, t: r[3]! }, 1)), 0.15, 0.1);
+    return m.mesh(1);
+  };
+  const fringe = RAVEN_BIB.map((r) => [Math.max(0.5, r[0]! - 0.02), r[1]!, r[2]! + RAVEN_BIB_FRINGE.extra, r[3]! * RAVEN_BIB_FRINGE.thin]);
+  return { bib: build(RAVEN_BIB), fringe: build(fringe) };
 }
 
-// Legs: thin, from inside the belly to the ankle. Toes: three forward, one back, lying on the ground and fanned out.
-export const RAVEN_LEG = { x: 0.3, z: 0.05, top: 0.1, radiusTop: 0.026, radiusAnkle: 0.019, ankle: 0.034 } as const; // x share of the half width, z share of the half depth, top = how far inside the body (share of half height) the leg starts, radii and ankle height in H
+// ---- Legs ----
+export const RAVEN_LEG = { x: 0.3, s: 0.58, radiusTop: 0.026, radiusAnkle: 0.019, ankle: 0.034, thigh: 0.052 } as const; // x: share of the half width; s: along the torso; radii and heights in H
 export const RAVEN_TOES: readonly { yaw: number; length: number }[] = [
   { yaw: -0.58, length: 0.095 },
   { yaw: 0, length: 0.115 },
@@ -350,37 +430,70 @@ export const RAVEN_TOES: readonly { yaw: number; length: number }[] = [
   { yaw: Math.PI, length: 0.06 },
 ];
 export const RAVEN_TOE_RADIUS = { root: 0.0185, tip: 0.0105 } as const;
-export function ravenLeg(b: RavenBody, side: number): { leg: MeshData; foot: MeshData; ground: V3 } {
+// The point on the underside of the torso at section s whose x is the given share of the half width (body-local scaled coordinates).
+function underside(b: RavenBody, s: number, xShare: number): V3 {
+  let best = torsoSurface(b, s, 3 * Math.PI / 2).p;
+  for (let d = 200; d <= 340; d++) {
+    const p = torsoSurface(b, s, d * DEG).p;
+    if (Math.abs(p[0] / b.half[0] - xShare) < Math.abs(best[0] / b.half[0] - xShare)) best = p;
+  }
+  return best;
+}
+export function ravenLeg(b: RavenBody, side: number): { leg: MeshData; thigh: MeshData; foot: MeshData } {
   const L = RAVEN_LEG;
-  const x = side * L.x * b.half[0];
-  const z = L.z * b.half[2];
-  const top = b.centre[1] - L.top * b.half[1];
+  const u = underside(b, L.s, side * L.x);
+  const hip = toWorld(b, [u[0], u[1] + 0.075 * b.Hc, u[2]]);
+  const [x, z] = [hip[0], hip[2]];
   const ankle = L.ankle * b.Hc;
-  const pts: V3[] = [[x, top, z], [x, (top + ankle) / 2, z], [x, ankle, z]];
-  const st: Station[] = [L.radiusTop, (L.radiusTop + L.radiusAnkle) / 2, L.radiusAnkle].map((r) => ({ c: [0, 0, 0] as V3, ra: r * b.Hc, rt: r * b.Hc, rb: r * b.Hc }));
-  const lst = st.map((s, i) => ({ ...s, c: pts[i]! }));
+  const pts: V3[] = [[x, hip[1], z], [x, (hip[1] + ankle) / 2, z], [x, ankle, z]];
+  const r = [L.radiusTop, (L.radiusTop + L.radiusAnkle) / 2, L.radiusAnkle].map((q) => q * b.Hc);
   const m = new MeshBuilder();
-  m.loft(lst, pathFrames(pts, [0, 0, 1]), 12, 'none', 'cap', 0.7);
+  m.loft(pts.map((c, i) => ({ c, ra: r[i]!, rt: r[i]!, rb: r[i]! })), pathFrames(pts, [0, 0, 1]), 12, null, 0.7);
+  // thigh: a feathered bulge around the top of the leg, half sunk into the belly
+  const tp: V3[] = [-0.075, -0.04, 0, 0.04, 0.075].map((dy) => [x, hip[1] + dy * b.Hc, z] as V3);
+  const tr = [0.02, 0.038, 0.046, 0.036, 0.016].map((q) => q * b.Hc);
+  const th = new MeshBuilder();
+  th.loft(tp.map((c, i) => ({ c, ra: tr[i]!, rt: tr[i]! * 1.15, rb: tr[i]! * 1.15 })), pathFrames(tp, [0, 0, 1]), 14, 0.3, 0.3);
   const f = new MeshBuilder();
   for (const toe of RAVEN_TOES) {
     const dir: V3 = [Math.sin(toe.yaw) * side, 0, Math.cos(toe.yaw)]; // the fan opens outward on both feet
     const steps = 5;
-    const tp: V3[] = [];
+    const tpts: V3[] = [];
     const ts: Station[] = [];
     for (let i = 0; i <= steps; i++) {
-      const u = i / steps;
-      const r = (RAVEN_TOE_RADIUS.root + (RAVEN_TOE_RADIUS.tip - RAVEN_TOE_RADIUS.root) * u) * b.Hc;
-      // the toe lies on the ground: its lowest point is y = 0, so the centre line rides at its own radius
-      const p: V3 = [x + dir[0] * toe.length * b.Hc * u, r, z + dir[2] * toe.length * b.Hc * u];
-      tp.push(p);
-      ts.push({ c: p, ra: r, rt: r, rb: r });
+      const q = i / steps;
+      const rad = (RAVEN_TOE_RADIUS.root + (RAVEN_TOE_RADIUS.tip - RAVEN_TOE_RADIUS.root) * q) * b.Hc;
+      const p: V3 = [x + dir[0] * toe.length * b.Hc * q, rad, z + dir[2] * toe.length * b.Hc * q]; // lies on the ground: the lowest point is y = 0
+      tpts.push(p);
+      ts.push({ c: p, ra: rad, rt: rad, rb: rad });
     }
-    f.loft(ts, pathFrames(tp, [0, 1, 0]), 10, 'cap', 'cap', 0.8);
+    f.loft(ts, pathFrames(tpts, [0, 1, 0]), 10, 0.8, 0.8);
   }
-  return { leg: m.mesh(1), foot: f.mesh(1), ground: [x, 0, z] };
+  return { leg: m.mesh(1), thigh: th.mesh(1), foot: f.mesh(1) };
 }
 
 // ---- Measurements used by the tests and the review tooling ----
+// Signed distance of a world point from the torso surface (outside positive), in world units: the nearest of a dense patch of surface samples around the
+// point's own section, signed by that sample's outward normal. Only meaningful along the torso (not past the rump).
+export function torsoGap(b: RavenBody, world: V3): number {
+  const l = rotZ(sub(world, b.centre), -b.lean);
+  const s0 = (l[2] / b.half[2] + 1) / 2;
+  let best = Infinity;
+  let signed = 0;
+  for (let ds = -4; ds <= 4; ds++) {
+    const s = Math.min(0.998, Math.max(0.002, s0 + ds * 0.006));
+    for (let j = 0; j < 120; j++) {
+      const phi = (2 * Math.PI * j) / 120;
+      const p = scaled(b, torsoUnit(s, phi));
+      const d = len(sub(l, p));
+      if (d < best) {
+        best = d;
+        signed = dot(sub(l, p), torsoSurface(b, s, phi).n);
+      }
+    }
+  }
+  return signed >= 0 ? best : -best;
+}
 export function meshBounds(m: MeshData): { min: V3; max: V3 } {
   const min: V3 = [Infinity, Infinity, Infinity];
   const max: V3 = [-Infinity, -Infinity, -Infinity];
