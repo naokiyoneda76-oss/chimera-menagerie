@@ -5,8 +5,8 @@
 //   float 0.032 (half-wave: 0.5 + 0.5 sin(1.28 t)), roll 0.018 sin(0.91 t), pitch 0.009 sin(0.78 t), breath 1.6% sin(1.52 t) (height x0.32),
 //   contact shadow -4% with the lift, blink every 4.65 s (phase 1.15) with both edges eased and a closure of 98.5%,
 //   ear twitch: pulse max(0, sin(0.91 t + 1.4 side))^14 x sin(7.28 t + side), displacement (side 0.08, 0.04, 0.085) x weight x pulse.
-// Bear polish round 1 moved the ears inward and made them shorter, so the weight window follows them: smoothstep(0.15, 0.45, |x|) x
-// smoothstep(2.4, 2.66, y) x (1 - smoothstep(0.1, 0.3, z)) (it is 1 at the ear centre, 0 on the body).
+// Structure stage (the bear is a grounded quadruped): the float and its shadow pulse are off (BEAR_FLOAT = 0), so the four soles stay on the ground;
+// the ear twitch moves only the ear parts, scaled to the ear size (the #85 offsets were 0.4 / 0.2 / 0.42 of its 0.2-unit ear radius).
 // All of them scale with the amplitude; the clock advances by min(frame step, 50 ms) x speed.
 
 export interface BearMotionRates {
@@ -33,6 +33,7 @@ const smooth = (a: number, b: number, x: number): number => {
 
 export const BEAR_BLINK_PERIOD = 4.65;
 export const BEAR_BREATH_AMPLITUDE = 0.016;
+export const BEAR_FLOAT = 0; // share of the #85 float (0.032 units) and of its contact shadow pulse that is used
 
 export interface BearIdle {
   float: number; // world units, added to the creature's height
@@ -51,25 +52,21 @@ export function bearIdle(t: number, amplitude: number, unit: number): BearIdle {
   const breath = Math.sin(t * 1.52) * BEAR_BREATH_AMPLITUDE * a;
   const cycle = (t + 1.15) % BEAR_BLINK_PERIOD;
   return {
-    float: (0.5 + 0.5 * lift) * 0.032 * a * unit,
+    float: (0.5 + 0.5 * lift) * 0.032 * BEAR_FLOAT * a * unit,
     rollZ: Math.sin(t * 0.91) * 0.018 * a,
     pitchX: Math.sin(t * 0.78) * 0.009 * a,
     scaleXZ: 1 + breath,
     scaleY: 1 + breath * 0.32,
-    shadow: 1 - lift * 0.04 * a,
+    shadow: 1 - lift * 0.04 * BEAR_FLOAT * a,
     blink: Math.min(1, a) * 0.985 * smooth(0, 0.095, cycle) * (1 - smooth(0.12, 0.27, cycle)),
   };
 }
 
-// Ear twitch displacement (unit space, #84 axes) of a point at `rest` (unit space) on the ear of `side` (-1 left, +1 right).
-export function bearEarWeight(rest: readonly [number, number, number]): number {
-  return smooth(0.15, 0.45, Math.abs(rest[0])) * smooth(2.4, 2.66, rest[1]) * (1 - smooth(0.1, 0.3, rest[2]));
-}
-export function bearEarTwitch(t: number, amplitude: number, side: number, rest: readonly [number, number, number]): [number, number, number] {
-  const w = bearEarWeight(rest);
+// Ear twitch offset (world units) of the ear parts of `side` (-1 left, +1 right); size = the ear radius in world units.
+export function bearEarTwitch(t: number, amplitude: number, side: number, size: number): [number, number, number] {
   const pulse = Math.pow(Math.max(0, Math.sin(t * 0.91 + side * 1.4)), 14) * Math.sin(t * 7.28 + side);
-  const k = amplitude * w * pulse;
-  return [side * k * 0.08, k * 0.04, k * 0.085];
+  const k = amplitude * pulse * size;
+  return [side * k * 0.4, k * 0.2, k * 0.42];
 }
 
 // Pose of one rigid eye part: the blink squashes height and depth toward the eye centre (the #85 rule: y mixed to the centre by the blink, z by 0.32 x).

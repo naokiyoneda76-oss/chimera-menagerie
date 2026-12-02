@@ -1,375 +1,169 @@
-// Brown bear (Ursus): one continuous sculpted core (belly, shoulder mass, hump, neck, head and snout are the same surface, no neck part and no head
-// ellipsoid), and the weather, posture-lean and droop deformation of it. Pure TypeScript: no three.js, no DOM, no clock, no randomness.
+// Brown bear (Ursus), structure stage: a horizontal quadruped built as ONE surface. The torso, the shoulder hump, the stocky neck, the head and the
+// muzzle are a single sweep along the body (rings in planes across it, from the rump to the nose); the four legs (bear-limbs.ts) are swept tubes
+// buried in that torso with lofted, grounded paws. One vertex buffer, one material: the head colour, the lighter lip and chin and the darker lower
+// legs are vertex colour weights, so there is no colour seam anywhere. Pure TypeScript: no three.js, no DOM, no clock, no randomness.
 //
-// Bear polish round 1 (blind feedback): the core is no longer the single tapered #84 egg tube. It is a hand-sculpted profile (BEAR_PROFILE_KNOTS): a
-// tapered belly, a broad shoulder mass with a back hump behind a smaller head, a cheek ruff, and a snout lobe that is part of the surface. The idle motion
-// numbers of #85 and the eye / ear / nose / mouth accessories are unchanged in spirit; their placement is derived from this surface.
-// Lengths in the "unit" space below: ground y = 0, the ear tops are the highest point (BEAR_TOP). The world scale is `BEAR_SCALE`.
+// Units: u = withers (hump) height = 1. Raw body frame: x across (+x = the bear's left), y up, z from the rump (z = 0) to the nose. The scene frame
+// is the raw frame with z centred on the body (BEAR_Z_MID), scaled by the world scale s. The default view turns the bear by BEAR_YAW (renderer rig).
+
+import { bearCatmull, bearLegGrids } from './bear-limbs.ts';
 
 export type V3 = [number, number, number];
 
-// ---- sculpted profile (unit space) ----
-// Knots: height y, half width rx, front z at the centre line (zF), back z at the centre line (zB). A parametric uniform Catmull-Rom through them
-// gives the dense profile (the knots are not evenly spaced in y, so the curve, not a function of y, is sampled).
-export const BEAR_PROFILE_KNOTS: readonly (readonly [number, number, number, number])[] = [
-  [0.44, 0.0, 0.1, 0.1], // belly pole (hidden between the legs)
-  [0.47, 0.2, 0.22, -0.26],
-  [0.56, 0.42, 0.46, -0.5],
-  [0.78, 0.7, 0.72, -0.8], // slim, tapered belly (round 2: no barrel)
-  [1.05, 0.86, 0.82, -0.96],
-  [1.35, 0.97, 0.88, -1.06],
-  [1.62, 1.1, 0.9, -1.12], // widest: the shoulder mass, above the belly
-  [1.85, 0.98, 0.88, -1.14], // top of the shoulders, hump behind
-  [2.0, 0.72, 0.84, -0.86], // the neck is clearly narrower than the shoulders
-  [2.14, 0.68, 0.86, -0.58],
-  [2.28, 0.73, 0.88, -0.46], // cheek ruff, the head's widest
-  [2.45, 0.66, 0.84, -0.4],
-  [2.62, 0.5, 0.72, -0.36],
-  [2.74, 0.3, 0.54, -0.3],
-  [2.81, 0.14, 0.34, -0.2],
-  [2.84, 0.0, 0.1, 0.1], // crown pole
+// ---- body profile (raw frame) ----
+// Rows: z, top line T, under line U, half width a, cross-section exponent p (superellipse, 2 = ellipse; a little squarer through the torso).
+export const BEAR_BODY_ROWS: readonly (readonly [number, number, number, number, number])[] = [
+  [0.0, 0.62, 0.62, 0.0, 2.0], // rump pole
+  [0.012, 0.7, 0.52, 0.09, 2.2],
+  [0.05, 0.76, 0.46, 0.17, 2.3],
+  [0.12, 0.8, 0.44, 0.22, 2.4],
+  [0.24, 0.8, 0.435, 0.25, 2.4], // rump top 0.80
+  [0.4, 0.805, 0.44, 0.252, 2.4],
+  [0.6, 0.825, 0.42, 0.255, 2.4], // flank: the under line rises toward the hind legs
+  [0.8, 0.885, 0.385, 0.268, 2.4],
+  [0.98, 0.945, 0.355, 0.285, 2.4],
+  [1.14, 1.0, 0.345, 0.29, 2.4], // withers hump (1.0) above the shoulders, brisket the lowest under line
+  [1.26, 0.955, 0.36, 0.285, 2.3],
+  [1.35, 0.9, 0.42, 0.265, 2.2], // shoulder front, the neck begins
+  [1.42, 0.86, 0.47, 0.235, 2.1], // stocky neck
+  [1.48, 0.835, 0.51, 0.21, 2.0], // occiput
+  [1.56, 0.83, 0.52, 0.2, 2.0], // cranium, widest
+  [1.64, 0.8, 0.52, 0.18, 2.0],
+  [1.7, 0.75, 0.515, 0.15, 2.0], // stop: forehead steps down to the muzzle
+  [1.78, 0.7, 0.505, 0.125, 2.0], // muzzle
+  [1.86, 0.66, 0.505, 0.1, 2.1],
+  [1.92, 0.628, 0.51, 0.078, 2.1],
+  [1.955, 0.6, 0.52, 0.045, 2.0],
+  [1.972, 0.565, 0.545, 0.018, 2.0],
+  [1.976, 0.555, 0.555, 0.0, 2.0], // nose pole
 ];
-export const BEAR_PROFILE_SAMPLES = 480;
-// Snout lobe: a bump of the front of the head that blends into the surface (no separate muzzle ellipsoid under the skin).
-export const BEAR_SNOUT = { y0: 1.8, y1: 2.46, peak: 0.38, sigma: 0.55 } as const; // sigma: angular width (rad) of the lobe about the centre line
-export const BEAR_TOP = 2.9; // highest point: the ear tops (see BEAR_EAR)
-export const BEAR_NEUTRAL_HEIGHT = 2.8978; // world height of the L57 bear at bulk 1 / neutral posture (its framing.height), so the stage framing is unchanged
-export const BEAR_SCALE = BEAR_NEUTRAL_HEIGHT / BEAR_TOP; // world units per unit
-export const BEAR_YB = 1.75; // ring at the head group origin (the shoulder top): nothing above it bends, so the head above is rigid
-export const BEAR_WEATHER_RESPONSE = 0.5; // share of (bulk x posture width - 1) that reaches the belly and shoulder radii
-export const BEAR_MID_FROM = 0.5; // weather weight: 0 at the base, 1 over the belly, 0 again at the head
-export const BEAR_MID_FULL = 1.0;
-export const BEAR_MID_OUT_FROM = 1.4;
-export const BEAR_MID_OUT_TO = 1.95;
-export const BEAR_LEAN_FROM = 0.08;
-export const BEAR_LEAN_PEAK = 0.72;
-export const BEAR_LEAN_BACK = 0.95; // the lean is straightened again between here and BEAR_YB, so the head is translated and not turned
-export const BEAR_DROOP_FROM = 1.0; // the forward droop is one smooth bend between here and BEAR_YB (the belly and the leg roots stay put)
-export const BEAR_TAIL_Y = 0.85; // tail nub height
-
-// Uniform Catmull-Rom with clamped ends: the curve through the control points, sampled at samples + 1 positions.
-export function bearSpline(ctrl: readonly (readonly number[])[], samples: number): number[][] {
-  const n = ctrl.length;
-  const get = (i: number): readonly number[] => ctrl[Math.max(0, Math.min(n - 1, i))]!;
-  const out: number[][] = [];
-  const segs = n - 1;
-  for (let s = 0; s <= samples; s++) {
-    const u = (s / samples) * segs;
-    const i = Math.min(segs - 1, Math.floor(u));
-    const t = u - i;
-    const p0 = get(i - 1);
-    const p1 = get(i);
-    const p2 = get(i + 1);
-    const p3 = get(i + 2);
-    out.push(
-      p1.map((_, a) => {
-        const t2 = t * t;
-        const t3 = t2 * t;
-        return 0.5 * (2 * p1[a]! + (-p0[a]! + p2[a]!) * t + (2 * p0[a]! - 5 * p1[a]! + 4 * p2[a]! - p3[a]!) * t2 + (-p0[a]! + 3 * p1[a]! - 3 * p2[a]! + p3[a]!) * t3);
-      }),
-    );
-  }
-  return out;
-}
+export const BEAR_BODY_SUB = 3; // rings per row segment
+export const BEAR_BODY_SIDES = 36;
+export const BEAR_Z_MID = BEAR_BODY_ROWS[BEAR_BODY_ROWS.length - 1]![0] / 2; // the body is centred on z, so it turns about its middle
+export const BEAR_PIVOT_Z = 1.35; // raw z of the head group pivot (the neck base at the shoulder front); the head turns about it
+export const BEAR_DROOP_FROM = 1.1; // the droop bends the neck between here and the pivot; everything ahead of the pivot turns rigidly
+export const BEAR_YAW = (-25 * Math.PI) / 180; // default view: the nose turns 25 degrees, so the default camera (37 degrees) sees a 3/4 profile
+export const BEAR_WEATHER_RESPONSE = 0.5; // share of (bulk x posture width - 1) that reaches the torso width and belly depth
+export const BEAR_LEAN_RESPONSE = 0.5; // share of the posture tilt that leans the body sideways (the paws stay put)
+export const BEAR_TARGET_FRAMING = 2.8978; // world framing height of the neutral bear (the L57 bear's), so the world scale of the stage is unchanged
+export const BEAR_FIT_FRACTION = 0.99; // every point of the bear stays inside this share of the stage half size, at every orbit angle
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-
-// Snout lobe height at unit height y (0 outside its range) and its angular falloff about the front centre line (theta = pi / 2).
-export function bearSnoutAt(y: number): number {
-  const S = BEAR_SNOUT;
-  if (y <= S.y0 || y >= S.y1) return 0;
-  const u = Math.sin((Math.PI * (y - S.y0)) / (S.y1 - S.y0));
-  return S.peak * u * u;
-}
-const lobe = (theta: number): number => (Math.sin(theta) > 0 ? Math.exp(-0.5 * ((theta - Math.PI / 2) / BEAR_SNOUT.sigma) ** 2) : 0);
-
-// ---- neutral dense profile table (module level, computed once) ----
-interface Table {
-  n: number;
-  y: Float64Array;
-  rx: Float64Array; // half width
-  zc: Float64Array; // ring centre offset along z (front)
-  d: Float64Array; // half depth
-  m: Float64Array; // snout lobe height
-  yBottom: number;
-  yTop: number;
-}
-let TABLE: Table | null = null;
-
-function table(): Table {
-  if (TABLE !== null) return TABLE;
-  const dense = bearSpline(BEAR_PROFILE_KNOTS, BEAR_PROFILE_SAMPLES);
-  // The parametric curve may overshoot y a hair at the ends; keep the strictly increasing run so lookups by y are well defined.
-  const rows: number[][] = [];
-  for (const p of dense) {
-    if (rows.length === 0 || p[0]! > rows[rows.length - 1]![0]! + 1e-6) rows.push(p);
-  }
-  const at = (y: number): number[] => {
-    let lo = 0;
-    let hi = rows.length - 1;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (rows[mid]![0]! <= y) lo = mid;
-      else hi = mid;
-    }
-    const a = rows[lo]!;
-    const b = rows[hi]!;
-    const t = (y - a[0]!) / (b[0]! - a[0]! || 1);
-    return a.map((v, k) => v + (b[k]! - v) * t);
-  };
-  for (const extra of [BEAR_YB, BEAR_TAIL_Y]) {
-    if (!rows.some((r) => Math.abs(r[0]! - extra) < 1e-9)) rows.push(at(extra).map((v, k) => (k === 0 ? extra : v)));
-    rows.sort((p, q) => p[0]! - q[0]!);
-  }
-  const n = rows.length;
-  const t: Table = {
-    n, y: new Float64Array(n), rx: new Float64Array(n), zc: new Float64Array(n), d: new Float64Array(n), m: new Float64Array(n),
-    yBottom: rows[0]![0]!, yTop: rows[n - 1]![0]!,
-  };
-  for (let i = 0; i < n; i++) {
-    const r = rows[i]!;
-    t.y[i] = r[0]!;
-    t.rx[i] = Math.max(0, r[1]!);
-    t.zc[i] = (r[2]! + r[3]!) / 2;
-    t.d[i] = Math.max(0, (r[2]! - r[3]!) / 2);
-    t.m[i] = i === 0 || i === n - 1 ? 0 : bearSnoutAt(r[0]!);
-  }
-  TABLE = t;
-  return t;
-}
-
-function lookup(y: number): { rx: number; zc: number; d: number; m: number } {
-  const t = table();
-  if (y <= t.y[0]!) return { rx: 0, zc: t.zc[0]!, d: 0, m: 0 };
-  if (y >= t.y[t.n - 1]!) return { rx: 0, zc: t.zc[t.n - 1]!, d: 0, m: 0 };
-  let lo = 0;
-  let hi = t.n - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (t.y[mid]! <= y) lo = mid;
-    else hi = mid;
-  }
-  const f = (y - t.y[lo]!) / (t.y[hi]! - t.y[lo]!);
-  const mix = (a: Float64Array): number => a[lo]! + (a[hi]! - a[lo]!) * f;
-  return { rx: mix(t.rx), zc: mix(t.zc), d: mix(t.d), m: bearSnoutAt(y) };
-}
-
-// Neutral half widths (x, z) at unit height y (z: the half depth of the ring, without the snout lobe).
-export function bearNeutralHalf(y: number): [number, number] {
-  const r = lookup(y);
-  return [r.rx, r.d];
-}
-export const bearBodyRange = (): [number, number] => [table().yBottom, table().yTop];
+const spow = (v: number, e: number): number => Math.sign(v) * Math.pow(Math.abs(v), e);
 
 // ---- shape parameters: weather and posture lean ----
 export interface BearShape {
-  s: number; // world units per unit (matched scale)
-  fullness: number; // weather factor of the belly and shoulder radii only (the head keeps its size)
+  s: number; // world units per bear unit
+  fullness: number; // weather factor of the torso width and belly depth (the head, the legs and the back line keep their size)
   lean: number; // posture tilt, radians (positive = the same sign as the old body rotation about z)
 }
-export const bearShapeOf = (p: Record<string, number>): BearShape => ({ s: p.s ?? BEAR_SCALE, fullness: p.fullness ?? 1, lean: p.lean ?? 0 });
+export const bearShapeOf = (p: Record<string, number>): BearShape => ({ s: p.s ?? bearScale(), fullness: p.fullness ?? 1, lean: p.lean ?? 0 });
 export const bearShapeParams = (sh: BearShape): Record<string, number> => ({ s: sh.s, fullness: sh.fullness, lean: sh.lean });
+export const bearTorsoWeight = (z: number): number => smooth(0.05, 0.3, z) * (1 - smooth(1.2, 1.38, z));
 
-export const bearMidWeight = (y: number): number => smooth(BEAR_MID_FROM, BEAR_MID_FULL, y) * (1 - smooth(BEAR_MID_OUT_FROM, BEAR_MID_OUT_TO, y));
-export const bearRadiusFactor = (sh: BearShape, y: number): number => 1 + (sh.fullness - 1) * bearMidWeight(y);
-// Ring of the weathered core at unit height y: half width, centre offset, half depth, snout lobe.
-export function bearRing(sh: BearShape, y: number): { rx: number; zc: number; d: number; m: number } {
-  const r = lookup(y);
-  const f = bearRadiusFactor(sh, y);
-  return { rx: r.rx * f, zc: r.zc, d: r.d * f, m: r.m };
+// One ring of the body: raw z, centre height, half height, half width, exponent.
+export interface BearRing {
+  z: number;
+  cy: number;
+  h: number;
+  a: number;
+  p: number;
 }
-export const bearHalf = (sh: BearShape, y: number): [number, number] => {
-  const r = bearRing(sh, y);
-  return [r.rx, r.d];
-};
-export const bearWorld = (sh: BearShape, p: readonly number[]): V3 => [sh.s * p[0]!, sh.s * p[1]!, sh.s * p[2]!];
-
-// Spine angle weights (unit height y).
-export const bearLeanAt = (sh: BearShape, y: number): number => sh.lean * smooth(BEAR_LEAN_FROM, BEAR_LEAN_PEAK, y) * (1 - smooth(BEAR_LEAN_BACK, BEAR_YB, y));
-export const bearDroopWeight = (y: number): number => smooth(BEAR_DROOP_FROM, BEAR_YB, y);
-
-// Point of a ring at angle theta (x = rx cos, z = zc + d sin, plus the snout lobe on the front half), unit space, in the ring's own frame.
-export function bearRingPoint(r: { rx: number; zc: number; d: number; m: number }, theta: number): [number, number] {
-  return [r.rx * Math.cos(theta), r.zc + r.d * Math.sin(theta) + r.m * lobe(theta)];
+function ringOf(row: readonly number[], fullness: number): BearRing {
+  const [z, T, U, a, p] = row as [number, number, number, number, number];
+  const f = 1 + (fullness - 1) * bearTorsoWeight(z);
+  const u = T - (T - U) * f; // a fuller belly hangs lower; the back line stays
+  return { z, cy: (T + u) / 2, h: (T - u) / 2, a: a * f, p };
 }
-
-// ---- dense spine: ring axis points under lean and droop, arc length preserved ----
-export interface BearSpineRing {
-  centre: V3; // the spine axis point
-  x: V3; // ring axes (unit vectors): x across, y along the spine, z front to back
-  y: V3;
-  z: V3;
+// Dense rings (BEAR_BODY_SUB per row segment), poles first and last.
+export function bearRings(fullness = 1): BearRing[] {
+  return bearCatmull(BEAR_BODY_ROWS, (BEAR_BODY_ROWS.length - 1) * BEAR_BODY_SUB).map((r) => ringOf(r, fullness));
 }
-export class BearSpine {
-  readonly n: number;
-  readonly uy: Float64Array; // unit heights of the dense samples
-  readonly wy: Float64Array; // rest world heights
-  readonly rx: Float64Array; // world half widths
-  readonly zc: Float64Array; // world ring centre offsets
-  readonly rz: Float64Array; // world half depths
-  readonly sm: Float64Array; // world snout lobe heights
-  readonly phi: Float64Array; // lean angle (about z) per sample
-  readonly dw: Float64Array; // droop weight per sample
-  readonly iPivot: number;
-  readonly cx: Float64Array;
-  readonly cy: Float64Array;
-  readonly cz: Float64Array;
-  readonly shape: BearShape;
-  private cachedTheta = Number.NaN;
-
-  constructor(shape: BearShape) {
-    this.shape = shape;
-    const t = table();
-    this.n = t.n;
-    this.uy = t.y;
-    this.wy = new Float64Array(t.n);
-    this.rx = new Float64Array(t.n);
-    this.zc = new Float64Array(t.n);
-    this.rz = new Float64Array(t.n);
-    this.sm = new Float64Array(t.n);
-    this.phi = new Float64Array(t.n);
-    this.dw = new Float64Array(t.n);
-    this.cx = new Float64Array(t.n);
-    this.cy = new Float64Array(t.n);
-    this.cz = new Float64Array(t.n);
-    for (let i = 0; i < t.n; i++) {
-      const y = t.y[i]!;
-      const f = bearRadiusFactor(shape, y);
-      this.wy[i] = shape.s * y;
-      this.rx[i] = shape.s * t.rx[i]! * f;
-      this.zc[i] = shape.s * t.zc[i]!;
-      this.rz[i] = shape.s * t.d[i]! * f;
-      this.sm[i] = shape.s * t.m[i]!;
-      this.phi[i] = bearLeanAt(shape, y);
-      this.dw[i] = bearDroopWeight(y);
-    }
-    this.iPivot = t.y.findIndex((v) => Math.abs(v - BEAR_YB) < 1e-9);
-    this.integrate(0);
-  }
-
-  // Integrate the axis for a head angle theta (forward droop about x, radians). Each segment keeps its rest length.
-  integrate(theta: number): void {
-    if (theta === this.cachedTheta) return;
-    this.cachedTheta = theta;
-    this.cx[0] = 0;
-    this.cy[0] = this.wy[0]!;
-    this.cz[0] = 0;
-    for (let i = 0; i + 1 < this.n; i++) {
-      const ds = this.wy[i + 1]! - this.wy[i]!;
-      const phi = (this.phi[i]! + this.phi[i + 1]!) / 2;
-      const th = (theta * (this.dw[i]! + this.dw[i + 1]!)) / 2;
-      this.cx[i + 1] = this.cx[i]! - ds * Math.sin(phi);
-      this.cy[i + 1] = this.cy[i]! + ds * Math.cos(phi) * Math.cos(th);
-      this.cz[i + 1] = this.cz[i]! + ds * Math.cos(phi) * Math.sin(th);
+// Ring at any raw z (linear between the dense rings).
+export function bearRingAt(fullness: number, z: number): BearRing {
+  const rs = bearRings(fullness);
+  if (z <= rs[0]!.z) return rs[0]!;
+  for (let i = 0; i + 1 < rs.length; i++) {
+    const a = rs[i]!;
+    const b = rs[i + 1]!;
+    if (z <= b.z) {
+      const t = (z - a.z) / (b.z - a.z || 1);
+      return { z, cy: a.cy + (b.cy - a.cy) * t, h: a.h + (b.h - a.h) * t, a: a.a + (b.a - a.a) * t, p: a.p + (b.p - a.p) * t };
     }
   }
+  return rs[rs.length - 1]!;
+}
+// Point of a ring at angle theta (0 = the bear's left side, pi / 2 = top, -pi / 2 = underside), raw frame.
+export const bearRingPoint = (r: BearRing, theta: number): V3 => [r.a * spow(Math.cos(theta), 2 / r.p), r.cy + r.h * spow(Math.sin(theta), 2 / r.p), r.z];
 
-  // Frame of the ring at dense index i for head angle theta: R = Rx(theta w) Rz(phi).
-  frame(i: number, theta: number): BearSpineRing {
-    const phi = this.phi[i]!;
-    const th = theta * this.dw[i]!;
-    const cp = Math.cos(phi);
-    const sp = Math.sin(phi);
-    const ct = Math.cos(th);
-    const st = Math.sin(th);
-    return {
-      centre: [this.cx[i]!, this.cy[i]!, this.cz[i]!],
-      x: [cp, sp * ct, sp * st],
-      y: [-sp, cp * ct, cp * st],
-      z: [0, -st, ct],
-    };
-  }
-
-  pivot(): V3 {
-    return [this.cx[this.iPivot]!, this.cy[this.iPivot]!, this.cz[this.iPivot]!];
-  }
-  // Index of the dense sample nearest to the unit height y.
-  indexAt(y: number): number {
-    let lo = 0;
-    let hi = this.n - 1;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (this.uy[mid]! <= y) lo = mid;
-      else hi = mid;
-    }
-    return Math.abs(this.uy[lo]! - y) <= Math.abs(this.uy[hi]! - y) ? lo : hi;
-  }
-  // Highest y of the rest or bent body (the crown pole, with its ring offset).
-  top(): number {
-    const i = this.n - 1;
-    const f = this.frame(i, this.cachedTheta === this.cachedTheta ? this.cachedTheta : 0);
-    return f.centre[1] + f.z[1] * this.zc[i]!;
-  }
+// The neck-base pivot (raw frame, rest): the centre of the ring at BEAR_PIVOT_Z.
+export function bearPivotRaw(fullness = 1): V3 {
+  const r = bearRingAt(fullness, BEAR_PIVOT_Z);
+  return [0, r.cy, BEAR_PIVOT_Z];
 }
 
-// Spine facts for the scene description (pivot of the head group at head angle theta, top of the body).
-export function bearSpineFacts(sh: BearShape, theta: number): { pivot: V3; top: number } {
-  const sp = new BearSpine(sh);
-  sp.integrate(theta);
-  return { pivot: sp.pivot(), top: sp.top() };
+// Lean: a sideways shear that grows with height and is constant over the head (so the head moves as one piece); the paws stay where they are.
+function leanDx(sh: BearShape, y: number, z: number, pivotY: number): number {
+  const k = -Math.tan(sh.lean * BEAR_LEAN_RESPONSE);
+  const wz = smooth(BEAR_PIVOT_Z - 0.2, BEAR_PIVOT_Z, z);
+  return k * ((1 - wz) * y * smooth(0.05, 0.45, y) + wz * pivotY);
 }
-
-// Position of the tail nub: on the back of the weathered, leaned body at unit height BEAR_TAIL_Y, `out` units behind the surface.
-export function bearTailCentre(sh: BearShape, out: number): V3 {
-  const sp = new BearSpine(sh);
-  const i = sp.indexAt(BEAR_TAIL_Y);
-  const f = sp.frame(i, 0);
-  const back = sp.rz[i]! - sp.zc[i]! + out * sh.s; // distance behind the axis along the ring z
-  return [f.centre[0] - f.z[0] * back, f.centre[1] - f.z[1] * back, f.centre[2] - f.z[2] * back];
-}
-
-// ---- the continuous surface mesh (the only tessellated bear surface; buffers are allocated once and rewritten in place) ----
-export interface BearTessellation {
-  rings: number; // including the two pole rings
-  sides: number; // a multiple of 4, so a vertex sits on the front centre line (the snout lobe)
-}
-// Chosen by measurement (see bear-body.test.ts): the least mesh that keeps the polygon error of the profile small.
-export const BEAR_TESSELLATION: BearTessellation = { rings: 54, sides: 48 };
-
-// Greedy chord refinement on the outline of the weathered core (the half width, the front and back extents and the lobe): returns dense indices,
-// poles first and last. The weather moves the radii, so the rings are placed on the weathered outline of the shape that is drawn.
-export function bearRingIndices(count: number, shape: BearShape = { s: 1, fullness: 1, lean: 0 }): number[] {
-  const t = table();
-  const arrays: Float64Array[] = [new Float64Array(t.n), new Float64Array(t.n), new Float64Array(t.n), new Float64Array(t.n)];
-  for (let i = 0; i < t.n; i++) {
-    const f = bearRadiusFactor(shape, t.y[i]!);
-    arrays[0]![i] = t.rx[i]! * f;
-    arrays[1]![i] = t.zc[i]! + t.d[i]! * f + t.m[i]!;
-    arrays[2]![i] = t.zc[i]! - t.d[i]! * f;
-    arrays[3]![i] = t.m[i]! * 2;
+// Rest point (raw frame) -> scene unit frame (centred z, lean applied), and the droop: rings ahead of the neck turn about the pivot.
+function place(sh: BearShape, p: V3, pivotY: number, theta: number, droop: boolean): V3 {
+  const x = p[0] + leanDx(sh, p[1], p[2], pivotY);
+  let y = p[1];
+  let z = p[2];
+  if (droop && theta !== 0) {
+    const a = theta * smooth(BEAR_DROOP_FROM, BEAR_PIVOT_Z, p[2]);
+    const dy = y - pivotY;
+    const dz = z - BEAR_PIVOT_Z;
+    // Rx(a): a positive head angle turns the nose (+z) down
+    y = pivotY + dy * Math.cos(a) - dz * Math.sin(a);
+    z = BEAR_PIVOT_Z + dy * Math.sin(a) + dz * Math.cos(a);
   }
-  const dev = (r: Float64Array, i: number, a: number, b: number): number => {
-    const ax = t.y[a]!;
-    const ay = r[a]!;
-    const dx = t.y[b]! - ax;
-    const dy = r[b]! - ay;
-    const L = Math.hypot(dx, dy) || 1e-12;
-    return Math.abs((t.y[i]! - ax) * dy - (r[i]! - ay) * dx) / L;
-  };
-  const idx = [0, t.n - 1];
-  // the pivot ring is always a mesh ring so the rigid head and the bent body meet on a ring
-  idx.push(t.y.findIndex((v) => Math.abs(v - BEAR_YB) < 1e-9));
-  idx.sort((p, q) => p - q);
-  while (idx.length < count) {
-    let worst = -1;
-    let wi = -1;
-    for (let a = 0; a + 1 < idx.length; a++) {
-      for (let i = idx[a]! + 1; i < idx[a + 1]!; i++) {
-        let e = 0;
-        for (const r of arrays) e = Math.max(e, dev(r, i, idx[a]!, idx[a + 1]!));
-        if (e > worst) {
-          worst = e;
-          wi = i;
-        }
-      }
-    }
-    idx.push(wi);
-    idx.sort((p, q) => p - q);
-  }
-  return idx;
+  return [x, y, z - BEAR_Z_MID];
+}
+
+// The neck-base pivot in the scene unit frame (lean applied) and in world units: the head group origin.
+export function bearPivotScene(sh: BearShape): V3 {
+  const p = bearPivotRaw(sh.fullness);
+  return place(sh, p, p[1], 0, false);
+}
+export function bearHeadPivot(sh: BearShape): V3 {
+  const p = bearPivotScene(sh);
+  return [p[0] * sh.s, p[1] * sh.s, p[2] * sh.s];
+}
+
+// Surface point and outward normal at raw z and ring angle theta (scene unit frame, rest pose): for placing the face parts.
+export function bearSurfaceAt(sh: BearShape, z: number, theta: number): { p: V3; n: V3 } {
+  const py = bearPivotRaw(sh.fullness)[1];
+  const at = (zz: number, th: number): V3 => place(sh, bearRingPoint(bearRingAt(sh.fullness, zz), th), py, 0, false);
+  const p = at(z, theta);
+  const e = 1e-3;
+  const a = at(z, theta + e);
+  const b = at(z, theta - e);
+  const c = at(z + e, theta);
+  const d = at(z - e, theta);
+  const u: V3 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const v: V3 = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
+  let n: V3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const r = bearRingAt(sh.fullness, z);
+  const out: V3 = [p[0] - place(sh, [0, r.cy, z], py, 0, false)[0], p[1] - r.cy, 0];
+  if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) n = [-n[0], -n[1], -n[2]];
+  const l = Math.hypot(n[0], n[1], n[2]) || 1;
+  return { p, n: [n[0] / l, n[1] / l, n[2] / l] };
+}
+
+// ---- the one surface: body sweep + four legs, buffers allocated once and rewritten in place on a head bend ----
+interface Grid {
+  base: number; // first ring vertex
+  rings: number;
+  sides: number;
+  bottom: number; // pole vertex indices
+  top: number;
 }
 
 export class BearSurface {
@@ -378,183 +172,301 @@ export class BearSurface {
   readonly indices: Uint16Array | Uint32Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
-  readonly spine: BearSpine;
-  readonly ring: number[]; // dense indices of the rings
-  readonly sides: number;
-  private readonly th: Float64Array;
-  private readonly lb: Float64Array;
-  private readonly cs: Float64Array;
-  private readonly sn: Float64Array;
-  private readonly push: number;
-  private readonly k: number;
-  private worldPivot: V3 = [0, 0, 0];
+  // vertex colour weights (0 = the body colour): the head colour over the neck and head, the light lip and chin, the darker lower legs
+  readonly headW: Float32Array;
+  readonly muzzleW: Float32Array;
+  readonly lowerW: Float32Array;
+  readonly shape: BearShape;
+  private readonly rest: Float64Array; // raw-frame rest positions
+  private readonly droops: Uint8Array; // 1 = the vertex follows the head bend (the neck and head rings)
+  private readonly legs: Uint8Array; // 1 = a leg vertex
+  private readonly grids: Grid[];
+  private readonly k: [number, number, number];
+  private readonly pivotY: number;
+  private drawn = Number.NaN;
 
-  // k: the mesh is scaled by k in the scene (world = k x local); positions are written in local units.
-  constructor(shape: BearShape, k: number, tess: BearTessellation = BEAR_TESSELLATION) {
-    this.k = k;
-    this.spine = new BearSpine(shape);
-    this.ring = bearRingIndices(tess.rings, shape);
-    this.sides = tess.sides;
-    const S = tess.sides;
-    this.th = new Float64Array(S);
-    this.lb = new Float64Array(S);
-    this.cs = new Float64Array(S);
-    this.sn = new Float64Array(S);
-    for (let j = 0; j < S; j++) {
-      this.th[j] = (2 * Math.PI * j) / S;
-      this.lb[j] = lobe(this.th[j]!);
-      this.cs[j] = Math.cos(this.th[j]!);
-      this.sn[j] = Math.sin(this.th[j]!);
-    }
-    this.push = (1 + 1 / Math.cos(Math.PI / S)) / 2; // the polygon error is split between inside and outside
-    const R = tess.rings - 2;
-    this.vertexCount = R * S + 2;
-    this.positions = new Float32Array(this.vertexCount * 3);
-    this.normals = new Float32Array(this.vertexCount * 3);
+  // k: the mesh is scaled by k in the scene (world = k x local, per axis); positions are written in local units.
+  constructor(shape: BearShape, k: number | readonly number[]) {
+    this.shape = shape;
+    this.k = typeof k === 'number' ? [k, k, k] : [k[0]!, k[1]!, k[2]!];
+    this.pivotY = bearPivotRaw(shape.fullness)[1];
+    const pts: V3[] = [];
+    const droop: number[] = [];
+    const leg: number[] = [];
+    const hw: number[] = [];
+    const mw: number[] = [];
+    const lw: number[] = [];
+    const grids: Grid[] = [];
     const tri: number[] = [];
-    const top = this.vertexCount - 1;
-    for (let j = 0; j < S; j++) {
-      const j2 = (j + 1) % S;
-      tri.push(0, 1 + j, 1 + j2); // bottom cap
-      tri.push(top, 1 + (R - 1) * S + j2, 1 + (R - 1) * S + j); // top cap
-    }
-    for (let r = 0; r + 1 < R; r++) {
+    // body sweep
+    const rings = bearRings(shape.fullness);
+    const S = BEAR_BODY_SIDES;
+    const R = rings.length - 2;
+    const bottom = pts.length;
+    pts.push([0, rings[0]!.cy, rings[0]!.z]);
+    const meta = (z: number, hd: number, mz: number): void => {
+      droop.push(z > BEAR_DROOP_FROM ? 1 : 0); // only the neck and the head follow the head angle
+      leg.push(0);
+      hw.push(hd);
+      mw.push(mz);
+      lw.push(0);
+    };
+    meta(rings[0]!.z, 0, 0);
+    const base = pts.length;
+    for (let r = 1; r <= R; r++) {
+      const ring = rings[r]!;
       for (let j = 0; j < S; j++) {
-        const j2 = (j + 1) % S;
-        const a = 1 + r * S + j;
-        const b = 1 + (r + 1) * S + j;
-        const c = 1 + r * S + j2;
-        const d = 1 + (r + 1) * S + j2;
-        tri.push(a, b, c, c, b, d);
+        const th = (2 * Math.PI * j) / S;
+        pts.push(bearRingPoint(ring, th));
+        meta(ring.z, smooth(1.28, 1.46, ring.z), smooth(1.71, 1.8, ring.z) * smooth(-0.05, -0.55, Math.sin(th)));
       }
+    }
+    const top = pts.length;
+    const last = rings[rings.length - 1]!;
+    pts.push([0, last.cy, last.z]);
+    meta(last.z, 1, 0);
+    grids.push({ base, rings: R, sides: S, bottom, top });
+    // legs
+    for (const lg of bearLegGrids()) {
+      const lb = pts.length;
+      pts.push(lg.bottom);
+      droop.push(0);
+      leg.push(1);
+      hw.push(0);
+      mw.push(0);
+      lw.push(1);
+      const lbase = pts.length;
+      for (const ring of lg.rings) {
+        for (const q of ring) {
+          pts.push(q);
+          droop.push(0);
+          leg.push(1);
+          hw.push(0);
+          mw.push(0);
+          lw.push(smooth(0.34, 0.2, q[1]));
+        }
+      }
+      const lt = pts.length;
+      pts.push(lg.top);
+      droop.push(0);
+      leg.push(1);
+      hw.push(0);
+      mw.push(0);
+      lw.push(0);
+      grids.push({ base: lbase, rings: lg.rings.length, sides: lg.rings[0]!.length, bottom: lb, top: lt });
+    }
+    this.grids = grids;
+    this.vertexCount = pts.length;
+    this.rest = new Float64Array(pts.length * 3);
+    pts.forEach((p, i) => this.rest.set(p, i * 3));
+    this.droops = Uint8Array.from(droop);
+    this.legs = Uint8Array.from(leg);
+    this.headW = Float32Array.from(hw);
+    this.muzzleW = Float32Array.from(mw);
+    this.lowerW = Float32Array.from(lw);
+    this.positions = new Float32Array(pts.length * 3);
+    this.normals = new Float32Array(pts.length * 3);
+    // triangles: per grid, the winding is chosen once so the faces look outward (checked on the rest pose)
+    this.writePositions(0);
+    for (const g of grids) {
+      const at = (r: number, j: number): number => g.base + r * g.sides + ((j + g.sides) % g.sides);
+      const local: number[] = [];
+      for (let j = 0; j < g.sides; j++) {
+        local.push(g.bottom, at(0, j + 1), at(0, j));
+        local.push(g.top, at(g.rings - 1, j), at(g.rings - 1, j + 1));
+      }
+      for (let r = 0; r + 1 < g.rings; r++) {
+        for (let j = 0; j < g.sides; j++) local.push(at(r, j), at(r, j + 1), at(r + 1, j), at(r, j + 1), at(r + 1, j + 1), at(r + 1, j));
+      }
+      if (!this.outward(local, g)) {
+        for (let i = 0; i < local.length; i += 3) {
+          const t = local[i + 1]!;
+          local[i + 1] = local[i + 2]!;
+          local[i + 2] = t;
+        }
+      }
+      tri.push(...local);
     }
     this.indices = this.vertexCount < 65536 ? Uint16Array.from(tri) : Uint32Array.from(tri);
     this.triangleCount = tri.length / 3;
     this.update(0);
   }
 
+  // World position of the neck-base pivot (the head group origin), rest: the droop turns the head about it, so it does not move.
   get pivot(): V3 {
-    return this.worldPivot;
+    return bearHeadPivot(this.shape);
   }
 
-  // theta: head angle (forward, about x). Rewrites positions and normals in place.
-  update(theta: number): void {
-    const sp = this.spine;
-    sp.integrate(theta);
-    this.worldPivot = sp.pivot();
-    const S = this.sides;
-    const P = this.positions;
-    const k = this.k;
-    const R = this.ring.length - 2;
-    const pole = (o: number, i: number): void => {
-      const f = sp.frame(i, theta);
-      const z = sp.zc[i]!;
-      P[o] = (f.centre[0] + f.z[0] * z) / k;
-      P[o + 1] = (f.centre[1] + f.z[1] * z) / k;
-      P[o + 2] = (f.centre[2] + f.z[2] * z) / k;
-    };
-    pole(0, this.ring[0]!);
-    for (let r = 0; r < R; r++) {
-      const i = this.ring[r + 1]!;
-      const f = sp.frame(i, theta);
-      const rx = sp.rx[i]! * this.push;
-      const rz = sp.rz[i]! * this.push;
-      const zc = sp.zc[i]!;
-      const m = sp.sm[i]!;
-      for (let j = 0; j < S; j++) {
-        const a = rx * this.cs[j]!;
-        const b = zc + rz * this.sn[j]! + m * this.lb[j]!;
-        const o = (1 + r * S + j) * 3;
-        P[o] = (f.centre[0] + f.x[0] * a + f.z[0] * b) / k;
-        P[o + 1] = (f.centre[1] + f.x[1] * a + f.z[1] * b) / k;
-        P[o + 2] = (f.centre[2] + f.x[2] * a + f.z[2] * b) / k;
-      }
+  // theta: head angle (forward, about x). Rewrites positions and normals in place; returns false when nothing changed.
+  update(theta: number): boolean {
+    if (theta === this.drawn) return false;
+    const first = Number.isNaN(this.drawn);
+    this.drawn = theta;
+    // after the first write only the neck and head rings follow the head angle; the torso and the legs never move
+    this.writePositions(theta, !first);
+    this.computeNormals(!first);
+    return true;
+  }
+
+  private writePositions(theta: number, bodyOnly = false): void {
+    const s = this.shape.s;
+    const [kx, ky, kz] = this.k;
+    for (let i = 0; i < this.vertexCount; i++) {
+      if (bodyOnly && this.droops[i] === 0) continue;
+      const o = i * 3;
+      const q = place(this.shape, [this.rest[o]!, this.rest[o + 1]!, this.rest[o + 2]!], this.pivotY, theta, this.droops[i] === 1);
+      this.positions[o] = (q[0] * s) / kx;
+      this.positions[o + 1] = (q[1] * s) / ky;
+      this.positions[o + 2] = (q[2] * s) / kz;
     }
-    pole((this.vertexCount - 1) * 3, this.ring[this.ring.length - 1]!);
-    this.computeNormals();
   }
 
-  // Central differences on the vertex grid (rows = rings, columns = sides); the poles use the mean of the neighbouring ring.
-  private computeNormals(): void {
-    const S = this.sides;
-    const R = this.ring.length - 2;
+  // Does the first side quad of the middle ring of grid g face away from the ring centre?
+  private outward(tri: readonly number[], g: Grid): boolean {
+    const P = this.positions;
+    const v = (i: number): V3 => [P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!];
+    const mid = Math.floor(g.rings / 2);
+    const first = 6 * g.sides + mid * g.sides * 6; // the first quad of row `mid` (after the two cap fans)
+    const [a, b, c] = [v(tri[first]!), v(tri[first + 1]!), v(tri[first + 2]!)];
+    const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+    const ctr = [0, 0, 0];
+    for (let j = 0; j < g.sides; j++) for (let k = 0; k < 3; k++) ctr[k] = ctr[k]! + P[(g.base + mid * g.sides + j) * 3 + k]! / g.sides;
+    return n[0]! * (a[0] - ctr[0]!) + n[1]! * (a[1] - ctr[1]!) + n[2]! * (a[2] - ctr[2]!) > 0;
+  }
+
+  // Grid normals by central differences (rings x sides), oriented away from each ring's centre; the poles point away from the next ring. The
+  // normals are written for the local (k-scaled) mesh, so the renderer's normal matrix turns them back into the world normals.
+  private computeNormals(bodyOnly = false): void {
     const P = this.positions;
     const N = this.normals;
-    const at = (r: number, j: number): number => (r < 0 ? 0 : r >= R ? this.vertexCount - 1 : 1 + r * S + ((j + S) % S)) * 3;
-    for (let r = 0; r < R; r++) {
-      for (let j = 0; j < S; j++) {
-        const up = at(r + 1, j);
-        const dn = at(r - 1, j);
-        const rt = at(r, j + 1);
-        const lf = at(r, j - 1);
-        const ux = P[up]! - P[dn]!;
-        const uy = P[up + 1]! - P[dn + 1]!;
-        const uz = P[up + 2]! - P[dn + 2]!;
-        const vx = P[rt]! - P[lf]!;
-        const vy = P[rt + 1]! - P[lf + 1]!;
-        const vz = P[rt + 2]! - P[lf + 2]!;
-        let nx = uy * vz - uz * vy;
-        let ny = uz * vx - ux * vz;
-        let nz = ux * vy - uy * vx;
-        const l = Math.hypot(nx, ny, nz) || 1;
-        nx /= l;
-        ny /= l;
-        nz /= l;
-        const o = (1 + r * S + j) * 3;
-        N[o] = nx;
-        N[o + 1] = ny;
-        N[o + 2] = nz;
+    const [kx, ky, kz] = this.k;
+    const w = (i: number): V3 => [P[i * 3]! * kx, P[i * 3 + 1]! * ky, P[i * 3 + 2]! * kz];
+    const put = (i: number, n: V3): void => {
+      const m: V3 = [n[0] * kx, n[1] * ky, n[2] * kz];
+      const l = Math.hypot(m[0], m[1], m[2]) || 1;
+      N[i * 3] = m[0] / l;
+      N[i * 3 + 1] = m[1] / l;
+      N[i * 3 + 2] = m[2] / l;
+    };
+    for (const g of bodyOnly ? this.grids.slice(0, 1) : this.grids) {
+      const S = g.sides;
+      const idx = (r: number, j: number): number => (r < 0 ? g.bottom : r >= g.rings ? g.top : g.base + r * S + ((j + S) % S));
+      // on a head bend only the rings that moved (and the ring behind them) get new normals
+      let r0 = 0;
+      if (bodyOnly) while (r0 < g.rings && this.droops[g.base + r0 * S] === 0) r0++;
+      for (let r = Math.max(0, r0 - 1); r < g.rings; r++) {
+        const c: V3 = [0, 0, 0];
+        for (let j = 0; j < S; j++) {
+          const q = w(idx(r, j));
+          c[0] += q[0] / S;
+          c[1] += q[1] / S;
+          c[2] += q[2] / S;
+        }
+        for (let j = 0; j < S; j++) {
+          const up = w(idx(r + 1, j));
+          const dn = w(idx(r - 1, j));
+          const rt = w(idx(r, j + 1));
+          const lf = w(idx(r, j - 1));
+          const u: V3 = [up[0] - dn[0], up[1] - dn[1], up[2] - dn[2]];
+          const v: V3 = [rt[0] - lf[0], rt[1] - lf[1], rt[2] - lf[2]];
+          let n: V3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+          const p = w(idx(r, j));
+          if (n[0] * (p[0] - c[0]) + n[1] * (p[1] - c[1]) + n[2] * (p[2] - c[2]) < 0) n = [-n[0], -n[1], -n[2]];
+          const l = Math.hypot(n[0], n[1], n[2]) || 1;
+          put(idx(r, j), [n[0] / l, n[1] / l, n[2] / l]);
+        }
       }
-    }
-    // poles: away from the mean of the adjacent ring
-    for (const [pole, row] of [[0, 0], [this.vertexCount - 1, R - 1]] as const) {
-      let mx = 0;
-      let my = 0;
-      let mz = 0;
-      for (let j = 0; j < S; j++) {
-        const o = (1 + row * S + j) * 3;
-        mx += P[o]!;
-        my += P[o + 1]!;
-        mz += P[o + 2]!;
+      for (const [pole, row] of [[g.bottom, 0], [g.top, g.rings - 1]] as const) {
+        const c: V3 = [0, 0, 0];
+        for (let j = 0; j < S; j++) {
+          const q = w(idx(row, j));
+          c[0] += q[0] / S;
+          c[1] += q[1] / S;
+          c[2] += q[2] / S;
+        }
+        const p = w(pole);
+        put(pole, [p[0] - c[0], p[1] - c[1], p[2] - c[2]]);
       }
-      const o = pole * 3;
-      const dx = P[o]! - mx / S;
-      const dy = P[o + 1]! - my / S;
-      const dz = P[o + 2]! - mz / S;
-      const l = Math.hypot(dx, dy, dz) || 1;
-      N[o] = dx / l;
-      N[o + 1] = dy / l;
-      N[o + 2] = dz / l;
+      if (this.legs[g.bottom] === 1) put(g.bottom, [0, -1, 0]); // a leg's sole points straight down: it rests on the ground
     }
+  }
+
+  // World positions (rest or bent), for measurements.
+  world(): V3[] {
+    const [kx, ky, kz] = this.k;
+    const out: V3[] = [];
+    for (let i = 0; i < this.vertexCount; i++) out.push([this.positions[i * 3]! * kx, this.positions[i * 3 + 1]! * ky, this.positions[i * 3 + 2]! * kz]);
+    return out;
+  }
+  isLeg(i: number): boolean {
+    return this.legs[i] === 1;
   }
 }
 
-// ---- analytic surface of the weathered core, for placing the face parts on it ----
-// Front surface z at (x, y): the ring point whose x matches (theta from the cosine), unit space.
-export function bearFrontZ(sh: BearShape, x: number, y: number): number {
-  const r = bearRing(sh, y);
-  if (r.rx <= 1e-9) return r.zc;
-  const theta = Math.acos(Math.max(-1, Math.min(1, x / r.rx)));
-  return bearRingPoint(r, theta)[1];
+// ---- framing and footprint (cached per shape: pure functions of it) ----
+const POLAR_MIN = (20 * Math.PI) / 180;
+const POLAR_MAX = (75 * Math.PI) / 180;
+const framingCache = new Map<string, number>();
+// Framing height in world units: the smallest height H for which the whole bear (at its default yaw, any orbit azimuth and any allowed polar angle)
+// fits inside the orthographic stage (half size H / 0.8 / 2 about the target (0, H / 2, 0)) inside BEAR_FIT_FRACTION of it. The stage is square and
+// the bear is long, so this is more than the bear's height.
+export function bearFramingHeight(sh: BearShape): number {
+  const key = `${sh.s}|${sh.fullness}|${sh.lean}`;
+  const hit = framingCache.get(key);
+  if (hit !== undefined) return hit;
+  const pts = new BearSurface(sh, 1).world();
+  // Per view (24 azimuths x 6 polar angles from 20 to 75 degrees): a point fits when |h| <= f H and |(y - H / 2) sin(polar) - d cos(polar)| <= f H,
+  // with f = BEAR_FIT_FRACTION / 1.6 (h across the view, d toward the camera). Each bound is linear in H, so the smallest H is a maximum of ratios.
+  const f = BEAR_FIT_FRACTION / 1.6;
+  let H = 0;
+  for (const p of pts) H = Math.max(H, p[1]);
+  for (let ai = 0; ai < 24; ai++) {
+    const az = (ai / 24) * 2 * Math.PI;
+    const [ca, sa] = [Math.cos(az), Math.sin(az)];
+    for (let pi = 0; pi < 6; pi++) {
+      const polar = POLAR_MIN + ((POLAR_MAX - POLAR_MIN) * pi) / 5;
+      const [cp, sp] = [Math.cos(polar), Math.sin(polar)];
+      let maxH = 0;
+      let maxV = -Infinity;
+      let minV = Infinity;
+      for (const p of pts) {
+        maxH = Math.max(maxH, Math.abs(p[0] * ca - p[2] * sa));
+        const v = p[1] * sp - (p[0] * sa + p[2] * ca) * cp;
+        maxV = Math.max(maxV, v);
+        minV = Math.min(minV, v);
+      }
+      H = Math.max(H, maxH / f, maxV / (f + sp / 2), -minV / (f - sp / 2));
+    }
+  }
+  framingCache.set(key, H);
+  return H;
 }
-// Front point (+z) of the weathered core seen along -z through (x, y), unit space, and its outward unit normal (from the gradient of z(x, y)).
-export function bearFront(sh: BearShape, x: number, y: number): { p: V3; n: V3 } {
-  const e = 1e-3;
-  const dzdx = (bearFrontZ(sh, x + e, y) - bearFrontZ(sh, x - e, y)) / (2 * e);
-  const dzdy = (bearFrontZ(sh, x, y + e) - bearFrontZ(sh, x, y - e)) / (2 * e);
-  const l = Math.hypot(dzdx, dzdy, 1);
-  return { p: [x, y, bearFrontZ(sh, x, y)], n: [-dzdx / l, -dzdy / l, 1 / l] };
+let SCALE: number | null = null;
+// World units per bear unit: chosen so that the neutral bear has the target framing height.
+export function bearScale(): number {
+  if (SCALE === null) SCALE = BEAR_TARGET_FRAMING / bearFramingHeight({ s: 1, fullness: 1, lean: 0 });
+  return SCALE;
+}
+// Half extents (world x, z) of the four soles after the default yaw: the contact shadow ellipse is sized from them.
+export function bearFootprint(sh: BearShape, yaw = BEAR_YAW): [number, number] {
+  const s = new BearSurface(sh, 1);
+  const pts = s.world();
+  let mx = 0;
+  let mz = 0;
+  const [c, si] = [Math.cos(yaw), Math.sin(yaw)];
+  pts.forEach((p, i) => {
+    if (!s.isLeg(i) || p[1] > 0.02 * sh.s) return;
+    mx = Math.max(mx, Math.abs(p[0] * c + p[2] * si));
+    mz = Math.max(mz, Math.abs(-p[0] * si + p[2] * c));
+  });
+  return [mx, mz];
 }
 
-// ---- face data (unit space, rest pose) ----
-// Ears: short, rounded, set at the upper corners of the head so the outer edge stays inside the shoulder line, and tilted only a little outward.
-export const BEAR_EAR = { x: 0.47, y: 2.66, z: -0.1, r: [0.2, 0.19, 0.1] as V3, tilt: 0.3 } as const; // right ear; the left mirrors x and the tilt
-export const BEAR_INNER_EAR = { x: 0.45, y: 2.65, r: 0.115, lift: 0.012, thick: 0.02 } as const; // felt patch on the ear front
-// Muzzle: a lighter patch that follows the snout lobe, a shallow cap lying on it (not an ellipsoid under the skin).
-export const BEAR_MUZZLE = { y: 2.08, r: [0.44, 0.32, 0.2] as V3, lift: 0.02 } as const;
-// Nose (downsized) on the snout top, mouth crease (philtrum and two smile curves) a short step below it.
-export const BEAR_NOSE = { y: 2.26, r: [0.13, 0.085, 0.1] as V3, stand: 0.055 } as const;
-export const BEAR_MOUTH = { top: 2.2, y: 2.0, halfWidth: 0.2, curl: 0.04, radius: 0.016 } as const;
-export const BEAR_EYE = { x: 0.3, y: 2.46, r: 0.128, irisR: 0.1, pupilR: 0.052, look: 0 } as const;
-export const BEAR_SOCKET = { radiusMult: 1.32, depth: 0.03, dark: 0.16 } as const; // fur-tone recess ring around each eye (a darker shade of the body colour)
-export const BEAR_TAIL = { z: 0.14, r: 0.17 } as const; // nub radius; z: how far the centre sits behind the back surface
+// ---- face landmarks (raw z, ring angle; sizes in u) ----
+export const BEAR_EYE = { z: 1.69, theta: (42 * Math.PI) / 180, r: 0.028 } as const; // dark, seated eyes at the stop (diameter 0.16 of the head width)
+export const BEAR_EAR = { z: 1.5, theta: (52 * Math.PI) / 180, r: [0.062, 0.056, 0.026] as V3, sink: 0.012 } as const; // small round ears on the rear skull
+export const BEAR_INNER_EAR = { r: 0.036, thick: 0.01 } as const;
+export const BEAR_NOSE = { z: 1.958, r: [0.046, 0.03, 0.03] as V3, pitch: -0.35 } as const; // the nose pad at the tip, facing forward and a little up
+export const BEAR_CHIN = { z: 1.84, theta: -Math.PI / 2, r: [0.06, 0.03, 0.085] as V3, sink: 0.012 } as const; // the lower jaw under the muzzle (part 'muzzle')
+export const BEAR_MOUTH = { front: 1.945, back: 1.8, spread: (58 * Math.PI) / 180, radius: 0.0075 } as const; // the lip line: from under the nose back along both sides
+export const BEAR_TAIL = { z: 0.07, theta: Math.PI / 2 - 0.5, r: 0.045 } as const; // high on the rump, on the centre line seen from behind

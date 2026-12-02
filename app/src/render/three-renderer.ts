@@ -41,7 +41,7 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
-import { BEAR_SCALE, BearSurface, bearShapeOf } from './bear-body.ts';
+import { BearSurface, bearShapeOf } from './bear-body.ts';
 import { bearAdvance, bearBlinkPose, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
@@ -195,11 +195,23 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
     case 'surface': {
-      // Bear body and head: buffers are owned by the BearSurface and rewritten in place when the head bends.
-      const bear = new BearSurface(bearShapeOf(part.params), part.scale[0]);
+      // Bear (one surface: body, head and legs): buffers are owned by the BearSurface and rewritten in place when the head bends. Vertex colours mix the
+      // part colour (body) with the head colour, the light lip and the darker lower legs by the surface's weights (three's Color gives linear values).
+      const bear = new BearSurface(bearShapeOf(part.params), part.scale);
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(bear.positions, 3));
       g.setAttribute('normal', new BufferAttribute(bear.normals, 3));
+      const base = new Color(part.color);
+      const tones = [new Color(p.headRgb ?? 0), new Color(p.muzzleRgb ?? 0), new Color(p.lowerRgb ?? 0)];
+      const colors = new Float32Array(bear.vertexCount * 3);
+      const c = new Color();
+      for (let i = 0; i < bear.vertexCount; i++) {
+        c.copy(base).lerp(tones[0]!, bear.headW[i]!).lerp(tones[1]!, bear.muzzleW[i]!).lerp(tones[2]!, bear.lowerW[i]!);
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new BufferAttribute(colors, 3));
       g.setIndex(new BufferAttribute(bear.indices, 1));
       g.computeBoundingSphere();
       g.userData.bear = bear;
@@ -297,7 +309,15 @@ function buildCreature(
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
   const bearSurfaces: { source: BearSurface; geometry: BufferGeometry }[] = [];
   const bearBlinkers: { mesh: Mesh; rest: Vector3; cy: number; cz: number }[] = [];
-  const bearEars: { mesh: Mesh; rest: Vector3; side: number; at: [number, number, number] }[] = [];
+  const bearEars: { mesh: Mesh; rest: Vector3; side: number; size: number }[] = [];
+  // The bear's world units per bear unit and its default yaw (the rig turns it; YXZ so the idle pitch and roll stay in the bear's own frame).
+  const bearPart = description.parts.find((p) => p.kind === 'surface');
+  const bearUnit = bearPart?.params.s ?? 1;
+  const bearYaw = bearPart?.params.yaw ?? 0;
+  if (isBear) {
+    rig.rotation.order = 'YXZ';
+    rig.rotation.y = bearYaw;
+  }
   let sweepBody: SweepMesh | null = null;
   let sweepGeometry: BufferGeometry | null = null;
   let bodyMesh: Mesh | null = null;
@@ -339,12 +359,14 @@ function buildCreature(
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
     if (geometry.userData.bear !== undefined) {
+      material.vertexColors = true; // the colours are in the vertices
+      material.color.set('#ffffff');
       const source = geometry.userData.bear as BearSurface;
       source.update(description.headGroup.tilt);
       bearSurfaces.push({ source, geometry });
     }
     if (part.params.bcy !== undefined && part.params.bcz !== undefined) bearBlinkers.push({ mesh, rest: mesh.position.clone(), cy: part.params.bcy, cz: part.params.bcz });
-    if (part.params.earSide !== undefined) bearEars.push({ mesh, rest: mesh.position.clone(), side: part.params.earSide, at: [part.params.earX ?? 0, part.params.earY ?? 0, part.params.earZ ?? 0] });
+    if (part.params.earSide !== undefined) bearEars.push({ mesh, rest: mesh.position.clone(), side: part.params.earSide, size: (part.params.earR ?? 0) * bearUnit });
     if (geometry.userData.sweep !== undefined) {
       sweepBody = geometry.userData.sweep as SweepMesh;
       sweepGeometry = geometry;
@@ -427,6 +449,7 @@ function buildCreature(
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
     scene.add(contact);
     contactMesh = contact;
+    if (isBear) contact.rotation.z = bearYaw; // the shadow ellipse is long: it turns with the bear (the plane is flat, so z is the vertical axis)
   }
 
   const L = description.lighting;
@@ -570,9 +593,9 @@ function buildCreature(
   let bearLast: number | null = null;
   let bearDrawn = Number.NaN; // head angle of the last buffer rewrite
   const applyBear = (headLift: number): void => {
-    const idle = bearIdle(bearTime, bearRates.amplitude, BEAR_SCALE);
+    const idle = bearIdle(bearTime, bearRates.amplitude, bearUnit);
     rig.position.y = idle.float;
-    rig.rotation.set(idle.pitchX, 0, idle.rollZ);
+    rig.rotation.set(idle.pitchX, bearYaw, idle.rollZ);
     rig.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
     if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     const theta = description.headGroup.tilt - headLift;
@@ -591,8 +614,8 @@ function buildCreature(
       e.mesh.position.set(e.rest.x, q.y, q.z);
     }
     for (const e of bearEars) {
-      const d = bearEarTwitch(bearTime, bearRates.amplitude, e.side, e.at);
-      e.mesh.position.set(e.rest.x + d[0] * BEAR_SCALE, e.rest.y + d[1] * BEAR_SCALE, e.rest.z + d[2] * BEAR_SCALE);
+      const d = bearEarTwitch(bearTime, bearRates.amplitude, e.side, e.size);
+      e.mesh.position.set(e.rest.x + d[0], e.rest.y + d[1], e.rest.z + d[2]);
     }
     idleBlink = idle.blink;
   };
