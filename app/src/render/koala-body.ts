@@ -130,10 +130,16 @@ export const smoothstep = (a: number, b: number, x: number): number => {
 
 // Weather profile: the mid-spine control radius is scaled (the belly gets thicker or slimmer). Its effect fades out headward, from the
 // mid control height to the crown control height, so the head keeps the #84 shape that the ears, nose and eyes are fitted to.
+// Polish round 1 (the only departure from the #84 outline): the head is trimmed narrower than the trunk. Below y0 (the shoulder line,
+// the mid-spine control height) nothing changes, so the trunk, the arms and the belly patch keep the #84 / #88 surface. Between y0 and y1 the
+// half-width eases down (smoothstep) by `depth` at most, which gives a gradual shoulder and neck flow instead of a step. The factor is 1 at
+// the trunk and 1 - depth from y1 up; the poles stay closed because the half-width itself goes to 0 there.
+export const KOALA_HEAD_TRIM = { y0: 1.55, y1: 2.3, depth: 0.2 } as const;
+export const koalaHeadTrim = (y84: number): number => 1 - KOALA_HEAD_TRIM.depth * smoothstep(KOALA_HEAD_TRIM.y0, KOALA_HEAD_TRIM.y1, y84);
+
 export function koalaWeatherProfile(midScale: number): KoalaProfile {
   const base = koalaProfile(1);
-  if (midScale === 1) return base;
-  const weather = koalaProfile(midScale);
+  const weather = midScale === 1 ? base : koalaProfile(midScale);
   const yMid = KOALA_SPINE_CTRL[1]![1];
   const yTop = KOALA_SPINE_CTRL[2]![1];
   return {
@@ -141,7 +147,7 @@ export function koalaWeatherProfile(midScale: number): KoalaProfile {
     top: base.top,
     halfWidth: (y: number): number => {
       const r1 = base.halfWidth(y);
-      return r1 + (weather.halfWidth(y) - r1) * (1 - smoothstep(yMid, yTop, y));
+      return (r1 + (weather.halfWidth(y) - r1) * (1 - smoothstep(yMid, yTop, y))) * koalaHeadTrim(y);
     },
   };
 }

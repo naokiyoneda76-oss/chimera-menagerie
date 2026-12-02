@@ -8,7 +8,7 @@ import { buildScene, lightPartTone, wiltColor, KOALA_BODY_TOP_PER_H } from './sc
 import type { ScenePart } from './scene3d.ts';
 import { KOALA_FLAT_Z, KOALA_REF_GROUND, SweepMesh, koalaProfile, koalaUnit, type KoalaBodyInput, type SweepSpec } from './koala-body.ts';
 import {
-  FrontCaster, KOALA_ARM_CAP_RINGS, KOALA_ARM_RADIAL, KOALA_PATCH_LIFT, KOALA_PATCH_RINGS, KOALA_PATCH_SEGMENTS, KOALA_REF_ARM, KOALA_REF_PATCH,
+  FrontCaster, KOALA_ARM_CAP_RINGS, KOALA_ARM_RADIAL, KOALA_PATCH_LIFT, KOALA_PATCH_RINGS, KOALA_PATCH_SEGMENTS, KOALA_REF_ARM, KOALA_REF_ARM_84, KOALA_REF_PATCH,
   koalaArmControl, koalaArmMesh, type MeshData,
 } from './koala-extras.ts';
 import { WILT_DROOP_DEG } from './scene3d.ts';
@@ -63,7 +63,11 @@ test('arms: the neutral arm control points are the #84 ones (mirrored) at the ma
     });
     assert.ok(c.points.every((p) => p[2] > 0), 'on the front');
   }
-  assert.deepEqual(KOALA_REF_ARM, [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]]);
+  assert.deepEqual(KOALA_REF_ARM_84, [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]]);
+  // polish round 1: the shoulder is thicker than the paw (taper), the hand reaches further and lower than #84
+  assert.ok(KOALA_REF_ARM[0]![3] > KOALA_REF_ARM[2]![3] * 1.5 && KOALA_REF_ARM[2]![1] < KOALA_REF_ARM_84[2]![1]);
+  const len = (a: readonly (readonly number[])[]): number => Math.hypot(a[2]![0]! - a[0]![0]!, a[2]![1]! - a[0]![1]!, a[2]![2]! - a[0]![2]!);
+  assert.ok(len(KOALA_REF_ARM) > len(KOALA_REF_ARM_84), 'a little more reach than #84');
   assert.ok(sw.scale > 0);
 });
 

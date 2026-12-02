@@ -5,7 +5,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
-import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP } from './scene3d.ts';
+import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP, KOALA_MUZZLE, koalaNoseShade } from './scene3d.ts';
 import { sweepFront } from './koala-body.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -1124,7 +1124,7 @@ test('L60 koala: only Phascolarctos Mammalia; bear and generic Mammalia are unch
   assert.ok(BEAR().parts.some((p) => p.name === 'muzzle'));
 });
 
-test('L60 koala: no cone ears and no muzzle; big round ears 0.40H x 0.42H at +-0.28H, total width 0.96H', () => {
+test('L60 koala (polish round 1): no cone ears and no generic muzzle; round ears 0.40H x 0.40H moved out to +-0.32H, total width 1.04H, top still at H', () => {
   const s = KOALA();
   assert.ok(!s.parts.some((p) => p.kind === 'cone'));
   assert.ok(!s.parts.some((p) => p.name === 'muzzle'));
@@ -1135,14 +1135,15 @@ test('L60 koala: no cone ears and no muzzle; big round ears 0.40H x 0.42H at +-0
     assert.equal(e.kind, 'sphere');
     assert.equal(e.group, 'head');
     const f = kfull(s, e);
-    near(f[0], 0.4, 0.002); near(f[1], 0.42, 0.002);
-    near(e.position[0] / H, side * 0.28, 0.002);
+    near(f[0], 0.4, 0.002); near(f[1], 0.4, 0.002);
+    near(e.position[0] / H, side * 0.32, 0.002);
+    near((s.headGroup.pivot[1] + e.position[1] + f[1] * H / 2), s.framing.height, 0.003 * H); // the ear top is still the creature top
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
     maxX = Math.max(maxX, Math.abs(e.position[0]) / H + f[0] / 2);
   }
-  near(2 * maxX, 0.96, 0.01, 'total width with ears');
+  near(2 * maxX, 1.04, 0.01, 'total width with ears');
   for (const p of s.parts) if (p.name.startsWith('ear-fringe')) maxX = Math.max(maxX, (Math.abs(p.position[0]) + p.params.radius) / H);
-  near(2 * maxX, 0.96, 0.01, 'total width including the fringe');
+  near(2 * maxX, 1.04, 0.01, 'total width including the fringe');
 });
 
 test('L60 koala: inner ear 0.23H x 0.25H in the lightest head tint on each ear front; 8 fringe spheres of D 0.14H on each ear outline', () => {
@@ -1178,27 +1179,36 @@ test('L60 koala: inner ear 0.23H x 0.25H in the lightest head tint on each ear f
   assert.equal(s.parts.filter((p) => p.name.startsWith('ear-fringe')).length, 16);
 });
 
-test('L60 koala: the nose is one separate tall dark ellipsoid 0.175 x 0.215 x 0.14 H on the front centre, in the darkest head shade', () => {
+test('L60 koala (polish round 1): the nose is one separate short, broad, near-black ellipsoid 0.20 x 0.11 x 0.12 H on the front centre, clear of a small mouth pad and mouth', () => {
   const s = KOALA();
   const m = koala();
   const H = koalaH(s);
   const nose = part(s.parts, 'nose');
   assert.equal(nose.kind, 'sphere');
   const f = kfull(s, nose);
-  near(f[0], 0.175, 0.002); near(f[1], 0.215, 0.002); near(f[2], 0.14, 0.002);
-  assert.ok(f[1] > f[0], 'taller than wide');
+  near(f[0], 0.2, 0.002); near(f[1], 0.11, 0.002); near(f[2], 0.12, 0.002);
+  assert.ok(f[0] > f[1] * 1.5, 'broader than tall');
   near(nose.position[0], 0, 1e-6);
   const sweep = part(s.parts, 'body').sweep!;
   const surface = sweepFront(sweep, 0, s.headGroup.pivot[1] + nose.position[1]); // the unified head's front at the nose height
   assert.ok(nose.position[2] + nose.params.radius * nose.scale[2] > surface + 0.05 * H, 'front stands out of the head surface');
   assert.ok(nose.position[2] - nose.params.radius * nose.scale[2] < surface, 'back is buried in the head');
-  assert.equal(nose.color, bearNoseShade(m.palettes.head.primary));
-  assert.ok(hsl(nose.color)[2] < hsl(headShade(m.palettes.head.primary))[2]);
-  assert.ok(hsl(nose.color)[2] <= 0.15);
+  assert.equal(nose.color, koalaNoseShade(m.palettes.head.primary));
+  assert.ok(hsl(nose.color)[2] <= 0.08, 'near black');
+  assert.ok(hsl(nose.color)[2] < hsl(bearNoseShade(m.palettes.head.primary))[2] + 1e-9);
   assert.equal(s.parts.filter((p) => p.name === 'nose').length, 1);
+  // a small intentional muzzle pad and mouth, separated from the nose by bare skin
+  const pad = part(s.parts, 'mouth-pad');
+  const mouth = part(s.parts, 'mouth');
+  const fp = kfull(s, pad);
+  assert.ok(fp[0] < f[0] && fp[1] < f[1], 'smaller than the nose');
+  assert.ok(pad.position[1] + pad.params.radius * pad.scale[1] < nose.position[1] - nose.params.radius * nose.scale[1] - 0.005 * H, 'clear gap under the nose');
+  assert.ok(mouth.position[1] < pad.position[1] + 0.02 * H && mouth.position[1] > pad.position[1] - 0.02 * H, 'the mouth sits on the pad');
+  assert.ok(hsl(pad.color)[2] > hsl(nose.color)[2] + 0.3, 'pad contrasts with the nose');
+  assert.equal(KOALA_MUZZLE.size[0] < KOALA_NOSE.size[0], true);
 });
 
-test('PR #84 koala: body and head are ONE swept surface (no head or neck part), untilted, as wide at the head as the old skull (0.60H)', () => {
+test('PR #84 koala (polish round 1): body and head are ONE swept surface (no head or neck part), untilted, head narrower than the old 0.60H skull width and clearly narrower than the trunk', () => {
   const s = KOALA();
   const H = koalaH(s);
   assert.ok(!s.parts.some((p) => p.name === 'head' || p.name === 'neck'));
@@ -1216,15 +1226,18 @@ test('PR #84 koala: body and head are ONE swept surface (no head or neck part), 
   const a = rings[k - 1]!;
   const b = rings[k]!;
   const w = (a.rx + ((b.rx - a.rx) * (cy - a.y)) / (b.y - a.y)) * 2;
-  near(w / H, KOALA_SKULL.semi[0] * 2, 0.02, 'head width / H');
+  assert.ok(w / H < KOALA_SKULL.semi[0] * 2 - 0.02, 'head narrower than the old 0.60H skull');
+  assert.ok(w < 0.85 * 2 * Math.max(...rings.map((r) => r.rx)), 'head clearly narrower than the trunk');
   near(rings[rings.length - 1]!.y / H, 0.888, 0.01, 'crown top / H');
-  assert.equal(KOALA_NOSE.size[1], 0.215);
+  assert.equal(KOALA_NOSE.size[1], 0.11);
 });
 
-test('L60 koala: eyes are about 0.09H, forward, left and right of the nose at the height of its upper half, layered white / iris / pupil / highlight', () => {
+test('L60 koala (polish round 1): eyes are about 0.09H, forward, raised above the nose on one level with one gaze, layered white / iris / pupil / highlight', () => {
   const s = KOALA();
   const H = koalaH(s);
   const nose = part(s.parts, 'nose');
+  assert.equal(part(s.parts, 'eye-left').position[1], part(s.parts, 'eye-right').position[1], 'both eyes on one level');
+  assert.equal(part(s.parts, 'eye-left').position[2], part(s.parts, 'eye-right').position[2], 'both eyes at one depth');
   for (const nm of ['left', 'right']) {
     const side = nm === 'left' ? -1 : 1;
     const ball = part(s.parts, `eye-${nm}`);
@@ -1237,13 +1250,13 @@ test('L60 koala: eyes are about 0.09H, forward, left and right of the nose at th
     assert.equal(ball.color, '#e9e6dc');
     assert.equal(hi.color, '#ffffff');
     assert.equal(ball.position[0] * side > 0, true);
-    // beside the nose, not on it
-    assert.ok(Math.abs(ball.position[0]) - ball.params.radius > Math.abs(nose.position[0]) + (nose.params.radius * nose.scale[0]) - 1e-6);
-    // vertically within the upper half of the nose
+    // raised above the nose by more than its half height, but modestly
     const dy = (ball.position[1] - nose.position[1]) / H;
-    assert.ok(dy > 0 && dy < 0.215 / 2, String(dy));
+    assert.ok(dy > 0.11 / 2 && dy < 0.11, String(dy));
     // forward on the face
-    assert.ok(ball.position[2] / H > 0.15);
+    assert.ok(ball.position[2] / H > 0.12);
+    // one gaze: the highlight sits at the same offset from the pupil on both sides
+    assert.ok(Math.abs((hi.position[0] - pupil.position[0]) - 0.01 * H) < 1e-3 * H, 'same highlight offset on both eyes');
   }
 });
 
@@ -1510,7 +1523,7 @@ test('L65 koala fringe: sink 0.45, depth scale 0.85, 8 per ear, size and ring pl
       near(Math.hypot(mx, my), 1, 0.01);
     }
   }
-  assert.deepEqual(KOALA_EAR.size, [0.4, 0.42, 0.12]);
+  assert.deepEqual(KOALA_EAR.size, [0.4, 0.4, 0.12]);
 });
 
 test('L65 owl beak: 1.2x larger (0.048 / 0.144), 0.01H further forward (rootZ 0.145), root height and pitch unchanged', () => {
