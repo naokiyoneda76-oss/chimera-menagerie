@@ -21,6 +21,7 @@ import {
   OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
+  Quaternion,
   Raycaster,
   RingGeometry,
   Scene,
@@ -41,6 +42,8 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
+import { OwlDecal, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlShapeOf } from './owl-body.ts';
+import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
@@ -131,9 +134,30 @@ class RingPath extends Curve<Vector3> {
   }
 }
 
+// Owl only (the body surface, its decals and the folded wings): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the
+// source object is kept here so the mount can find it again. Every other species never reaches this.
+type OwlSource = OwlSurface | OwlDecal | OwlWing;
+const owlSource = new WeakMap<BufferGeometry, OwlSource>();
+function owlGeometry(part: ScenePart): BufferGeometry {
+  const shape = owlShapeOf(part.params);
+  const src: OwlSource =
+    part.kind === 'surface' ? new OwlSurface(shape, part.scale[0]) : part.kind === 'wing' ? new OwlWing(shape, part.scale[0], part.params.side ?? 1) : new OwlDecal(shape, owlDecalSpecOf(part.params));
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(src.positions, 3));
+  g.setAttribute('normal', new BufferAttribute(src.normals, 3));
+  g.setIndex(new BufferAttribute(src.indices, 1));
+  g.computeBoundingSphere();
+  owlSource.set(g, src);
+  return g;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'surface':
+    case 'decal':
+    case 'wing':
+      return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
       const top = p.topTaper ?? 0;
@@ -277,8 +301,14 @@ function buildCreature(
   const rig = new Group();
   group.add(rig);
   rig.add(headGroup);
+  // Owl only (a 'surface' body): the idle motion (float, sway, breathing, blink, head tilt) is set on the same rig, so the ground ripples stay put.
+  const isOwl = description.parts.some((p) => p.kind === 'surface');
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number; owlIdle: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink; owl: owlIdle is 1 minus its idle blink)
+  const owlSurfaces: { surface: OwlSurface; geometry: BufferGeometry }[] = [];
+  const owlWings: { wing: OwlWing; geometry: BufferGeometry }[] = [];
+  const owlDecals: { decal: OwlDecal; geometry: BufferGeometry }[] = [];
+  const owlParts: { mesh: Mesh; rest: Vector3; q: Quaternion; sy: number; sz: number; rw: number; rcy: number; bcy: number | undefined }[] = [];
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
   let sweepBody: SweepMesh | null = null;
   let sweepGeometry: BufferGeometry | null = null;
@@ -294,6 +324,7 @@ function buildCreature(
   let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
   for (const part of description.parts) {
     const geometry = geometryFor(part);
+    const source = owlSource.get(geometry);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
@@ -318,7 +349,17 @@ function buildCreature(
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
     (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1], owlIdle: 1 });
+    if (source instanceof OwlSurface) {
+      source.update(description.headGroup.tilt, 0); // the wilt droop: one smooth headward bend of the body (the head group turns by the same angle)
+      owlSurfaces.push({ surface: source, geometry });
+    } else if (source instanceof OwlWing) {
+      source.update(description.headGroup.tilt);
+      owlWings.push({ wing: source, geometry });
+    } else if (source instanceof OwlDecal) owlDecals.push({ decal: source, geometry });
+    if (isOwl && part.params.rw !== undefined && part.params.skin !== 1) { // skinned decals (the face discs) roll per vertex, so their mesh stays put
+      owlParts.push({ mesh, rest: mesh.position.clone(), q: mesh.quaternion.clone(), sy: part.scale[1], sz: part.scale[2], rw: part.params.rw, rcy: part.params.rcy ?? 0, bcy: part.params.bcy });
+    }
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
     if (geometry.userData.sweep !== undefined) {
       sweepBody = geometry.userData.sweep as SweepMesh;
@@ -330,7 +371,7 @@ function buildCreature(
         spineMesh = mesh;
         spineMotion = spine;
         spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
-      } else if (octLift === null) {
+      } else if (octLift === null && !isOwl) {
         bodyMesh = mesh;
         bodyScale = [...part.scale];
       }
@@ -538,6 +579,50 @@ function buildCreature(
     }
     return idle.blink;
   };
+  // Owl only: idle motion (breathing, sway, blink, head tilt) composed with the tap reaction. The idle clock is local to this mount. Every value is absolute
+  // (rest + offset), so nothing accumulates. The body surface, the wings and the face discs are rewritten in place when the head angle or tilt changes.
+  const owlMotion = { rates: owlMotionRates(description.wilted, reduced), time: 0, last: null as number | null };
+  const tiltAxis = new Vector3(0, 0, 1);
+  const tiltQ = new Quaternion();
+  let owlDrawn: [number, number] = [Number.NaN, Number.NaN]; // head angle and head tilt of the last buffer rewrite
+  const applyOwl = (headLift: number): void => {
+    const o = owlIdle(owlMotion.time, owlMotion.rates.amplitude, OWL_SCALE);
+    rig.position.y = o.float;
+    rig.rotation.set(o.pitchX, 0, o.rollZ);
+    rig.scale.set(o.scaleXZ, o.scaleY, o.scaleXZ);
+    if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * o.shadow, contactBase.y * o.shadow, 1);
+    const theta = description.headGroup.tilt - headLift;
+    if (theta !== owlDrawn[0] || o.headRoll !== owlDrawn[1]) {
+      owlDrawn = [theta, o.headRoll];
+      const refresh = (g: BufferGeometry): void => {
+        g.attributes.position!.needsUpdate = true;
+        g.attributes.normal!.needsUpdate = true;
+        g.computeBoundingSphere();
+      };
+      for (const { surface, geometry } of owlSurfaces) {
+        surface.update(theta, o.headRoll);
+        headGroup.position.set(...surface.pivot);
+        refresh(geometry);
+      }
+      for (const { wing, geometry } of owlWings) {
+        wing.update(theta);
+        refresh(geometry);
+      }
+      for (const { decal, geometry } of owlDecals) {
+        decal.update(o.headRoll);
+        refresh(geometry);
+      }
+    }
+    for (const part of owlParts) {
+      const q = owlPartPose([part.rest.x, part.rest.y, part.rest.z], { rw: part.rw, rcy: part.rcy, bcy: part.bcy }, o.blink, o.headRoll);
+      part.mesh.position.set(q.x, q.y, q.z);
+      part.mesh.quaternion.copy(part.q).premultiply(tiltQ.setFromAxisAngle(tiltAxis, q.roll));
+      part.mesh.scale.z = part.sz * q.scaleZ;
+      if (part.bcy !== undefined) part.mesh.scale.y = part.sy * q.scaleY;
+    }
+    for (const e of eyeMeshes) e.owlIdle = 1 - o.blink;
+  };
+
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
@@ -549,6 +634,7 @@ function buildCreature(
       headGroup.rotation.x = headAngle(description.headGroup.tilt, pose.headLift); // koala: the same angle; the body bends headward by it
       if (sweepBody.setBend(headGroup.rotation.x)) bendBody();
     }
+    if (isOwl) applyOwl(pose.headLift);
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
@@ -556,6 +642,10 @@ function buildCreature(
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     }
     for (const e of eyeMeshes) {
+      if (isOwl) {
+        e.mesh.scale.y = e.scaleY * pose.eyeScaleY * e.owlIdle; // the owl's own blink (scale z and height) is set by applyOwl
+        continue;
+      }
       e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
       e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
       if (koalaIdle !== null) {
@@ -610,6 +700,10 @@ function buildCreature(
     motionLast = ms;
     if (octLast !== null) octTime = octopusAdvanceTime(octTime, (ms - octLast) / 1000, octRates.speed);
     octLast = ms;
+    if (isOwl) {
+      owlMotion.time = owlAdvance(owlMotion.time, owlMotion.last === null ? 0 : t - owlMotion.last, owlMotion.rates.speed);
+      owlMotion.last = t;
+    }
     if (koalaIdle !== null) applyKoalaIdle(ms);
     else if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
