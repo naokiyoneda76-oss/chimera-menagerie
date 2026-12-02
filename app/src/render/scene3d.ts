@@ -669,47 +669,67 @@ const HEAD_TINT_LIGHTNESS = 1.5; // octopus suckers: same hue, lighter (L47: 1.3
 export const LEG_FOOT_SCALE = 1.15; // L63: foot radius x1.15 (0.13 to 0.1495 x bulk) for a firmer ground contact
 export const LEG_FOOT_SQUASH = 0.5; // L45: foot sphere y scale; it rests on the ground (centre at footR x squash)
 
-// ---- Octopus head and arms, rebuilt (L55, design v2.16) ----
-// Spec frame: H = full height of the creature (ground to crown top). X = left/right, Y = up, Z = front (+z faces the default camera,
-// the same scene frame as everything else here), so spec (X, Y, Z) is scene (x, y, z). The head group is anchored at the neck base.
-// The body (weather) is shared by all species and is NOT shrunk: H is derived from it, so the body top sits at OCTOPUS_BODY_TOP_PER_H of H.
-export const OCTOPUS_BODY_TOP_PER_H = 0.6;
-export const OCTOPUS_MANTLE = { c: [0, 0.79, 0], r: [0.235, 0.21, 0.2] } as const; // centre and semi-axes (X, Y, Z), in H
-export const OCTOPUS_MANTLE_LOWER = { c: [0, 0.65, 0], r: [0.17, 0.085, 0.15] } as const; // same colour, widens the arm root
-export const OCTOPUS_TILT_RAD = (3 * Math.PI) / 180; // nearly upright (allowed 0 to 5 degrees)
-export const OCTOPUS_SIPHON = { x: 0.95, y: 0.1, z: -0.35, radius: 0.14, height: 0.4 } as const; // L45 siphon, in mantle X radii (unchanged proportions)
-// Eyes: centre at +-x, y; z is on the mantle front surface. Layers are semi-axes (width, height, thickness) in H
-// (the spec widths and diameters are full sizes: ball 0.085 x 0.075, iris D 0.055, pupil D 0.036, highlight D 0.010).
-export const OCTOPUS_EYE = {
-  x: 0.105, y: 0.755, yaw: (20 * Math.PI) / 180, // yaw: eye normal turned outward from the front (allowed 15 to 25 degrees)
-  ball: [0.0425, 0.0375, 0.022], iris: [0.0275, 0.0275, 0.01], pupil: [0.018, 0.018, 0.008], highlight: 0.005,
+// ---- Octopus (fresh-octopus integration, from #84 fresh-octopus and #85 motion): one central sweep (belly, neck and mantle dome on one spine)
+// plus exactly eight independently swept arms. All reference values below are the #84 numbers, in #84 units ("u"); the scene unit per u is the
+// posture height factor (POSTURE_Y: 1 at neutral, so a neutral fresh octopus reproduces the #84 rest coordinates exactly).
+// Hub: the smooth union (exponential smooth minimum, k = 18) of three ellipsoids, solved once into the radius profile of the central sweep.
+export const OCTOPUS_REF = {
+  k: 18,
+  mantle: { c: [-0.04, 2.52, 0], r: [0.68, 0.62, 0.62] },
+  neck: { c: [0.0, 1.96, 0.02], r: [0.52, 0.3, 0.48] },
+  belly: { c: [0.0, 1.02, 0.0], r: [0.87, 0.78, 0.76] },
 } as const;
-// Lid: a flat ellipsoid in the head colour over the eye. Lift = lid centre above the eye centre, in H. Fresh covers the top 10 to 15% of the
-// eye; wilted: from the species closure target (L68, lidSolve).
-export const OCTOPUS_LID = { semi: [0.051, 0.0435, 0.026], liftFresh: 0.0625 } as const; // L68: the wilted lift now comes from lidSolve
-export type OctopusPair = 'A' | 'B' | 'C' | 'D';
-// arm-0..7 in this order; even index = left (x < 0), odd = right. Four mirror pairs.
-export const OCTOPUS_ARM_PAIRS: readonly OctopusPair[] = ['A', 'A', 'B', 'B', 'C', 'C', 'D', 'D'];
+export const OCTOPUS_SPINE_SEGMENTS = 200; // samples of the central spine, cosine-spaced in rest height so the steep poles of the hub are resolved
+// The circular sweep carries the hub's front width; its depth is the mesh z factor below (least-squares rz / rx over the hub, max error 0.019 u).
+export const OCTOPUS_DEPTH_RATIO = 0.8886;
+export const OCTOPUS_NECK_Y = 1.96; // u: the neck centre. Head pivot, start of the droop bend and of the tap head lift, and the arms' anchor
+export const OCTOPUS_MANTLE_Y = 2.52; // u: the droop bend is complete at the mantle centre; the dome above it is rigid
+export const OCTOPUS_LIFT_RAMP = 0.15; // u: the tap head lift grows from 0 at the neck to full over this height (so the eyes, brows and mouth lift rigidly)
+export const OCTOPUS_LEAN_START = 0.5; // u: the posture lean grows from here to the neck; the belly base stays on the ground
+export const OCTOPUS_FULLNESS_KNOTS: readonly [number, number, number, number] = [0.3, 0.6, 1.4, 1.75]; // u: weather fullness weight 0 -> 1 -> 1 -> 0 (belly only)
+// The eight arms of #84 in its order: [x, y, z, radius] control points (u), `face` = rough direction of the cream underside, curl = closed spiral.
+export const OCTOPUS_ARMS: readonly { name: string; face: Vec3; curl?: boolean; ctrl: readonly (readonly [number, number, number, number])[] }[] = [
+  { name: 'front-left-outer', face: [0.95, 0, 0.1], ctrl: [[-0.4, 2.0, 0.25, 0.24], [-0.62, 1.72, 0.5, 0.21], [-0.82, 1.38, 0.66, 0.18], [-0.98, 1.05, 0.66, 0.135], [-1.06, 0.85, 0.58, 0.09], [-1.08, 0.72, 0.5, 0.052]] },
+  { name: 'front-left-inner', face: [0.95, 0, 0.15], ctrl: [[-0.2, 1.98, 0.45, 0.24], [-0.3, 1.62, 0.82, 0.2], [-0.42, 1.28, 0.95, 0.17], [-0.52, 1.0, 0.9, 0.125], [-0.58, 0.82, 0.8, 0.085], [-0.6, 0.72, 0.72, 0.052]] },
+  { name: 'front-right-inner', face: [-0.95, 0, 0.15], ctrl: [[0.2, 1.98, 0.45, 0.24], [0.32, 1.62, 0.82, 0.2], [0.46, 1.28, 0.95, 0.17], [0.58, 1.02, 0.9, 0.125], [0.64, 0.86, 0.8, 0.085], [0.66, 0.78, 0.72, 0.052]] },
+  { name: 'front-right-outer', face: [-0.95, 0, 0.1], ctrl: [[0.4, 2.0, 0.25, 0.24], [0.66, 1.74, 0.5, 0.21], [0.95, 1.52, 0.58, 0.18], [1.2, 1.3, 0.5, 0.15], [1.28, 1.08, 0.4, 0.105], [1.22, 0.92, 0.34, 0.065], [1.12, 0.84, 0.3, 0.05]] },
+  { name: 'curl-left', curl: true, face: [0.0, -0.5, 0.85], ctrl: [[-0.3, 2.1, 0.0, 0.22], [-0.7, 2.0, 0.05, 0.2], [-1.05, 2.0, 0.05, 0.17], [-1.28, 2.14, 0.05, 0.14], [-1.3, 2.3, 0.05, 0.11], [-1.15, 2.42, 0.05, 0.085], [-0.97, 2.37, 0.05, 0.066], [-0.92, 2.22, 0.05, 0.052], [-1.02, 2.14, 0.05, 0.046]] },
+  { name: 'curl-right', curl: true, face: [0.0, -0.5, 0.85], ctrl: [[0.3, 2.1, 0.0, 0.22], [0.7, 2.05, 0.05, 0.2], [1.05, 2.1, 0.05, 0.17], [1.3, 2.28, 0.05, 0.14], [1.35, 2.45, 0.05, 0.1], [1.2, 2.58, 0.05, 0.08], [1.03, 2.53, 0.05, 0.062], [0.98, 2.4, 0.05, 0.05], [1.08, 2.32, 0.05, 0.045]] },
+  { name: 'rear-left', face: [0.85, 0, -0.2], ctrl: [[-0.35, 1.95, -0.2, 0.22], [-0.8, 1.78, -0.45, 0.2], [-1.12, 1.52, -0.5, 0.17], [-1.27, 1.25, -0.4, 0.13], [-1.28, 1.05, -0.3, 0.085], [-1.22, 0.95, -0.22, 0.052]] },
+  { name: 'rear-right', face: [-0.85, 0, -0.2], ctrl: [[0.35, 1.95, -0.2, 0.22], [0.8, 1.78, -0.45, 0.2], [1.15, 1.55, -0.5, 0.17], [1.38, 1.3, -0.45, 0.13], [1.42, 1.05, -0.35, 0.085], [1.36, 0.92, -0.27, 0.052]] },
+];
 export const OCTOPUS_ARM_COUNT = 8;
-// Centre-line control points of the right arm in H (the left arm mirrors x); belly = outward direction of the sucker side (right arm).
-// A: out to the side, a slight dip, then the tip curls up. B: hangs at the front centre. C: hangs at the front outside, flaring out.
-// D: from the back out to the side, hangs short of the A reach.
-export const OCTOPUS_ARM_SPEC: Record<OctopusPair, { pts: readonly Vec3[]; belly: Vec3; suckers: number }> = {
-  A: { pts: [[0.17, 0.65, 0.02], [0.28, 0.6, 0.03], [0.38, 0.63, 0.04], [0.42, 0.71, 0.05], [0.43, 0.8, 0.055]], belly: [-0.4, 0.9, 0.15], suckers: 5 },
-  B: { pts: [[0.08, 0.64, 0.13], [0.12, 0.54, 0.19], [0.17, 0.43, 0.24], [0.18, 0.32, 0.25]], belly: [0.15, 0, 1], suckers: 7 },
-  C: { pts: [[0.15, 0.65, 0.1], [0.23, 0.54, 0.16], [0.3, 0.44, 0.19], [0.33, 0.34, 0.17]], belly: [0.5, 0, 0.85], suckers: 7 },
-  D: { pts: [[0.12, 0.65, -0.1], [0.22, 0.56, -0.15], [0.31, 0.49, -0.12], [0.36, 0.42, -0.06]], belly: [-0.4, -0.6, 0.5], suckers: 0 },
-};
-export const OCTOPUS_ARM_PROFILE: readonly { t: number; radius: number }[] = [{ t: 0, radius: 0.07 }, { t: 0.5, radius: 0.05 }, { t: 1, radius: 0.0175 }];
-export const OCTOPUS_ROOT_OVERLAP = 0.035; // arm root sits this deep inside the lower mantle ellipsoid, in H (allowed 0.025 to 0.045)
-// Suckers: one row on the belly side, three parts each (base disc, rim torus, recessed centre dish), sizes in H at the root end.
-export const OCTOPUS_SUCKER = { base: 0.025, baseHeight: 0.006, rim: 0.017, rimTube: 0.008, dish: 0.01, dishHeight: 0.004 } as const;
-export const OCTOPUS_SUCKER_SPACING: readonly [number, number] = [0.048, 0.06]; // along the arm
-export const OCTOPUS_SUCKER_RANGE: readonly [number, number] = [0.15, 0.9]; // arc-length fraction of the arm
-export const OCTOPUS_SUCKER_TIP_SHRINK = 0.6; // last sucker / first sucker size
-// Belly strip: a thin tube along the belly, 60% of the local arm diameter, mostly embedded; suckers sit on it.
-export const OCTOPUS_STRIP_WIDTH = 0.6;
-export const OCTOPUS_STRIP_RANGE: readonly [number, number] = [0.1, 0.95]; // arc-length fraction of the arm
+export const OCTOPUS_ARM_SAMPLES = { straight: 48, curl: 64 } as const; // #84 armFrames sample counts (the spine of each field tube)
+// #85: wave phases follow adjacent roots around the mantle, not the source order: arm OCTOPUS_WAVE_ORDER[n] gets phase -n x 2 pi / 8.
+export const OCTOPUS_WAVE_ORDER: readonly number[] = [2, 3, 5, 7, 6, 4, 0, 1];
+// #84 face details, (x, y) on the front of the field (u). Eyes: half width / height, iris and pupil radius, gaze shift (in eye radii).
+export const OCTOPUS_EYES: readonly { x: number; y: number; look: readonly [number, number] }[] = [{ x: -0.12, y: 2.26, look: [0.18, -0.05] }, { x: 0.43, y: 2.35, look: [0.2, -0.04] }];
+export const OCTOPUS_EYE = { rx: 0.12, ry: 0.125, depth: 0.03, irisR: 0.092, pupilR: 0.052, irisOut: 0.026, pupilOut: 0.036, highlightOut: 0.043, rimScale: 1.12 } as const;
+// App lid (health expression) in eye-size ratios of the L55 lid: semi-axes x1.2 / x1.16 / x1.18 of the eyeball, fresh lift x1.667 of its half height.
+export const OCTOPUS_LID = { semi: [0.144, 0.145, 0.0355], liftFresh: 0.2083 } as const;
+export const OCTOPUS_BROWS: readonly (readonly (readonly [number, number])[])[] = [[[-0.29, 2.42], [-0.21, 2.5], [-0.12, 2.54]], [[0.34, 2.6], [0.43, 2.64], [0.52, 2.59]]];
+export const OCTOPUS_BROW = { radius: 0.014, lift: 0.012 } as const;
+export const OCTOPUS_MOUTH = { x: 0.2, y: 2.15, rx: 0.085, ry: 0.06, tongue: { rx: 0.045, ry: 0.028, shiftY: -0.02 } } as const;
+// Suckers (#84): from 0.06 u past the fifth spine sample to 0.05 u before the tip, rho = max(0.028, r / 2), step 2.55 rho + 0.012; ring and dimple.
+export const OCTOPUS_SUCKER = { start: 0.06, end: 0.05, rhoMin: 0.028, step: 2.55, gap: 0.012, ring: 0.74, tube: 0.34, dimple: 0.62, dimpleOut: 0.12, lift: 0.1, flat: 0.85 } as const;
+// Cream underside (#84 colours the band dot(radial, inner) >= 0.66..0.8 from spine sample 4 on): a thin tube in the head tint along the inner side.
+export const OCTOPUS_STRIP = { from: 4, radius: 0.68, offset: 0.35 } as const;
+// Tessellation (renderer). Budget rule: the rendered surface may deviate from the reference by at most half a device pixel at a 400 px CSS stage
+// with DPR 2 (800 px; the creature's nominal height fills 80% of it), i.e. 1 / 1280 of the nominal height. Counts from tests/octopus budget.
+export const OCTOPUS_PIXEL_TOLERANCE = 1 / 1280;
+// Smallest counts that keep every octopus tube within the tolerance over the weather range (bulk 0.8 to 1.3, all postures, lean 0 to 12 degrees,
+// fresh and wilted). Rings: chord sag of the centre line plus radius interpolation error between rings; sides: r_max (1 - cos(pi / sides)).
+// The sweep uses silhouette-spaced rings (meridianRings); with uniform rings it would need more than 4000. Total: 23 561 tube vertices per
+// creature (main: 14 235 for the arm, strip, mantle and body meshes it replaces). octopus.test.ts pins the budget and the error.
+export const OCTOPUS_TESSELLATION = {
+  body: { tubular: 134, radial: 51 },
+  mantle: { tubular: 104, radial: 38 },
+  arms: [22, 18, 20, 30, 60, 60, 26, 26] as readonly number[],
+  strips: [28, 22, 32, 30, 64, 64, 32, 34] as readonly number[],
+  armRadial: 23,
+  stripRadial: 18,
+} as const;
+export const OCTOPUS_TUBE_VERTEX_BUDGET = 24000; // per creature (all octopus tubes), about 1.7x the old meshes it replaces
 
 export function headTint(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
@@ -808,15 +828,6 @@ export function mouthInnerColor(primary: string): string {
   const l = (l2 + rgbToHsl(headShade(primary))[2]) / 2; // L52: midway between the head shade and the old darker tone, so the opening is not a dark disc
   const d = ((20 - h + 540) % 360) - 180; // shortest signed hue distance toward 20 degrees
   return hslToRgb(h + d * 0.5, Math.max(s, 0.35), l);
-}
-
-function profileAt(profile: { t: number; radius: number }[], t: number): number {
-  for (let i = 1; i < profile.length; i++) {
-    const a = profile[i - 1]!;
-    const b = profile[i]!;
-    if (t <= b.t) return a.radius + ((b.radius - a.radius) * (t - a.t)) / (b.t - a.t || 1);
-  }
-  return profile[profile.length - 1]!.radius;
 }
 
 // Catmull-Rom curve exactly as three.js CatmullRomCurve3 (centripetal, mirrored end points) builds it, with an arc-length table, so
@@ -921,190 +932,488 @@ export function eulerForAxis(axis: 'y' | 'z', n: Vec3, t: Vec3): Vec3 {
   return [Math.atan2(cx[2], cy[2]), y, 0];
 }
 
-export interface OctopusContext {
-  H: number; // full height of the creature (absolute units)
-  pivotNominalY: number; // neck base height (absolute) that the spec Y values are measured against
-  bt: number; // mantle pitch
-  wilted: boolean;
-  close: number; // L68: wilted lid closure (share of the eye height)
-  // Wilt-aware clearance helpers (head frame <-> world), supplied by buildSceneInner.
-  toWorld: (q: Vec3) => Vec3;
-  fromWorld: (w: Vec3) => Vec3;
-  bodyRAt: (yWorld: number) => number;
+// ---- Octopus spine, central sweep, face and arms ----
+const r6 = (x: number): number => Math.round(x * 1e6) / 1e6;
+const v6 = (p: Vec3): Vec3 => [r6(p[0]), r6(p[1]), r6(p[2])];
+
+// #84 field value of the hub (exponential smooth minimum of the three ellipsoid distances; negative inside).
+export function octopusHubField(x: number, y: number, z: number): number {
+  const R = OCTOPUS_REF;
+  let s = 0;
+  for (const e of [R.mantle, R.neck, R.belly]) {
+    const px = x - e.c[0], py = y - e.c[1], pz = z - e.c[2];
+    const k0 = Math.hypot(px / e.r[0], py / e.r[1], pz / e.r[2]);
+    const k1 = Math.hypot(px / e.r[0] ** 2, py / e.r[1] ** 2, pz / e.r[2] ** 2);
+    const d = k1 < 1e-9 ? -Math.min(...e.r) : (k0 * (k0 - 1)) / k1;
+    s += Math.exp(-R.k * d);
+  }
+  return -Math.log(s) / R.k;
+}
+const bisect = (g: (t: number) => number, inside: number, outside: number): number => {
+  let a = inside;
+  let b = outside;
+  for (let i = 0; i < 60; i++) {
+    const m = (a + b) / 2;
+    if (g(m) < 0) a = m;
+    else b = m;
+  }
+  return (a + b) / 2;
+};
+export interface OctopusHubProfile { y: number[]; cx: number[]; cz: number[]; r: number[] }
+let hubCache: OctopusHubProfile | null = null;
+// Rest profile of the central sweep (u): for each sample height, the centre and the front half width of the hub section. Pure and cached.
+export function octopusHubProfile(): OctopusHubProfile {
+  if (hubCache !== null) return hubCache;
+  const f = octopusHubField;
+  const bottom = bisect((t) => f(0, t, 0), OCTOPUS_REF.belly.c[1], 0);
+  const top = bisect((t) => f(OCTOPUS_REF.mantle.c[0], t, 0), OCTOPUS_REF.mantle.c[1], 4);
+  const out: OctopusHubProfile = { y: [], cx: [], cz: [], r: [] };
+  const N = OCTOPUS_SPINE_SEGMENTS;
+  for (let j = 0; j <= N; j++) {
+    const y = bottom + ((top - bottom) * (1 - Math.cos((Math.PI * j) / N))) / 2;
+    let cx = 0;
+    let cz = 0;
+    let r = 0;
+    if (j > 0 && j < N) {
+      const x0 = out.cx[j - 1]!; // the previous section's centre is inside (the mantle centre is off the axis near the top)
+      const xp = x0 + bisect((t) => f(x0 + t, y, 0), 0, 2);
+      const xm = x0 - bisect((t) => f(x0 - t, y, 0), 0, 2);
+      cx = (xp + xm) / 2;
+      r = (xp - xm) / 2;
+      const zp = bisect((t) => f(cx, y, t), 0, 2);
+      const zm = bisect((t) => f(cx, y, -t), 0, 2);
+      cz = (zp - zm) / 2;
+    } else cx = j === N ? OCTOPUS_REF.mantle.c[0] : 0;
+    out.y.push(y);
+    out.cx.push(cx);
+    out.cz.push(cz);
+    out.r.push(r);
+  }
+  hubCache = out;
+  return out;
 }
 
-// Octopus head (mantle, eyes, siphon) and eight arms with suckers and belly strips (L55). Lengths in the spec are fractions of H.
-function buildOctopusHead(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], c: OctopusContext): void {
-  const { H, bt, wilted, close } = c;
-  const head3 = { group: 'head' as const };
-  const prim = col(head.primary);
-  const loc = (X: number, Y: number, Z: number): Vec3 => v3(X * H, Y * H - c.pivotNominalY, Z * H);
-  // Rotate a spec-frame point about the mantle centre by the mantle pitch (same convention as the generic head: forward end dips).
-  const M = OCTOPUS_MANTLE;
-  const cb = Math.cos(bt);
-  const sb = Math.sin(bt);
-  const pitch = (X: number, Y: number, Z: number): [number, number, number] => {
-    const dy = Y - M.c[1];
-    return [X, M.c[1] + dy * cb - Z * sb, Z * cb + dy * sb];
-  };
+// Weather fullness weight at rest height y (u): 1 over the middle of the belly, 0 at the base and from the neck up.
+export function octopusFullnessWeight(y: number): number {
+  const [a, b, c, d] = OCTOPUS_FULLNESS_KNOTS;
+  return sstep(a, b, y) * (1 - sstep(c, d, y));
+}
 
-  // --- Mantle: the main ellipsoid plus a lower one in the same colour that widens the arm roots (no step, no seam colour).
-  const ellipsoid = (name: string, e: { c: readonly number[]; r: readonly number[] }, rotX: number): void => {
-    const p = pitch(e.c[0]!, e.c[1]!, e.c[2]!);
+export interface OctopusSpineInput {
+  unit: number; // scene units per u (the posture height factor)
+  fullness: number; // weather fullness of the belly radii (1 = #84)
+  leanRad: number; // posture lean about z, grows from OCTOPUS_LEAN_START to the neck and then stays
+  droopRad: number; // forward bend about x from the neck to the mantle centre (0 fresh)
+  squash: number; // wilt height factor below the neck (1 fresh)
+}
+export interface OctopusSpine {
+  pts: Vec3[]; // spine samples (scene)
+  rad: number[]; // front half width per sample (scene)
+  yRest: number[]; // rest height of each sample (u)
+  pivot: Vec3; // the neck point
+  restPivot: Vec3; // the neck point before lean, squash and droop (scene)
+  // Interpolated frame at rest height y (u): P, tangent T, sideways B (+x), forward N (+z), half width r.
+  frameAt: (y: number) => { P: Vec3; T: Vec3; B: Vec3; N: Vec3; r: number; dr: number };
+  // Point and outward normal on the elliptical section at rest height y and front offset x (scene, from the spine centre), front side.
+  front: (y: number, x: number) => { pos: Vec3; normal: Vec3; T: Vec3 };
+  restCx: (y: number) => number; // rest centre x of the section at rest height y (u)
+}
+
+export function octopusSpine(o: OctopusSpineInput): OctopusSpine {
+  const hub = octopusHubProfile();
+  const s = o.unit;
+  const N = hub.y.length - 1;
+  const rest: Vec3[] = hub.y.map((y, j): Vec3 => [hub.cx[j]! * s, y * s, hub.cz[j]! * s]);
+  const pts: Vec3[] = [rest[0]!];
+  for (let j = 1; j <= N; j++) {
+    const ym = (hub.y[j]! + hub.y[j - 1]!) / 2;
+    let d = vsub(rest[j]!, rest[j - 1]!);
+    if (ym <= OCTOPUS_NECK_Y) d = [d[0], d[1] * o.squash, d[2]];
+    const a = o.leanRad * sstep(OCTOPUS_LEAN_START, OCTOPUS_NECK_Y, ym);
+    d = [d[0] * Math.cos(a) - d[1] * Math.sin(a), d[0] * Math.sin(a) + d[1] * Math.cos(a), d[2]];
+    // Species droop: ONE smooth forward bend of the head side (positive = forward); no second angle on the head group.
+    const b = o.droopRad * sstep(OCTOPUS_NECK_Y, OCTOPUS_MANTLE_Y, ym);
+    d = [d[0], d[1] * Math.cos(b) - d[2] * Math.sin(b), d[1] * Math.sin(b) + d[2] * Math.cos(b)];
+    pts.push(vadd(pts[j - 1]!, d));
+  }
+  const rad = hub.r.map((r, j) => r * s * (1 + (o.fullness - 1) * octopusFullnessWeight(hub.y[j]!)));
+  // Fractional sample index of rest height y (the samples are cosine-spaced, so invert the spacing).
+  const idx = (y: number): number => {
+    const q = Math.max(-1, Math.min(1, 1 - (2 * (y - hub.y[0]!)) / (hub.y[N]! - hub.y[0]!)));
+    return (Math.acos(q) / Math.PI) * N;
+  };
+  const lerpAt = <T extends number | Vec3>(arr: T[], y: number): T => {
+    const f = idx(y);
+    const i = Math.min(N - 1, Math.floor(f));
+    const w = f - i;
+    const a = arr[i]!;
+    const b = arr[i + 1]!;
+    if (typeof a === 'number') return (a + ((b as number) - a) * w) as T;
+    return [0, 1, 2].map((c) => (a as Vec3)[c]! + ((b as Vec3)[c]! - (a as Vec3)[c]!) * w) as T;
+  };
+  const frameAt = (y: number): { P: Vec3; T: Vec3; B: Vec3; N: Vec3; r: number; dr: number } => {
+    const e = 0.005; // u
+    const pa = lerpAt(pts, y - e);
+    const pb = lerpAt(pts, y + e);
+    const T = vnorm(vsub(pb, pa));
+    const B = vnorm(vadd([1, 0, 0], T, -T[0]));
+    const ds = Math.hypot(...vsub(pb, pa)) || 1;
+    return { P: lerpAt(pts, y), T, B, N: vcross(B, T), r: lerpAt(rad, y), dr: (lerpAt(rad, y + e) - lerpAt(rad, y - e)) / ds };
+  };
+  const front = (y: number, x: number): { pos: Vec3; normal: Vec3; T: Vec3 } => {
+    const f = frameAt(y);
+    const sphi = Math.max(-1, Math.min(1, x / f.r));
+    const cphi = Math.sqrt(1 - sphi * sphi);
+    const Z = OCTOPUS_DEPTH_RATIO;
+    const pos = vadd(vadd(f.P, f.B, f.r * sphi), f.N, Z * f.r * cphi);
+    const normal = vnorm(vadd(vadd([f.B[0] * sphi, f.B[1] * sphi, f.B[2] * sphi], f.N, cphi / Z), f.T, -f.dr));
+    return { pos, normal, T: f.T };
+  };
+  const neck = (y: number): Vec3 => lerpAt(rest, y);
+  return { pts, rad, yRest: hub.y, pivot: lerpAt(pts, OCTOPUS_NECK_Y), restPivot: neck(OCTOPUS_NECK_Y), frameAt, front, restCx: (y) => lerpAt(hub.cx, y) };
+}
+
+// #84 surface.js spline (uniform Catmull-Rom with clamped end points) and the armFrames of fresh-octopus, unchanged.
+function refSpline(pts: readonly (readonly number[])[], samples: number): number[][] {
+  const n = pts.length;
+  const get = (i: number): readonly number[] => pts[Math.max(0, Math.min(n - 1, i))]!;
+  const out: number[][] = [];
+  const segs = n - 1;
+  for (let s = 0; s <= samples; s++) {
+    const u = (s / samples) * segs;
+    const i = Math.min(segs - 1, Math.floor(u));
+    const t = u - i;
+    const p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+    out.push([0, 1, 2].map((a) => {
+      const t2 = t * t, t3 = t2 * t;
+      return 0.5 * (2 * p1[a]! + (-p0[a]! + p2[a]!) * t + (2 * p0[a]! - 5 * p1[a]! + 4 * p2[a]! - p3[a]!) * t2 + (-p0[a]! + 3 * p1[a]! - 3 * p2[a]! + p3[a]!) * t3);
+    }));
+  }
+  return out;
+}
+export interface OctopusArmFrame { p: Vec3; r: number; T: Vec3; inner: Vec3; s: number }
+export function octopusArmFrames(i: number): OctopusArmFrame[] {
+  const arm = OCTOPUS_ARMS[i]!;
+  const samples = arm.curl === true ? OCTOPUS_ARM_SAMPLES.curl : OCTOPUS_ARM_SAMPLES.straight;
+  const pts = refSpline(arm.ctrl.map((c) => [c[0], c[1], c[2]]), samples) as Vec3[];
+  const rad = refSpline(arm.ctrl.map((c) => [c[3], 0, 0]), samples).map((p) => Math.max(0.001, p[0]!));
+  const n = pts.length;
+  const out: OctopusArmFrame[] = [];
+  let len = 0;
+  for (let k = 0; k < n; k++) {
+    const T = vnorm(vsub(pts[Math.min(n - 1, k + 1)]!, pts[Math.max(0, k - 1)]!));
+    const d = vdot(arm.face, T);
+    let inner = vnorm(vadd(arm.face, T, -d));
+    if (arm.curl === true) {
+      const p0 = pts[Math.max(0, k - 2)]!, p1 = pts[k]!, p2 = pts[Math.min(n - 1, k + 2)]!;
+      const c: Vec3 = [p0[0] - 2 * p1[0] + p2[0], p0[1] - 2 * p1[1] + p2[1], p0[2] - 2 * p1[2] + p2[2]];
+      const cp = vadd(c, T, -vdot(c, T));
+      if (Math.hypot(...cp) > 1e-4) {
+        const w = sstep(0.35, 0.6, k / (n - 1));
+        const cn = vnorm(cp);
+        inner = vnorm([0, 1, 2].map((q) => inner[q]! * (1 - w) + cn[q]! * w) as Vec3);
+      }
+    }
+    if (k > 0) len += Math.hypot(...vsub(pts[k]!, pts[k - 1]!));
+    out.push({ p: pts[k]!, r: rad[k]!, T, inner, s: len });
+  }
+  return out;
+}
+export const octopusWavePhase = (i: number): number => (-OCTOPUS_WAVE_ORDER.indexOf(i) * 2 * Math.PI) / OCTOPUS_ARM_COUNT;
+
+export interface OctopusBuildInput extends OctopusSpineInput {
+  k: number; // the old horizontal body scale: the mesh factor of the sweep (x, y; z also x OCTOPUS_DEPTH_RATIO), divided out of its points and radii
+  wilted: boolean;
+  close: number; // L68 wilted lid closure
+}
+// Index of the narrowest hub section between the belly and the neck: the colour seam between the body (weather) and the mantle (head) sweeps.
+export function octopusWaistIndex(): number {
+  const hub = octopusHubProfile();
+  let best = -1;
+  hub.y.forEach((y, j) => {
+    if (y > OCTOPUS_REF.belly.c[1] && y < OCTOPUS_NECK_Y && (best < 0 || hub.r[j]! < hub.r[best]!)) best = j;
+  });
+  return best;
+}
+
+// Builds the central sweep ('body' below the waist in the weather colour, 'mantle' above it in the head colour; one spine, one profile, a shared
+// seam ring), the face and the eight arms. Returns the head pivot (the neck point on the spine).
+function buildOctopus(add: AddPart, col: (hex: string) => string, model: CreatureModel, o: OctopusBuildInput): Vec3 {
+  const s = o.unit;
+  const { wilted, close, k } = o;
+  const sp = octopusSpine(o);
+  const pivot = sp.pivot;
+  const head = model.palettes.head;
+  const skin = col(head.primary); // mantle, arms, lids (#84 green parts); the belly keeps the weather body colour
+  const head3 = { group: 'head' as const };
+  const hp = (w: Vec3): Vec3 => v3(w[0] - pivot[0], w[1] - pivot[1], w[2] - pivot[2]);
+  const Z = OCTOPUS_DEPTH_RATIO;
+  const TS = OCTOPUS_TESSELLATION;
+
+  // --- The central sweep, split at the waist into two tubes on the same spine.
+  const waist = octopusWaistIndex();
+  const sweep = (name: string, from: number, to: number, color: string, extra: Record<string, number>, tess: { tubular: number; radial: number }): void => {
+    const pts = sp.pts.slice(from, to + 1);
+    const rad = sp.rad.slice(from, to + 1);
+    const cum: number[] = [0];
+    for (let j = 1; j < pts.length; j++) cum.push(cum[j - 1]! + Math.hypot(...vsub(pts[j]!, pts[j - 1]!)));
+    const total = cum[cum.length - 1]!;
     add({
-      kind: 'sphere', name, position: loc(p[0], p[1], p[2]), scale: v3(1, e.r[1]! / e.r[0]!, e.r[2]! / e.r[0]!), rotation: v3(rotX, 0, 0),
-      color: prim, params: { radius: r4(e.r[0]! * H) }, ...head3,
+      kind: 'tube', name, position: v3(0, 0, 0), scale: v3(k, k, k * Z), rotation: v3(0, 0, 0), color,
+      params: { radius: r4(Math.max(...rad) / k), tubularSegments: tess.tubular, radialSegments: tess.radial, meridianRings: 1, ...extra },
+      radiusProfile: rad.map((r, j) => ({ t: r6(cum[j]! / total), radius: r6(r / k) })),
+      points: pts.map((p): Vec3 => [r6(p[0] / k), r6(p[1] / k), r6(p[2] / (k * Z))]),
     });
   };
-  ellipsoid('head', M, bt);
-  ellipsoid('head-lower', OCTOPUS_MANTLE_LOWER, bt);
+  sweep('body', 0, waist, col(model.palettes.body.primary), {}, TS.body);
+  // Plain numbers for the renderer's tap head lift and idle motion (scene units). No time state.
+  sweep('mantle', waist, sp.pts.length - 1, skin, {
+    liftPivotY: r6(pivot[1]), liftPivotZ: r6(pivot[2]), liftRamp: r6(OCTOPUS_LIFT_RAMP * s), refUnit: r6(s),
+  }, TS.mantle);
 
-  // --- Siphon (unchanged from L45): small cone on the right side of the mantle, pointing back and outward.
-  const S = OCTOPUS_SIPHON;
-  const sp = pitch(S.x * M.r[0], M.c[1] + S.y * M.r[0], S.z * M.r[0]);
-  add({
-    kind: 'cone', name: 'siphon', position: loc(sp[0], sp[1], sp[2]), scale: v3(1, 1, 1), rotation: v3(bt, 0, -Math.PI / 2 + 0.3),
-    color: prim, params: { radius: r4(S.radius * M.r[0] * H), height: r4(S.height * M.r[0] * H) }, ...head3,
-  });
-
-  // --- Eyes: layered (white, iris, pupil, highlight) on the front of the mantle, turned outward from the front. Lid in both states.
+  // --- Eyes (#84 positions and sizes) as app layers: dark rim, eyeball, iris, pupil, highlight, glint; the lid in both states (health expression).
   const E = OCTOPUS_EYE;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  // Eye centre: the point on the pitched mantle surface at x = +-E.x and height E.y (so the spec X, Y hold after the pitch). Solve for z.
-  const dyc = E.y - M.c[1];
-  const qa = (sb / M.r[1]) ** 2 + (cb / M.r[2]) ** 2;
-  const qb = 2 * dyc * cb * sb * (1 / M.r[1] ** 2 - 1 / M.r[2] ** 2);
-  const qc = (E.x / M.r[0]) ** 2 + ((dyc * cb) / M.r[1]) ** 2 + ((dyc * sb) / M.r[2]) ** 2 - 1;
-  const zs = (-qb + Math.sqrt(Math.max(0, qb * qb - 4 * qa * qc))) / (2 * qa);
-  for (const side of [-1, 1]) {
-    const nrm: [number, number] = [side * Math.sin(E.yaw), Math.cos(E.yaw)]; // outward normal (x, z), turned from the front
-    const rot = v3(bt, side * E.yaw, 0);
-    // Offsets along the eye normal and the eye's up axis, both pitched with the mantle.
-    const at = (out: number, up: number): Vec3 =>
-      loc(side * E.x + nrm[0] * out, E.y + (-nrm[1] * sb) * out + cb * up, zs + nrm[1] * cb * out + sb * up);
-    const nm = side < 0 ? 'left' : 'right';
-    const layer = (name: string, semi: readonly number[], pos: Vec3, color: string): void => {
+  const rimColor = col(headShade(headShade(head.primary)));
+  OCTOPUS_EYES.forEach((eye, ei) => {
+    const nm = ei === 0 ? 'left' : 'right';
+    const sf = sp.front(eye.y, (eye.x - sp.restCx(eye.y)) * s); // #84 frontAt(x, y): the front surface point at that x and height
+    const n = sf.normal;
+    const pitch = Math.atan2(-n[1], n[2]);
+    const yaw = Math.atan2(n[0], Math.hypot(n[1], n[2]));
+    const rot = v3(pitch, yaw, 0);
+    const right: Vec3 = [Math.cos(yaw), Math.sin(yaw) * Math.sin(pitch), -Math.sin(yaw) * Math.cos(pitch)];
+    const up: Vec3 = [0, Math.cos(pitch), Math.sin(pitch)];
+    const at = (out: number, dx: number, dy: number): Vec3 => hp(vadd(vadd(vadd(sf.pos, n, out * s), right, dx * s), up, dy * s));
+    const sh: [number, number] = [eye.look[0] * E.rx, eye.look[1] * E.ry];
+    const layer = (name: string, semi: readonly [number, number, number], pos: Vec3, color: string, sy = wy): void => {
       add({
-        kind: 'sphere', name, position: pos, scale: v3(1, (semi[1]! / semi[0]!) * wy, semi[2]! / semi[0]!), rotation: rot, color,
-        params: { radius: r4(semi[0]! * H) }, ...head3,
+        kind: 'sphere', name, position: pos, scale: v3(1, (semi[1] / semi[0]) * sy, semi[2] / semi[0]), rotation: rot, color,
+        params: { radius: r4(semi[0] * s) }, ...head3,
       });
     };
-    layer(`eye-${nm}`, E.ball, at(0, 0), col(EYE_BALL_COLOR));
-    layer(`eye-iris-${nm}`, E.iris, at(0.016, 0), col(headShade(head.secondary)));
-    layer(`eye-pupil-${nm}`, E.pupil, at(0.022, 0), col(EYE_COLOR));
+    layer(`eye-rim-${nm}`, [E.rx * E.rimScale, E.ry * E.rimScale, E.depth * 0.8], at(-0.006, 0, 0), rimColor);
+    layer(`eye-${nm}`, [E.rx, E.ry, E.depth], at(0, 0, 0), col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, [E.irisR, E.irisR, 0.012], at(E.irisOut - 0.012, sh[0], sh[1]), col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, [E.pupilR, E.pupilR, 0.008], at(E.pupilOut - 0.008, sh[0], sh[1]), col(EYE_COLOR));
     const L = OCTOPUS_LID;
-    // L68: wilted lid height and depth from the closure target; fresh keeps liftFresh and the fixed depth.
-    const oLidOut = wilted ? -lidSink(L.semi[1], L.semi[2]) : 0;
-    const oSol = wilted ? lidSolve(close, E.ball[1] * wy, E.ball[2], L.semi[1], L.semi[2], oLidOut) : { lift: L.liftFresh, depth: L.semi[2] };
+    const lidOut = wilted ? -lidSink(L.semi[1], L.semi[2]) : 0;
+    const sol = wilted ? lidSolve(close, E.ry * wy, E.depth, L.semi[1], L.semi[2], lidOut) : { lift: L.liftFresh, depth: L.semi[2] };
     add({
-      kind: 'sphere', name: `lid-${nm}`, position: at(oLidOut, oSol.lift),
-      scale: v3(1, L.semi[1] / L.semi[0], oSol.depth / L.semi[0]), rotation: rot, color: prim, params: { radius: r4(L.semi[0] * H) }, ...head3,
+      kind: 'sphere', name: `lid-${nm}`, position: at(lidOut, 0, sol.lift), scale: v3(1, L.semi[1] / L.semi[0], sol.depth / L.semi[0]), rotation: rot,
+      color: skin, params: { radius: r4(L.semi[0] * s) }, ...head3,
+    });
+    const hr = E.pupilR * 0.42;
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(E.highlightOut, sh[0] + E.irisR * 0.28, (wilted ? -E.irisR * 0.3 : sh[1] + E.irisR * 0.3) * wy),
+      scale: v3(1, wy, 0.3), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(hr * s) }, ...head3,
+    });
+    if (!wilted) {
+      add({
+        kind: 'sphere', name: `eye-glint-${nm}`, position: at(E.highlightOut, sh[0] - E.irisR * 0.22, sh[1] - E.irisR * 0.28),
+        scale: v3(1, 1, 0.3), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(E.pupilR * 0.2 * s) }, ...head3,
+      });
+    }
+  });
+  // Brows and mouth (#84 reference details), in colours derived from the head palette.
+  OCTOPUS_BROWS.forEach((brow, bi) => {
+    const pts = brow.map(([x, y]) => {
+      const f = sp.front(y, (x - sp.restCx(y)) * s);
+      return hp(vadd(f.pos, f.normal, OCTOPUS_BROW.lift * s));
     });
     add({
-      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.0285, (wilted ? -0.008 : 0.01) * wy),
-      scale: v3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(E.highlight * H) }, ...head3,
+      kind: 'tube', name: `brow-${bi === 0 ? 'left' : 'right'}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: rimColor,
+      params: { radius: r4(OCTOPUS_BROW.radius * s) }, points: pts, ...head3,
+    });
+  });
+  {
+    const M = OCTOPUS_MOUTH;
+    const f = sp.front(M.y, (M.x - sp.restCx(M.y)) * s);
+    const n = f.normal;
+    const pitch = Math.atan2(-n[1], n[2]);
+    const yaw = Math.atan2(n[0], Math.hypot(n[1], n[2]));
+    const up: Vec3 = [0, Math.cos(pitch), Math.sin(pitch)];
+    add({
+      kind: 'sphere', name: 'mouth', position: hp(vadd(f.pos, n, 0.004 * s)), scale: v3(1, M.ry / M.rx, 0.15), rotation: v3(pitch, yaw, 0),
+      color: col(mouthInnerColor(head.primary)), params: { radius: r4(M.rx * s) }, ...head3,
+    });
+    add({
+      kind: 'sphere', name: 'mouth-tongue', position: hp(vadd(vadd(f.pos, n, 0.01 * s), up, M.tongue.shiftY * s)), scale: v3(1, M.tongue.ry / M.tongue.rx, 0.2),
+      rotation: v3(pitch, yaw, 0), color: col(headTint(mouthInnerColor(head.primary))), params: { radius: r4(M.tongue.rx * s) }, ...head3,
     });
   }
 
-  // --- Arms: eight variable-radius tubes in four mirror pairs, each closed by a tip sphere, with a belly strip and suckers.
-  const lowerM = OCTOPUS_MANTLE_LOWER;
+  // --- Arms: the #84 frames, scaled by the unit, turned with the posture lean about the neck and carried with the neck (squash, lean).
   const tint = col(headTint(head.primary));
-  const dishColor = headShade(headShade(head.primary));
-  const dish = col(dishColor);
-  const baseColor = col(mixHex(headTint(head.primary), dishColor, 0.5));
-  const [sMin, sMax] = OCTOPUS_SUCKER_SPACING;
-  const radiusAt = (t: number): number => profileAt(OCTOPUS_ARM_PROFILE as { t: number; radius: number }[], t);
-  OCTOPUS_ARM_PAIRS.forEach((pair, i) => {
-    const side = i % 2 === 0 ? -1 : 1;
-    const spec = OCTOPUS_ARM_SPEC[pair];
-    // Root: pulled inward until it sits OCTOPUS_ROOT_OVERLAP deep inside the lower mantle ellipsoid.
-    const p0 = spec.pts[0]!;
-    const rel: Vec3 = [p0[0] - lowerM.c[0], p0[1] - lowerM.c[1], p0[2] - lowerM.c[2]];
-    const rho = Math.sqrt((rel[0] / lowerM.r[0]) ** 2 + (rel[1] / lowerM.r[1]) ** 2 + (rel[2] / lowerM.r[2]) ** 2);
-    const dist = Math.hypot(...rel);
-    const k0 = (dist / rho - OCTOPUS_ROOT_OVERLAP) / dist;
-    const rootN: Vec3 = [lowerM.c[0] + rel[0] * k0, lowerM.c[1] + rel[1] * k0, lowerM.c[2] + rel[2] * k0];
-    const ctrl: Vec3[] = [rootN, ...spec.pts.slice(1)].map((q) => loc(side * q[0], q[1], q[2]));
-    // Keep clear of the body and above the ground in world space, also when the head droops (the wilt droop swings the arms back).
-    const n = ctrl.length;
-    for (let k = 1; k < n; k++) {
-      const rad = radiusAt(k / (n - 1)) * H;
-      let w = c.toWorld(ctrl[k]!);
-      const lift = rad * 1.15 - w[1];
-      if (lift > 0) w = [w[0], w[1] + lift, w[2]];
-      const need = c.bodyRAt(w[1]) + 0.8 * rad;
-      const h = Math.hypot(w[0], w[2]);
-      if (h < need) w = h < 1e-6 ? [need, w[1], w[2]] : [(w[0] * need) / h, w[1], (w[2] * need) / h];
-      ctrl[k] = v3(...c.fromWorld(w));
-    }
-    const curve = arcCurve(ctrl);
-    const armProfile = OCTOPUS_ARM_PROFILE.map(({ t, radius }) => ({ t, radius: r4(radius * H) }));
-    add({
-      kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
-      params: { radius: r4(OCTOPUS_ARM_PROFILE[0]!.radius * H) }, radiusProfile: armProfile, points: ctrl, ...head3,
+  const dimple = col(mixHex(headTint(head.primary), headShade(headShade(head.primary)), 0.5));
+  const cl = Math.cos(o.leanRad);
+  const sl = Math.sin(o.leanRad);
+  const rz = (v: Vec3): Vec3 => [v[0] * cl - v[1] * sl, v[0] * sl + v[1] * cl, v[2]];
+  const place = (q: Vec3): Vec3 => vadd(pivot, rz(vsub([q[0] * s, q[1] * s, q[2] * s], sp.restPivot)));
+  for (let i = 0; i < OCTOPUS_ARM_COUNT; i++) {
+    const fr = octopusArmFrames(i);
+    const n = fr.length;
+    const side = Math.sign(fr[0]!.p[0]);
+    const meta = (u0: number, u1: number): Record<string, number> => ({
+      armIndex: i, waveSide: side, wavePhase: r6(octopusWavePhase(i)), waveUnit: r6(s), u0: r6(u0), u1: r6(u1),
     });
-    const tip = ctrl[n - 1]!;
+    const P = fr.map((f) => place(f.p));
+    const total = fr[n - 1]!.s;
+    const tess = TS.arms[i]!;
     add({
-      kind: 'sphere', name: `arm-tip-${i}`, position: tip, scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: prim,
-      params: { radius: r4(OCTOPUS_ARM_PROFILE[OCTOPUS_ARM_PROFILE.length - 1]!.radius * H) }, ...head3,
+      kind: 'tube', name: `arm-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: skin,
+      params: { radius: r4(fr[0]!.r * s), tubularSegments: tess, radialSegments: TS.armRadial, ...meta(0, 1) },
+      radiusProfile: fr.map((f) => ({ t: r6(f.s / total), radius: r6(f.r * s) })), points: P.map(v6),
     });
-
-    // Outward belly direction at arc fraction f: the pair's belly direction made perpendicular to the tangent (x mirrored for the left arm).
-    const bellyAt = (f: number): { p: Vec3; tan: Vec3; nrm: Vec3 } => {
-      const { p, tan } = curve.at(f);
-      const b: Vec3 = [side * spec.belly[0], spec.belly[1], spec.belly[2]];
-      const d = b[0] * tan[0] + b[1] * tan[1] + b[2] * tan[2];
-      const q: Vec3 = [b[0] - d * tan[0], b[1] - d * tan[1], b[2] - d * tan[2]];
-      const ql = Math.hypot(...q) || 1;
-      return { p, tan, nrm: [q[0] / ql, q[1] / ql, q[2] / ql] };
-    };
-    // Belly strip: 60% of the local diameter, centre at 0.64 of the arm radius so most of it is buried and the top stands 24% proud.
-    const [f0, f1] = OCTOPUS_STRIP_RANGE;
-    const stripN = 9;
-    const stripPts: Vec3[] = [];
-    const stripProfile: { t: number; radius: number }[] = [];
-    for (let k = 0; k <= stripN; k++) {
-      const f = f0 + ((f1 - f0) * k) / stripN;
-      const r = radiusAt(f) * H;
-      const b = bellyAt(f);
-      const off = r * (1 - 0.6 * OCTOPUS_STRIP_WIDTH);
-      stripPts.push(v3(b.p[0] + b.nrm[0] * off, b.p[1] + b.nrm[1] * off, b.p[2] + b.nrm[2] * off));
-      stripProfile.push({ t: k / stripN, radius: r4(OCTOPUS_STRIP_WIDTH * r) });
-    }
+    add({
+      kind: 'sphere', name: `arm-tip-${i}`, position: v6(P[n - 1]!), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: skin,
+      params: { radius: r6(fr[n - 1]!.r * s), ...meta(1, 1) },
+    });
+    // Cream underside: a thin tube along the inner side from spine sample 4 (every second sample, so u stays linear in the point index).
+    const S = OCTOPUS_STRIP;
+    const idx: number[] = [];
+    for (let q = S.from; q < n; q += 2) idx.push(q);
+    if (idx[idx.length - 1] !== n - 1) idx.push(n - 1);
+    const stripPts = idx.map((q) => place(vadd(fr[q]!.p, fr[q]!.inner, fr[q]!.r * S.offset)));
+    const scum: number[] = [0];
+    for (let q = 1; q < stripPts.length; q++) scum.push(scum[q - 1]! + Math.hypot(...vsub(stripPts[q]!, stripPts[q - 1]!)));
     add({
       kind: 'tube', name: `arm-strip-${i}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: tint,
-      params: { radius: r4(Math.max(...stripProfile.map((q) => q.radius))) }, radiusProfile: stripProfile, points: stripPts, ...head3,
+      params: { radius: r4(S.radius * fr[S.from]!.r * s), tubularSegments: TS.strips[i]!, radialSegments: TS.stripRadial, ...meta(S.from / (n - 1), 1), uStep: 2 / (n - 1) },
+      radiusProfile: idx.map((q, j) => ({ t: r6(scum[j]! / scum[scum.length - 1]!), radius: r6(S.radius * fr[q]!.r * s * Math.max(0.15, sstep(3, 8, q))) })),
+      points: stripPts.map(v6),
     });
-
-    // Suckers: one row, 15 to 90% of the arc length, spacing 0.048 to 0.060H, shrinking to 60% toward the tip.
-    const count = spec.suckers;
-    if (count === 0) return;
-    const L = curve.total;
-    const spacing = Math.max(sMin * H, Math.min(sMax * H, ((OCTOPUS_SUCKER_RANGE[1] - OCTOPUS_SUCKER_RANGE[0]) * L) / (count - 1)));
+    // Suckers (#84 placement and sizes): a flattened ring and a dimple disc on the inner side.
     const U = OCTOPUS_SUCKER;
-    for (let k = 0; k < count; k++) {
-      const f = OCTOPUS_SUCKER_RANGE[0] + (k * spacing) / L;
-      const sz = 1 - (1 - OCTOPUS_SUCKER_TIP_SHRINK) * (k / (count - 1));
-      const b = bellyAt(f);
-      const top = radiusAt(f) * H * (1 + 0.4 * OCTOPUS_STRIP_WIDTH); // top of the strip along the normal
-      const sit = (along: number): Vec3 => v3(b.p[0] + b.nrm[0] * along, b.p[1] + b.nrm[1] * along, b.p[2] + b.nrm[2] * along);
-      const rotY = v3(...eulerForAxis('y', b.nrm, b.tan));
-      const rotZ = v3(...eulerForAxis('z', b.nrm, b.tan));
-      const baseTop = top + (U.baseHeight / 2) * H * sz;
+    let at = fr[4]!.s + U.start;
+    let kk = 0;
+    while (at < total - U.end) {
+      const q = fr.findIndex((f) => f.s >= at);
+      if (q < 0) break;
+      const f = fr[q]!;
+      const rho = Math.max(U.rhoMin, f.r * 0.5);
+      const nrm = vnorm(rz(f.inner));
+      const tan = vnorm(rz(f.T));
+      const base = place(vadd(f.p, f.inner, f.r));
+      const pos = (out: number): Vec3 => v6(vadd(base, nrm, out * s));
+      const weight = (out: number): Record<string, number> => ({ waveWeight: r6(1 - sstep(1, 2.8, ((f.r + out) / f.r) ** 2)) }); // #85 falloff off the spine
       add({
-        kind: 'cylinder', name: `sucker-${i}-${k}-base`, position: sit(top), scale: v3(1, 1, 1), rotation: rotY, color: baseColor,
-        params: { radiusTop: r4(U.base * H * sz), radiusBottom: r4(U.base * H * sz), height: r4(U.baseHeight * H * sz) }, ...head3,
+        kind: 'torus', name: `sucker-${i}-${kk}-rim`, position: pos(rho * U.lift), scale: v3(1, 1, U.flat), rotation: v3(...eulerForAxis('z', nrm, tan)), color: tint,
+        params: { radius: r6(rho * U.ring * s), tube: r6(rho * U.tube * s), ...meta(q / (n - 1), q / (n - 1)), ...weight(rho * U.lift) },
       });
       add({
-        kind: 'torus', name: `sucker-${i}-${k}-rim`, position: sit(baseTop), scale: v3(1, 1, 1), rotation: rotZ, color: tint,
-        params: { radius: r4(U.rim * H * sz), tube: r4(U.rimTube * H * sz) }, ...head3,
+        kind: 'cylinder', name: `sucker-${i}-${kk}-dish`, position: pos(rho * (U.lift + U.dimpleOut * U.flat)), scale: v3(1, 1, 1), rotation: v3(...eulerForAxis('y', nrm, tan)),
+        color: dimple, params: { radiusTop: r6(rho * U.dimple * s), radiusBottom: r6(rho * U.dimple * s), height: r6(0.004 * s), ...meta(q / (n - 1), q / (n - 1)), ...weight(rho * (U.lift + U.dimpleOut * U.flat)) },
       });
-      add({
-        kind: 'cylinder', name: `sucker-${i}-${k}-dish`, position: sit(baseTop), scale: v3(1, 1, 1), rotation: rotY, color: dish,
-        params: { radiusTop: r4(U.dish * H * sz), radiusBottom: r4(U.dish * H * sz), height: r4(U.dishHeight * H * sz) }, ...head3,
-      });
+      at += rho * U.step + U.gap;
+      kk++;
     }
+  }
+  return v3(...pivot);
+}
+
+// Tube ring placement for parts that set params.meridianRings (the octopus sweep): ring i of N sits at the arc fraction where the silhouette
+// curve (arc length along the centre line, radius) has covered i / N of its own length, so the steep poles of the hub get as many rings as
+// the flanks. Pure; the renderer applies it. profile = the part's radiusProfile, length = arc length of the centre line.
+export function meridianRingParams(profile: readonly { t: number; radius: number }[], length: number, N: number): number[] {
+  const cum: number[] = [0];
+  for (let i = 1; i < profile.length; i++) {
+    const a = profile[i - 1]!;
+    const b = profile[i]!;
+    cum.push(cum[i - 1]! + Math.hypot((b.t - a.t) * length, b.radius - a.radius));
+  }
+  const total = cum[cum.length - 1]!;
+  const out: number[] = [];
+  let j = 1;
+  for (let i = 0; i <= N; i++) {
+    const m = (total * i) / N;
+    while (j < profile.length - 1 && cum[j]! < m) j++;
+    const a = profile[j - 1]!;
+    const b = profile[j]!;
+    const span = cum[j]! - cum[j - 1]!;
+    out.push(i === N ? 1 : i === 0 ? 0 : a.t + ((b.t - a.t) * (m - cum[j - 1]!)) / (span || 1));
+  }
+  return out;
+}
+
+// ---- Octopus idle motion (#85 fresh-common/motion.js, octopus branch): pure functions of an explicit time; nothing is stored in the description ----
+export interface MotionRates { speed: number; amplitude: number }
+export const OCTOPUS_MOTION_FRESH: MotionRates = { speed: 1, amplitude: 1 };
+export const OCTOPUS_MOTION_WILTED: MotionRates = { speed: 0.55, amplitude: 0.35 };
+export const octopusMotionRates = (wilted: boolean): MotionRates => ({ ...(wilted ? OCTOPUS_MOTION_WILTED : OCTOPUS_MOTION_FRESH) });
+// #85 clock: the motion time advances by the frame step, clamped to 0.05 s, times the speed (so a hidden tab does not jump the phase).
+export const octopusAdvanceTime = (time: number, dtSeconds: number, speed: number): number => time + Math.max(0, Math.min(0.05, dtSeconds)) * speed;
+
+export interface OctopusIdlePose { floatY: number; rotZ: number; rotX: number; breath: number; blink: number; shadow: number }
+// #85: float 0.032 u (raised sine at 1.28 rad/s), roll 0.018 at 0.91, pitch 0.009 at 0.78, breath 1.6% at 1.52 (height x0.32), an eased blink
+// pulse every 4.65 s, and the contact shadow shrinking 4% with the float. `unit` = scene units per u.
+export function octopusIdle(time: number, amplitude: number, unit: number): OctopusIdlePose {
+  const a = amplitude;
+  const cycle = (time + 1.15) % 4.65;
+  const lift = Math.sin(time * 1.28);
+  return {
+    floatY: (0.5 + 0.5 * lift) * 0.032 * a * unit,
+    rotZ: Math.sin(time * 0.91) * 0.018 * a,
+    rotX: Math.sin(time * 0.78) * 0.009 * a,
+    breath: Math.sin(time * 1.52) * 0.016 * a,
+    blink: Math.min(1, a) * 0.985 * sstep(0, 0.095, cycle) * (1 - sstep(0.12, 0.27, cycle)),
+    shadow: 1 - lift * 0.04 * a,
+  };
+}
+
+// #85 arm wave at spine parameter u (0 root .. 1 tip) of an arm: zero up to u 0.13, full from 0.64; phase staggered between the arms and along
+// the arm (-4.2 u). The same offset moves the arm, its strip, its tip and its suckers, so the suckers stay on the arm in every pose.
+export function octopusArmWave(time: number, amplitude: number, u: number, phase: number, side: number, unit: number, weight = 1): Vec3 {
+  const w = sstep(0.13, 0.64, u) * amplitude * unit * weight;
+  const arg = time * 2.05 + phase - 4.2 * u;
+  const sn = Math.sin(arg);
+  return [side * 0.03 * w * sn, 0.086 * w * sn, -0.075 * w * Math.cos(arg)];
+}
+export const OCTOPUS_WAVE_REACH = Math.hypot(0.03, 0.086, 0.075); // largest wave offset per u at amplitude 1
+
+export interface OctopusArmBinding { armIndex: number; waveSide: number; wavePhase: number; waveUnit: number; u0: number; u1: number; weight: number }
+export function octopusArmOf(part: ScenePart): OctopusArmBinding | null {
+  const p = part.params;
+  if (p.armIndex === undefined || p.waveSide === undefined || p.wavePhase === undefined || p.waveUnit === undefined || p.u0 === undefined || p.u1 === undefined) return null;
+  return { armIndex: p.armIndex, waveSide: p.waveSide, wavePhase: p.wavePhase, waveUnit: p.waveUnit, u0: p.u0, u1: p.u1, weight: p.waveWeight ?? 1 };
+}
+// Spine parameter of each ring of an arm tube: #85 takes u from the nearest spine sample; the tube's points are those samples (u0..u1 linear).
+export function octopusRingParams(points: readonly Vec3[], u0: number, u1: number, ringCentres: readonly Vec3[]): number[] {
+  const m = points.length - 1;
+  return ringCentres.map((c) => {
+    let best = 0;
+    let bd = Infinity;
+    points.forEach((p, j) => {
+      const d = (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = j;
+      }
+    });
+    return u0 + ((u1 - u0) * best) / (m || 1);
   });
+}
+
+export interface OctopusLift { kx: number; ky: number; kz: number; pivotY: number; pivotZ: number; ramp: number; unit: number }
+export function octopusLiftOf(part: ScenePart | undefined): OctopusLift | null {
+  if (part === undefined || part.name !== 'mantle' || part.kind !== 'tube') return null;
+  const p = part.params;
+  if (p.liftPivotY === undefined || p.liftPivotZ === undefined || p.liftRamp === undefined || p.refUnit === undefined) return null;
+  return { kx: part.scale[0], ky: part.scale[1], kz: part.scale[2], pivotY: p.liftPivotY, pivotZ: p.liftPivotZ, ramp: p.liftRamp, unit: p.refUnit };
+}
+// Absolute tap head lift of the mantle sweep: each vertex turns about the x axis through the neck by -headLift x a smooth weight that is 0 at the
+// neck and 1 from liftRamp above it (the head group turns by the same angle). Computed from the cached rest vertices, so nothing accumulates.
+export function liftOctopusBody(rest: ArrayLike<number>, out: { [i: number]: number }, m: OctopusLift, headLift: number): void {
+  for (let i = 0; i + 2 < rest.length; i += 3) {
+    const y = rest[i + 1]! * m.ky;
+    const z = rest[i + 2]! * m.kz;
+    const th = -headLift * sstep(m.pivotY, m.pivotY + m.ramp, y);
+    const dy = y - m.pivotY;
+    const dz = z - m.pivotZ;
+    out[i] = rest[i]!;
+    out[i + 1] = (m.pivotY + dy * Math.cos(th) - dz * Math.sin(th)) / m.ky;
+    out[i + 2] = (m.pivotZ + dy * Math.sin(th) + dz * Math.cos(th)) / m.kz;
+  }
 }
 
 // ---- Brown bear (Ursus) head rebuilt (L57, design v2.18) ----
@@ -1803,6 +2112,18 @@ function partTop(p: ScenePart, pivotY: number): number {
     const r = Math.max(p.params.radiusTop ?? 0, p.params.radiusBottom ?? p.params.radius ?? 0);
     const h = p.params.height ?? 0;
     half = (h / 2) * Math.abs(Math.cos(a)) + r * Math.abs(Math.sin(a)) + (r + h / 2) * Math.abs(Math.sin(p.rotation[2]));
+  } else if (p.kind === 'tube' && p.group !== 'head' && p.params.spineUnit === undefined && (p.name === 'body' || p.name === 'mantle' || p.name.startsWith('arm-'))) {
+    // Octopus swept tubes live in the scene frame (no head group offset); the seahorse spine (also 'body', with spineUnit) is handled below. A ring of radius r around a centre line with unit tangent T reaches
+    // r sqrt(1 - Ty^2) above its centre; the mesh factor scales points and radii alike.
+    const prof = p.radiusProfile;
+    const pts = p.points ?? [];
+    return Math.max(...pts.map((q, i) => {
+      const a = pts[Math.max(0, i - 1)]!;
+      const b = pts[Math.min(pts.length - 1, i + 1)]!;
+      const ty = (b[1] - a[1]) / (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1);
+      const r = prof !== undefined && prof.length === pts.length ? prof[i]!.radius : (p.params.radius ?? 0);
+      return (q[1] + r * Math.sqrt(Math.max(0, 1 - ty * ty))) * p.scale[1];
+    }));
   } else if (p.kind === 'tube') {
     // The continuous seahorse spine is stored normalised by a uniform mesh factor: its own scale and position apply.
     if (p.params.spineUnit !== undefined) {
@@ -1849,8 +2170,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   const pivot = v3(-Math.sin(tiltZ) * bodyY, pivotY + (Math.cos(tiltZ) - 1) * bodyY, 0);
 
   const seahorse = model.headFamily === 'Syngnathidae';
-  // Egg-shaped body: the renderer narrows the top and fills the bottom (params). The seahorse body is its continuous spine tube instead.
-  if (!seahorse) {
+  // Egg-shaped body: the renderer narrows the top and fills the bottom (params). The seahorse body is its continuous spine tube instead; the octopus has its own swept body (buildOctopus).
+  const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
+  if (!seahorse && !octopus) {
     add({
       kind: 'sphere', name: 'body', position: v3(0, bodyY, 0), scale: bodyScale, rotation: v3(0, 0, tiltZ),
       color: col(body.primary), params: { radius: 1, topTaper: EGG_TOP_TAPER, bottomFull: EGG_BOTTOM_FULL },
@@ -1864,10 +2186,9 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   // skull centre. The positions and rotations below already include that base tilt; the wilt droop is
   // applied on top of it by the head group.
   const shape = (Object.hasOwn(HEAD_SHAPES, model.headFamily) ? HEAD_SHAPES[model.headFamily] : undefined) ?? DEFAULT_HEAD_SHAPE;
-  const octopus = model.headFamily === 'Octopodidae' || model.headFamily === 'Cephalopoda';
   const bear = isBear(model);
   const koala = isKoala(model);
-  const bt = r4(seahorse ? SEAHORSE_SNOUT_PITCH_RAD : octopus ? OCTOPUS_TILT_RAD : bear || koala || isOwl(model) || isRaven(model) || isButterfly(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
+  const bt = r4(seahorse ? SEAHORSE_SNOUT_PITCH_RAD : bear || octopus || koala || isOwl(model) || isRaven(model) || isButterfly(model) ? 0 : shape.tilt); // rounded so the description and part rotations agree exactly
   if (seahorse) {
     // The continuous spine: weather bulk (times posture width and wilt) is the fullness of the middle radii, posture is the lean, the species
     // droop is one smooth forward bend of the head-side spine. The head group itself keeps rest tilt 0, so the droop is not applied twice.
@@ -1898,20 +2219,17 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     buildButterflyHead(add, col, head, H, Hb, wilted, close);
     buildButterflyWings(add, col, Hb, bodyY + bodyScale[1] - 0.5 * BUTTERFLY_HEAD_OVERLAP * Hb);
   } else if (octopus) {
-    // L55 (v2.16): the octopus head and arms are rebuilt in units of H, the full height. The body (weather) is not shrunk,
-    // so H follows from it: the body top is at OCTOPUS_BODY_TOP_PER_H of H.
+    // Fresh-octopus integration (#84 rest geometry): one central sweep and eight swept arms. The height follows posture only; the weather
+    // (bulk x posture width, with the wilt width factor) is the fullness of the belly radii. The posture tilt leans the spine and the species droop
+    // is ONE forward bend of the head side, so the head group itself carries no droop (headGroup.tilt is 0; wilt.headTilt keeps the angle).
     // Octopodidae and Cephalopoda are the same family key ('Cephalopoda' is an alias for a record whose family is unknown).
-    const bodyRAt = (yWorld: number): number => {
-      const u = (yWorld - bodyY) / bodyScale[1]; // approximate body half-width at this world height, so the arms drape over the body
-      return bodyScale[0] * Math.sqrt(Math.max(0, 1 - u * u));
-    };
-    const cT = Math.cos(tilt);
-    const sT = Math.sin(tilt);
-    buildOctopusHead(add, col, head, {
-      H: H / OCTOPUS_BODY_TOP_PER_H, pivotNominalY: (1 - NECK_ROOT_SINK) * H, bt, wilted, close, bodyRAt,
-      toWorld: (q) => [q[0], pivot[1] + q[1] * cT - q[2] * sT, pivot[2] + q[1] * sT + q[2] * cT],
-      fromWorld: (w) => [w[0], (w[1] - pivot[1]) * cT + (w[2] - pivot[2]) * sT, -(w[1] - pivot[1]) * sT + (w[2] - pivot[2]) * cT],
+    const p = buildOctopus(add, col, model, {
+      unit: POSTURE_Y[model.posture], fullness: bodyScale[0], k: bodyScale[0], leanRad: tiltZ, droopRad: tilt,
+      squash: bs[1], wilted, close,
     });
+    pivot[0] = p[0];
+    pivot[1] = p[1];
+    pivot[2] = p[2];
   } else {
     const cb = Math.cos(bt);
     const sb = Math.sin(bt);
@@ -2066,7 +2384,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
 
   return {
     wilted,
-    headGroup: { pivot, tilt: seahorse ? 0 : tilt, baseTilt: r4(bt) }, // seahorse: the droop is baked into the spine and its head parts
+    headGroup: { pivot, tilt: seahorse || octopus ? 0 : tilt, baseTilt: r4(bt) }, // seahorse: the droop is baked into the spine and its head parts; the octopus droop is bent into its spine
     wilt: wilted
       ? {
           saturationMult: WILT_SATURATION_MULT, lightnessDelta: WILT_LIGHTNESS_DELTA, lightnessFloor: WILT_LIGHTNESS_FLOOR,

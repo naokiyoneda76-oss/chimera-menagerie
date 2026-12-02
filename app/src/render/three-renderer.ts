@@ -6,6 +6,7 @@ import {
   CircleGeometry,
   Color,
   ConeGeometry,
+  Curve,
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
@@ -32,8 +33,9 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, clampMotion, deformSeahorseSpine, motionRates, seahorseIdle, spineMotionOf,
-  type MotionRates, type ScenePart, type SpineMotion,
+  advanceMotionTime, buildScene, clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
+  octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
+  type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
 } from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
@@ -99,6 +101,33 @@ function radiusAt(profile: { t: number; radius: number }[], t: number): number {
   return profile[profile.length - 1]!.radius;
 }
 
+// Tube path whose ring i of N sits at the arc fraction ringT[i] of the base curve (params.meridianRings, the octopus sweep). TubeGeometry samples
+// getPointAt / getTangentAt at i / N, so both are overridden; the arc-length parameter is then the remapped one.
+class RingPath extends Curve<Vector3> {
+  private readonly base: CatmullRomCurve3;
+  private readonly ringT: number[];
+  constructor(base: CatmullRomCurve3, ringT: number[]) {
+    super();
+    this.base = base;
+    this.ringT = ringT;
+  }
+  private warp(u: number): number {
+    const n = this.ringT.length - 1;
+    const f = Math.max(0, Math.min(1, u)) * n;
+    const i = Math.min(n - 1, Math.floor(f));
+    return this.ringT[i]! + (this.ringT[i + 1]! - this.ringT[i]!) * (f - i);
+  }
+  override getPoint(u: number, target = new Vector3()): Vector3 {
+    return this.base.getPointAt(this.warp(u), target);
+  }
+  override getPointAt(u: number, target = new Vector3()): Vector3 {
+    return this.getPoint(u, target);
+  }
+  override getTangentAt(u: number, target = new Vector3()): Vector3 {
+    return this.base.getTangentAt(this.warp(u), target);
+  }
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
@@ -130,10 +159,13 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'tube': {
       const curve = new CatmullRomCurve3((part.points ?? []).map((q) => new Vector3(q[0], q[1], q[2])));
       const profile = part.radiusProfile;
-      const tubular = profile !== undefined ? 48 : 24; // L51: more rings for variable-radius tubes
-      const radial = 14;
+      // L51: more rings for variable-radius tubes. A part may set its own counts (the octopus tessellation budget); others keep 48 / 24 and 14.
+      const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);
+      const radial = p.radialSegments ?? 14;
+      const ringT = p.meridianRings === 1 && profile !== undefined ? meridianRingParams(profile, curve.getLength(), tubular) : null;
+      const path = ringT === null ? curve : new RingPath(curve, ringT);
       const base = p.radiusStart ?? p.radius ?? 0.1;
-      const g = new TubeGeometry(curve, tubular, base, radial, false);
+      const g = new TubeGeometry(path, tubular, base, radial, false);
       const ratioAt = (t: number): number => {
         if (profile !== undefined && profile.length > 0) return radiusAt(profile, t) / base; // L51: per-point radius, linear between entries
         return 1 + ((p.radiusEnd ?? base) / base - 1) * t;
@@ -143,8 +175,8 @@ function geometryFor(part: ScenePart): BufferGeometry {
         const pos = g.getAttribute('position');
         const c = new Vector3();
         for (let i = 0; i <= tubular; i++) {
-          const f = ratioAt(i / tubular);
-          curve.getPointAt(i / tubular, c);
+          const f = ratioAt(ringT === null ? i / tubular : ringT[i]!);
+          path.getPointAt(i / tubular, c);
           for (let j = 0; j <= radial; j++) {
             const idx = i * (radial + 1) + j;
             pos.setXYZ(idx, c.x + (pos.getX(idx) - c.x) * f, c.y + (pos.getY(idx) - c.y) * f, c.z + (pos.getZ(idx) - c.z) * f);
@@ -214,15 +246,23 @@ function buildCreature(
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
-  group.add(headGroup);
+  // The creature hangs from a rig group inside `group`; the earthquake ripples stay on `group`, so the octopus idle float, sway and breath
+  // (set on the rig) never move or stretch the ground rings. For every other species the rig stays at rest.
+  const rig = new Group();
+  group.add(rig);
+  rig.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
   let spineMesh: Mesh | null = null;
   let spineMotion: SpineMotion | null = null;
   let spineRest: Float32Array | null = null;
+  // Octopus only (empty otherwise): arm parts waved from cached rest data, and the mantle sweep lifted from its rest vertices.
+  const octLift = description.parts.map(octopusLiftOf).find((l) => l !== null) ?? null;
+  const octArms: { mesh: Mesh; arm: OctopusArmBinding; at: Vec3; rest: Float32Array | null; ringU: number[]; ring: number }[] = [];
+  let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
   for (const part of description.parts) {
     const geometry = geometryFor(part);
     const isEye = part.name.startsWith('eye');
@@ -245,19 +285,52 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : group).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
+    (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2] });
     if (part.name === 'body') {
       const spine = spineMotionOf(part, description.headGroup.pivot);
       if (spine !== null) {
         spineMesh = mesh;
         spineMotion = spine;
         spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
-      } else {
+      } else if (octLift === null) {
         bodyMesh = mesh;
         bodyScale = [...part.scale];
       }
     }
+    const arm = octLift === null ? null : octopusArmOf(part);
+    if (arm !== null) {
+      let rest: Float32Array | null = null;
+      let ringU: number[] = [];
+      let ring = 0;
+      if (part.kind === 'tube') {
+        // Cache the rest vertices and each ring's spine parameter once; the bounds are grown once by the largest wave offset (no per-frame rebuild).
+        const attr = geometry.getAttribute('position');
+        rest = new Float32Array(attr.array as ArrayLike<number>);
+        const tp = (geometry as TubeGeometry).parameters;
+        ring = tp.radialSegments + 1;
+        const centres: Vec3[] = [];
+        for (let i = 0; i <= tp.tubularSegments; i++) {
+          let cx = 0, cy = 0, cz = 0;
+          for (let j = 0; j < ring - 1; j++) {
+            const q = (i * ring + j) * 3;
+            cx += rest[q]!;
+            cy += rest[q + 1]!;
+            cz += rest[q + 2]!;
+          }
+          centres.push([cx / (ring - 1), cy / (ring - 1), cz / (ring - 1)]);
+        }
+        ringU = octopusRingParams(part.points ?? [], arm.u0, arm.u1, centres);
+      }
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+      const reach = OCTOPUS_WAVE_REACH * arm.waveUnit;
+      if (geometry.boundingSphere !== null) geometry.boundingSphere.radius += reach;
+      geometry.boundingBox?.expandByScalar(reach);
+      octArms.push({ mesh, arm, at: [...part.position], rest, ringU, ring });
+    }
+    const lift = octopusLiftOf(part);
+    if (lift !== null) octMantle = { mesh, lift, rest: new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>) };
   }
 
   // Fixed framing from the description's nominal height: the same for every
@@ -277,7 +350,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
-  let contactMesh: Mesh | null = null;
+  let contactMesh: Mesh | null = null; // the octopus idle float shrinks it (#85)
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -368,7 +441,54 @@ function buildCreature(
   let motion: MotionRates = clampMotion(motionRates(description.wilted), { speed: 1, amplitude: 1 }, reduced ? 0 : 2);
   let motionTime = 0;
   let motionLast: number | null = null;
+  // Octopus idle motion (#85): Fresh speed 1 / amplitude 1, Wilted 0.55 / 0.35; reduced motion sets the amplitude to 0 (the rest pose). The
+  // motion time is local to this mount and advances only in `tick`. Every value is set absolutely and composed with the tap reaction.
+  const octRates = octopusMotionRates(description.wilted);
+  const octAmp = reduced ? 0 : octRates.amplitude;
+  let octTime = 0;
+  let octLast: number | null = null;
+  let octLiftDone = 0;
   const contactBase = contactMesh === null ? null : { x: (contactMesh as Mesh).scale.x, y: (contactMesh as Mesh).scale.y };
+  const applyOctopus = (headLift: number): number => {
+    if (octLift === null) return 0;
+    const t = octTime;
+    const idle = octopusIdle(t, octAmp, octLift.unit);
+    rig.position.y = idle.floatY;
+    rig.rotation.set(idle.rotX, 0, idle.rotZ);
+    rig.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
+    if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+    for (const { mesh, arm, at, rest, ringU, ring } of octArms) {
+      if (rest === null) {
+        const o = octopusArmWave(t, octAmp, arm.u0, arm.wavePhase, arm.waveSide, arm.waveUnit, arm.weight);
+        mesh.position.set(at[0] + o[0], at[1] + o[1], at[2] + o[2]);
+        continue;
+      }
+      // Rest + one offset per ring, written into the existing buffer (the rest normals are kept, as #85 does for the octopus).
+      const attr = mesh.geometry.getAttribute('position');
+      const out = attr.array as Float32Array;
+      for (let i = 0; i < ringU.length; i++) {
+        const o = octopusArmWave(t, octAmp, ringU[i]!, arm.wavePhase, arm.waveSide, arm.waveUnit, arm.weight);
+        for (let q = i * ring * 3, e = q + ring * 3; q < e; q += 3) {
+          out[q] = rest[q]! + o[0];
+          out[q + 1] = rest[q + 1]! + o[1];
+          out[q + 2] = rest[q + 2]! + o[2];
+        }
+      }
+      attr.needsUpdate = true;
+    }
+    if (octMantle !== null && headLift !== octLiftDone) {
+      // L70 head lift on the mantle sweep, only while it changes (during a tap); normals and bounds follow so raycasts hit the real surface.
+      const m = octMantle;
+      const attr = m.mesh.geometry.getAttribute('position');
+      liftOctopusBody(m.rest, attr.array as unknown as Record<number, number>, m.lift, headLift);
+      attr.needsUpdate = true;
+      m.mesh.geometry.computeVertexNormals();
+      m.mesh.geometry.computeBoundingSphere();
+      m.mesh.geometry.computeBoundingBox();
+      octLiftDone = headLift;
+    }
+    return idle.blink;
+  };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
@@ -376,12 +496,16 @@ function buildCreature(
     // Every value below is absolute: hop + float, the head lift, and the blink on top of the tap blink.
     group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
+    const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
       group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     }
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink);
+    for (const e of eyeMeshes) {
+      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
+      e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
+    }
     if (sm !== null && spineMesh !== null && spineRest !== null) {
       // Tail sway and the L70 head lift rebuilt from the cached rest vertices, so raycasts follow the real surface.
       const mesh = spineMesh as Mesh;
@@ -403,6 +527,8 @@ function buildCreature(
     const t = ms / 1000;
     if (motionLast !== null) motionTime = advanceMotionTime(motionTime, (ms - motionLast) / 1000, motion.speed);
     motionLast = ms;
+    if (octLast !== null) octTime = octopusAdvanceTime(octTime, (ms - octLast) / 1000, octRates.speed);
+    octLast = ms;
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
