@@ -1509,7 +1509,7 @@ test('L68 wilted body: scale [1.02, 0.95, 1.02] of the fresh body, breath 4.2 s 
       // Swept body (PR #84 port): the part scale is the width unit only. The squash shows as the crown following the lowered neck pivot.
       const top = (sc: typeof fs): number => part(sc.parts, 'body').sweep!.rings.at(-1)!.y;
       near(top(fs) - top(ws), fs.headGroup.pivot[1] - ws.headGroup.pivot[1], 1e-3, 'koala crown follows the pivot');
-    } else near(w[1] / f[1], k === 'seahorse' || k === 'octopus' ? 1.02 : 0.95, 1e-3, k); // the octopus mesh factor is uniform; its 0.95 height is a spine squash (octopus.test.ts)
+    } else near(w[1] / f[1], k === 'seahorse' || k === 'octopus' || k === 'butterfly' ? 1.02 : 0.95, 1e-3, k); // the octopus mesh factor is uniform; its 0.95 height is a spine squash (octopus.test.ts)
     if (k === 'seahorse') near(part(buildScene(make(), 'stale').parts, 'body').params.spineUnit! / part(buildScene(make(), 'fresh').parts, 'body').params.spineUnit!, 0.95, 1e-3, 'spine height');
     assert.deepEqual(buildScene(make(), 'stale').breathe, { periodSeconds: 4.2, amplitude: 0.013, axes: 'xz' });
   }

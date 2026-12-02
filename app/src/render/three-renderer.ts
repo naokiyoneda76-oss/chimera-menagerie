@@ -34,7 +34,7 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflySpineMesh, composeButterflyPose, liftButterflySpine,
+  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflySpineMesh, butterflyWingMasks, composeButterflyPose, liftButterflySpine,
   clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type ButterflyWingKind, type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
@@ -163,6 +163,22 @@ function ribbonGeometry(part: ScenePart): BufferGeometry {
   const mesh = butterflyRibbonMesh(part.points ?? [], p.cols ?? 24, p.rows ?? 12, kind, p.unit ?? 1);
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  // The wing pattern is surface shading: ground, cell and dot tones mixed per vertex from the pattern masks (both faces alike).
+  const cols = p.cols ?? 24;
+  const rows = p.rows ?? 12;
+  const masks = butterflyWingMasks(kind, cols, rows);
+  const ground = new Color(part.color);
+  const cell = new Color(part.color2 ?? part.color);
+  const dot = new Color(part.color3 ?? part.color);
+  const per = (cols + 1) * (rows + 1);
+  const colors = new Float32Array(per * 2 * 3);
+  const mix = new Color();
+  for (let v = 0; v < per; v++) {
+    mix.copy(ground).lerp(cell, masks[v * 3]!).lerp(dot, masks[v * 3 + 1]!).multiplyScalar(masks[v * 3 + 2]!);
+    mix.toArray(colors, v * 3);
+    mix.toArray(colors, (per + v) * 3);
+  }
+  g.setAttribute('color', new BufferAttribute(colors, 3));
   g.setIndex(new BufferAttribute(mesh.indices, 1));
   g.computeVertexNormals();
   return g;
@@ -344,8 +360,8 @@ function buildCreature(
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.kind === 'spine' ? '#ffffff' : part.color), // the spine carries its colours per vertex
-      vertexColors: part.kind === 'spine',
+      color: new Color(part.kind === 'spine' || part.kind === 'ribbon' ? '#ffffff' : part.color), // the butterfly spine and wings carry their colours per vertex
+      vertexColors: part.kind === 'spine' || part.kind === 'ribbon',
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,

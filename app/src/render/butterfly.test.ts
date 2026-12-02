@@ -5,9 +5,9 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import {
-  BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
+  BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
   advanceMotionTime, buildScene, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
-  butterflyWingGround, butterflyWingPoint, composeButterflyPose, headShade, liftButterflySpine, motionRates, wiltColor,
+  butterflyWingGround, butterflyWingMasks, butterflyWingPoint, composeButterflyPose, headShade, liftButterflySpine, motionRates, wiltColor,
   type ButterflyWingKind, type MotionRates, type ScenePart, type Vec3,
 } from './scene3d.ts';
 import { ORBIT_POLAR_MAX, ORBIT_POLAR_MIN, orbitOffset, reactionPose } from './interaction.ts';
@@ -113,7 +113,7 @@ test('only Insecta gets the spine and the ribbon wings; other families have neit
   }
 });
 
-test('spine rest profile: one swept tube from the ground, two lobes with a waist, closed ends, head lobe the width the head parts were laid out for', () => {
+test('spine rest profile: one swept tube from the ground, slim segmented abdomen, rounder thorax, head with a soft neck, closed ends', () => {
   const s = buildScene(upright(), 'fresh');
   const sp = spineOf(s);
   assert.equal(sp.points!.length, 8);
@@ -126,15 +126,19 @@ test('spine rest profile: one swept tube from the ground, two lobes with a waist
   near(pts[0]![1], 0, 1e-3, 'bottom rests on the ground');
   assert.ok(pts.every((q, i) => i === 0 || q[1] > pts[i - 1]![1]), 'rises monotonically');
   const rAt = (lo: number, hi: number): number => Math.max(...prof.filter((q) => q.t >= lo && q.t <= hi).map((q) => q.radius * k));
-  const body = rAt(0.1, 0.4);
-  const head = rAt(0.65, 0.9);
-  const waist = Math.min(...prof.filter((q) => q.t > 0.4 && q.t < 0.62).map((q) => q.radius * k));
-  assert.ok(waist < body && waist < head, `waist ${waist} between lobes ${body} / ${head}`);
-  // the body lobe is the body width (0.53H), the head lobe the mean width of the head the eyes and antennae were laid out for
+  const abdomen = rAt(0.1, 0.28);
+  const thorax = rAt(0.4, 0.55);
+  const head = rAt(0.7, 0.9);
+  const neck = Math.min(...prof.filter((q) => q.t > 0.55 && q.t < 0.66).map((q) => q.radius * k));
+  const waist = Math.min(...prof.filter((q) => q.t > 0.27 && q.t < 0.38).map((q) => q.radius * k));
+  assert.ok(abdomen < 0.5 * thorax, `slim abdomen ${abdomen} vs thorax ${thorax}`);
+  assert.ok(waist < abdomen && waist < thorax, 'a waist between abdomen and thorax');
+  assert.ok(neck < thorax && neck < head, `a neck between thorax ${thorax} and head ${head}: ${neck}`);
+  assert.ok(head > thorax && thorax > abdomen);
+  // the thorax is no wider than the shared body width (0.53H); the head is about the width of the head the eyes and antennae were laid out for
   const H = Hb(s);
-  near((2 * body) / H, BUTTERFLY_BODY_WIDTH_PER_H * Math.sqrt(0.9 * 0.8) / 0.9, 0.01, 'body width: the #84 body, x 0.9 and z 0.8 semi-axes, as one round section');
-  near((2 * head) / H, 2 * Math.sqrt(BUTTERFLY_SKULL.semi[0] * BUTTERFLY_SKULL.semi[2]), 0.01, 'head width');
-  // the body lobe is wider than it is tall and the head lobe sits on it
+  assert.ok((2 * thorax) / H < BUTTERFLY_BODY_WIDTH_PER_H * 0.75, 'slimmer than the old egg-shaped body');
+  near((2 * head) / H, 2 * Math.sqrt(BUTTERFLY_SKULL.semi[0] * BUTTERFLY_SKULL.semi[2]), 0.05, 'head width');
   assert.ok(pts[4]![1] > pts[3]![1] && pts[5]![1] > pts[4]![1]);
   assert.equal(sp.params.rings, BUTTERFLY_SPINE_RINGS);
   assert.equal(sp.params.segments, BUTTERFLY_SPINE_SEGMENTS);
@@ -263,7 +267,7 @@ test('spine mesh health: finite, closed ends, outward winding, every interior ed
   }
 });
 
-test('spine tessellation: 56 rings x 20 vertices is within 1% of the body diameter of a 4x denser reference (224 x 80); the 48 x 14 tube defaults are untouched', () => {
+test('spine tessellation: 64 rings x 20 vertices is within 1% of the body diameter of a 4x denser reference (224 x 80); the 48 x 14 tube defaults are untouched', () => {
   const s = buildScene(upright(), 'fresh');
   const sp = spineOf(s);
   const width = 2 * sp.params.radius! * sp.scale[0];
@@ -272,7 +276,7 @@ test('spine tessellation: 56 rings x 20 vertices is within 1% of the body diamet
   assert.ok((e.mean * sp.scale[0]) / width < 0.004);
   const coarse = spineError(sp, 24, 12, BUTTERFLY_SPINE_RINGS * 4, BUTTERFLY_SPINE_SEGMENTS * 4);
   assert.ok(coarse.max > e.max, 'fewer rings are measurably worse');
-  assert.equal((BUTTERFLY_SPINE_RINGS + 1) * BUTTERFLY_SPINE_SEGMENTS, 1140);
+  assert.equal((BUTTERFLY_SPINE_RINGS + 1) * BUTTERFLY_SPINE_SEGMENTS, 1300);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);') && src.includes('const radial = p.radialSegments ?? 14;'), 'tube defaults unchanged');
 });
@@ -317,18 +321,18 @@ test('ribbon wings: two distinct ribbons (fore and hind) per side, mirror symmet
   }
 });
 
-test('#85 wing size: outer tips at 2.18 (fore) and 2.05 (hind) demo units from the axis, the demo body half-width is 0.9, always enlarged (nothing depends on time)', () => {
+test('#85 wing size: the enlarged wings sit closer to the slim thorax (root drawn into the hinge column at demo x 0.28), tips fitted inside the stage, nothing depends on time', () => {
   const s = buildScene(upright(), 'fresh');
   const sw = spineOf(s).params.unit!;
   near(sw, ((BUTTERFLY_BODY_WIDTH_PER_H / 2) / 0.9) * Hb(s), 1e-3);
   const reach = (name: string): number => Math.max(...part(s.parts, name).points!.map((q) => Math.abs(q[0]))) / sw;
-  near(reach('forewing-right'), 2.183, 0.01);
-  near(reach('hindwing-right'), 2.048, 0.01);
+  assert.ok(reach('forewing-right') > 1.6 && reach('forewing-right') < 2.2, `fore reach ${reach('forewing-right')}`);
+  assert.ok(reach('forewing-right') > reach('hindwing-right'));
+  // enlarged: the outer tip is farther from the hinge than the unenlarged plate (#84) would put it
+  assert.ok(reach('forewing-right') - BUTTERFLY_HINGE[0] > 1.1, 'always enlarged');
   const inner = (name: string): number => Math.min(...part(s.parts, name).points!.map((q) => Math.abs(q[0]))) / sw;
-  near(inner('forewing-right'), 0.55, 0.01); // the root is drawn into the hinge column (x 0.55)
-  near(inner('hindwing-right'), 0.55, 0.01);
-  // wing half-span against the body half-width: 2.42, as in the #85 butterfly with its rest enlargement (the unenlarged #84 plate gives 1.67)
-  near(reach('forewing-right') / 0.9, 2.425, 0.02);
+  near(inner('forewing-right'), BUTTERFLY_HINGE[0], 0.01);
+  near(inner('hindwing-right'), BUTTERFLY_HINGE[0], 0.01);
   // the fore wing is the larger one; both are felt plates a few percent of H thick
   const span = (name: string, axis: 0 | 1): number => { const v = part(s.parts, name).points!.map((q) => q[axis]); return Math.max(...v) - Math.min(...v); };
   assert.ok(span('forewing-right', 1) > span('hindwing-right', 1));
@@ -361,21 +365,26 @@ test('ribbon mesh health: finite, valid indices, front and back faces, normals f
     const maxH = (p.name.startsWith('fore') ? 0.085 : 0.08) * sw;
     for (let i = 0; i < per; i++) assert.ok(Math.hypot(...sub(vert(mesh, i), p.points![i]!)) <= maxH + 1e-6);
   }
-  // patterns: on the wing surface (within the thickness plus lift of the mid surface), both faces, palette colours
-  for (const p of s.parts.filter((q) => /wing-(spot|dot)-/.test(q.name))) {
-    const wing = part(s.parts, `${p.name.startsWith('fore') ? 'fore' : 'hind'}wing-${p.name.includes('-left-') ? 'left' : 'right'}`);
-    const d = Math.min(...wing.points!.map((q) => Math.hypot(...sub(q, p.position))));
-    assert.ok(d < 0.25 * sw, `${p.name} is on its wing (${d})`);
-    assert.ok(Number.isFinite(p.rotation[0]) && Number.isFinite(p.rotation[1]) && Number.isFinite(p.rotation[2]));
-  }
-  for (const kind of ['fore', 'hind']) {
-    const n = (suffix: string): number => s.parts.filter((p) => p.name.startsWith(`${kind}wing-`) && p.name.endsWith(suffix) && /-(spot|dot)-/.test(p.name)).length;
-    assert.equal(n('-f'), n('-b'));
-    assert.equal(n('-f'), kind === 'fore' ? 2 * (5 + 9) : 2 * (2 + 6));
+  // patterns are surface shading, not parts: no spot or dot objects, the three palette tones travel on the ribbon, the masks are valid weights
+  assert.ok(!s.parts.some((q) => /wing-(spot|dot)-/.test(q.name)), 'no stuck-on pattern parts');
+  for (const p of ribbons(s)) {
+    assert.ok(p.color2 !== undefined && p.color3 !== undefined && p.color2 !== p.color && p.color3 !== p.color);
+    const masks = butterflyWingMasks(kindOf(p), BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS);
+    assert.equal(masks.length, (BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1) * 3);
+    let cell = 0, dot = 0, minShade = 1;
+    for (let v = 0; v < masks.length; v += 3) {
+      assert.ok(masks[v]! >= 0 && masks[v]! <= 1 && masks[v + 1]! >= 0 && masks[v + 1]! <= 1 && masks[v + 2]! > 0.3 && masks[v + 2]! <= 1);
+      cell = Math.max(cell, masks[v]!);
+      dot = Math.max(dot, masks[v + 1]!);
+      minShade = Math.min(minShade, masks[v + 2]!);
+    }
+    assert.ok(cell > 0.9 && dot > 0.9, `${p.name} has cells (${cell}) and dots (${dot})`);
+    assert.ok(minShade < 0.8, 'the margin and the root are shaded');
+    assert.deepEqual(Array.from(butterflyWingMasks(kindOf(p), BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS)), Array.from(masks), 'deterministic');
   }
 });
 
-test('wing tessellation: 24 x 12 stations per wing is within 0.25% of the span of both wings of a 96 x 48 reference of the same surface', () => {
+test('wing tessellation: 56 x 44 stations per wing is within 0.25% of the span of both wings of a 96 x 48 reference of the same surface', () => {
   const m = upright();
   const s = buildScene(m, 'fresh');
   const sw = spineOf(s).params.unit!;
@@ -394,8 +403,8 @@ test('wing tessellation: 24 x 12 stations per wing is within 0.25% of the span o
     let max = 0;
     for (let i = 0; i < dense.positions.length / 3; i += 9) max = Math.max(max, distanceToMesh(vert(dense, i), coarse));
     assert.ok(max / spanX < 0.0025, `${p.name}: ${((100 * max) / spanX).toFixed(3)}% of the span`);
-    assert.equal((BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1) * 2, 650, 'vertices per wing (front and back)');
-    assert.equal(BUTTERFLY_WING_COLS * BUTTERFLY_WING_ROWS * 4, 1152, 'triangles per wing');
+    assert.equal((BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1) * 2, 5130, 'vertices per wing (front and back)');
+    assert.equal(BUTTERFLY_WING_COLS * BUTTERFLY_WING_ROWS * 4, 9856, 'triangles per wing');
   }
 });
 
@@ -467,12 +476,11 @@ function projectedWingReach(s: ReturnType<typeof buildScene>, flap: number, az: 
   return { x: x / half, y: y / half };
 }
 
-test('wing fit in the unchanged camera and stage (software projection, not WebGL): documented bounds of the exact #85 scale', () => {
-  // The #85 wings are 2.42 x the body half-width wide. The fixed stage is height / 0.8 wide and the framing height is the antenna top, so the exact
-  // #85 size does not fit every orbit view: x / half-stage above 1 means the wing tips are cut by the canvas. The camera and the UI are protected,
-  // so this is documented (README of the PR), and these bounds are the regression guard: the numbers may not get worse.
-  const BOUND_ANY_ORBIT = 1.34; // worst case over every azimuth, polar angle and flap, in every posture
-  const BOUND_DEFAULT_VIEW = 1.16; // the default camera (azimuth 37, polar 75), flap 0
+test('wing fit in the unchanged camera and stage (software projection, not WebGL): the wings are fitted by geometry, nothing is clipped in any view', () => {
+  // The wing span is fitted in the scene description (BUTTERFLY_SPAN_FILL, over both sides and the whole flap range), so x / half-stage stays below 1
+  // in every orbit view, flap angle and posture, without touching the camera, the stage or the UI.
+  const BOUND_ANY_ORBIT = 0.95; // worst case over every azimuth, polar angle and flap, in every posture
+  const BOUND_DEFAULT_VIEW = 0.9; // the default camera (azimuth 37, polar 75), flap 0
   let worstAny = 0;
   let worstDefault = 0;
   for (const m of [{ ...upright(), posture: 'hunched' as const, bulk: 0.98 }, upright(), { ...upright(), posture: 'upright' as const, bulk: 1.22 }, { ...upright(), posture: 'hunched' as const, bulk: 1.3 }]) {
@@ -492,10 +500,9 @@ test('wing fit in the unchanged camera and stage (software projection, not WebGL
   }
   assert.ok(worstAny <= BOUND_ANY_ORBIT, `worst x / half stage over all views ${worstAny.toFixed(3)}`);
   assert.ok(worstDefault <= BOUND_DEFAULT_VIEW, `default view ${worstDefault.toFixed(3)}`);
-  // in the front view the swing of one wing backwards moves its tip out a little (the tips lie behind the hinge), by less than 3% of the half stage
+  // in the front view no flap angle pushes a tip beyond the fitted reach
   const s = buildScene(upright(), 'fresh');
-  const rest = projectedWingReach(s, 0, 0, rad(75)).x;
-  for (const flap of [-0.52, -0.26, 0.26, 0.52]) assert.ok(projectedWingReach(s, flap, 0, rad(75)).x <= rest + 0.03, `flap ${flap}`);
+  for (const flap of [-0.52, -0.26, 0, 0.26, 0.52]) assert.ok(projectedWingReach(s, flap, 0, rad(75)).x <= 0.95, `flap ${flap}`);
 });
 
 test('colours are app-derived only: palettes and the wilt rule, no fixed species colour; wing ground, cells and dots contrast with each other and with the body', () => {
@@ -517,19 +524,20 @@ test('colours are app-derived only: palettes and the wilt rule, no fixed species
       const ground = part(s.parts, 'forewing-right').color;
       assert.equal(ground, w(butterflyWingGround(m.palettes.body.secondary)));
       assert.equal(part(s.parts, 'hindwing-left').color, ground);
-      const cell = part(s.parts, 'forewing-spot-0-right-f').color;
-      const dot = part(s.parts, 'forewing-dot-0-right-f').color;
+      const cell = part(s.parts, 'forewing-right').color2!;
+      const dot = part(s.parts, 'forewing-right').color3!;
       assert.equal(cell, w(m.palettes.body.accent));
       assert.equal(dot, w(m.palettes.head.accent));
-      assert.equal(part(s.parts, 'hindwing-spot-1-left-b').color, cell);
+      assert.equal(part(s.parts, 'hindwing-left').color2, cell);
+      assert.equal(part(s.parts, 'hindwing-left').color3, dot);
       assert.ok(contrast(ground, cell) >= 2, `${m.bodyPlan} ${h}: ground / cell ${contrast(ground, cell).toFixed(2)}`);
       assert.ok(contrast(ground, dot) >= 3, `${m.bodyPlan} ${h}: ground / dot ${contrast(ground, dot).toFixed(2)}`);
       assert.ok(contrast(ground, sp.color) >= 2, `${m.bodyPlan} ${h}: ground / body ${contrast(ground, sp.color).toFixed(2)}`);
       // every colour in the butterfly is a palette colour or an eye constant (through the wilt rule)
       const allowed = new Set([m.palettes.body.primary, m.palettes.head.primary, m.palettes.body.accent, m.palettes.head.accent, butterflyWingGround(m.palettes.body.secondary),
         headShade(m.palettes.head.primary), headShade(m.palettes.head.secondary), '#e9e6dc', '#10161a'].map(w));
-      for (const p of s.parts.filter((q) => q.kind === 'spine' || q.kind === 'ribbon' || /^(forewing|hindwing|antenna|cheek|eye-iris|eye-pupil|eye-left|eye-right|lid)/.test(q.name))) {
-        assert.ok(allowed.has(p.color), `${p.name} colour ${p.color}`);
+      for (const p of s.parts.filter((q) => q.kind === 'spine' || q.kind === 'ribbon' || /^(forewing|hindwing|antenna|eye-iris|eye-pupil|eye-left|eye-right|lid)/.test(q.name))) {
+        for (const c of [p.color, p.color2, p.color3]) assert.ok(c === undefined || allowed.has(c), `${p.name} colour ${c}`);
       }
     }
   }
@@ -537,15 +545,15 @@ test('colours are app-derived only: palettes and the wilt rule, no fixed species
   for (const gone of ['MONARCH', '#3b2314', '#e8731a', '#f3e7bd']) assert.ok(!src.includes(gone), gone);
 });
 
-test('essential features stay: both eyes layered white / iris / pupil / highlight, two bowed antennae with clubs, cheeks inside the head, four legs or limbs untouched', () => {
+test('essential features stay: both eyes layered white / iris / pupil / highlight, two bowed antennae with clubs, no cheeks, alert lids, four legs or limbs untouched', () => {
   const m = upright();
   const s = buildScene(m, 'fresh');
   const H = Hb(s);
   const dims = (p: ScenePart): [number, number, number] => [(2 * p.params.radius! * p.scale[0]) / H, (2 * p.params.radius! * p.scale[1]) / H, (2 * p.params.radius! * p.scale[2]) / H];
   for (const nm of ['left', 'right']) {
     const ball = part(s.parts, `eye-${nm}`), iris = part(s.parts, `eye-iris-${nm}`), pupil = part(s.parts, `eye-pupil-${nm}`), hi = part(s.parts, `eye-highlight-${nm}`);
-    near(dims(ball)[0], 0.2, 0.002);
-    near(dims(ball)[1], 0.21, 0.002);
+    near(dims(ball)[0], 0.17, 0.002);
+    near(dims(ball)[1], 0.2, 0.002);
     assert.equal(iris.color, headShade(m.palettes.head.secondary));
     assert.equal(hi.color, '#ffffff');
     const front = (p: ScenePart): number => p.position[2] + p.params.radius! * p.scale[2] * Math.cos(p.rotation[1]);
@@ -570,17 +578,19 @@ test('essential features stay: both eyes layered white / iris / pupil / highligh
     const pts = a.points as Vec3[];
     assert.deepEqual(club.position, pts[pts.length - 1]);
     const d = (2 * club.params.radius!) / H;
-    assert.ok(d >= 0.09 && d <= 0.11);
+    assert.ok(d >= 0.045 && d <= 0.06, 'small club tips');
     assert.ok(pts[pts.length - 1]![1] > pts[0]![1] + 0.1 * H && side * pts[pts.length - 1]![0] > side * pts[0]![0] + 0.2 * H);
     assert.equal(a.group, 'head');
     tips.push(pts[pts.length - 1]![0]);
   }
   near((tips[1]! - tips[0]!) / H, 1.7 * 2 * BUTTERFLY_SKULL.semi[0], 0.005, 'tip spacing 1.7 x the head width the antennae were laid out for');
+  // no cheek parts: the face is the head surface itself, so no seam shows; the alert upper lids are thin head-colour arcs
+  assert.ok(!s.parts.some((p) => p.name.startsWith('cheek')));
   for (const side of ['left', 'right']) {
-    const c = part(s.parts, `cheek-${side}`);
-    assert.equal(c.group, 'head');
-    assert.equal(c.color, s.parts.find((p) => p.kind === 'spine')!.color2);
-    assert.ok(Math.abs(c.position[0]) + (c.params.radius! * c.scale[0]) <= headR + 1e-6, 'cheek does not widen the head');
+    const l = part(s.parts, `lidbrow-${side}`);
+    assert.equal(l.group, 'head');
+    const eye = part(s.parts, `eye-${side}`);
+    assert.ok(l.params.radius! * l.scale[1] < 0.5 * eye.params.radius! * eye.scale[1], 'a thin lid');
   }
   // the antenna top still sets the framing height, as before the rebuild
   const top = Math.max(...['left', 'right'].map((n) => Math.max(...(part(s.parts, `antenna-${n}`).points as Vec3[]).map((q) => q[1]))));

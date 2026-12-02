@@ -37,6 +37,8 @@ export interface ScenePart {
   // 'ribbon' (butterfly wing mid surface grid, points[i * (rows + 1) + j]; see butterflyRibbonMesh). The renderer builds their meshes.
   // 'spine' blends from color to color2 between the arc fractions params.blendFrom and params.blendTo.
   color2?: string;
+  // 'ribbon' only: the wing ground is color, the cell tone color2 and the dot tone color3 (painted by the renderer from butterflyWingMasks).
+  color3?: string;
   // Wing parts only: the part swings with its side's wing about the vertical axis through pivot (world position of the hinge).
   flap?: { side: 1 | -1; pivot: Vec3 };
 }
@@ -1956,94 +1958,63 @@ function buildRavenWings(add: AddPart, col: (hex: string) => string, head: Creat
 // breathe / sway / blink / flap). "Demo units" are the units of those sources. H = full height of the butterfly (ground to the antenna club tops),
 // derived from the shared body width as before: body width = BUTTERFLY_BODY_WIDTH_PER_H x H. Scene frame: x left/right, y up, +z front.
 export const BUTTERFLY_BODY_WIDTH_PER_H = 0.53;
-export const BUTTERFLY_SKULL = { semi: [0.2875, 0.2, 0.23] } as const; // head size the eyes and antennae are laid out for (semi-axes, in H)
+export const BUTTERFLY_SKULL = { semi: [0.2, 0.19, 0.19] } as const; // head size the eyes and antennae are laid out for (semi-axes, in H)
 export const BUTTERFLY_HEAD_OVERLAP = 0.14; // the head centre sits this far above the egg-era body top (kept so the head, eyes and antennae stay where they were)
-export const BUTTERFLY_CHEEK = { size: [0.26, 0.24, 0.34], x: 0.12, y: -0.07, z: 0.0 } as const; // sunk deep into the head, same colour: no seam shows
 // Antennae: centre line (x outward, y above the head centre, z forward), bowed up and outward; the tip x is 1.7 x the head width / 2.
 export const BUTTERFLY_ANTENNA = {
-  radius: 0.014, club: 0.1, tipSpacingPerHeadWidth: 1.7,
+  radius: 0.014, club: 0.052, tipSpacingPerHeadWidth: 1.7,
   root: [0.08, 0.17, 0.06], mid1: [0.14, 0.27, 0.075], mid2: [0.3, 0.33, 0.09], tipY: 0.36, tipZ: 0.1,
 } as const;
 // Eyes: layered (white, iris, pupil, highlight), large and frontal. Diameters in H; dz = centre offset along the eye normal from the head surface point.
 export const BUTTERFLY_EYE = {
-  x: 0.13, y: 0.02, yawRad: (14 * Math.PI) / 180, ball: [0.2, 0.21, 0.07], iris: [0.15, 0.158, 0.04], pupil: [0.09, 0.095, 0.03], highlight: 0.034,
+  x: 0.1, y: 0.01, yawRad: (14 * Math.PI) / 180, ball: [0.17, 0.2, 0.07], iris: [0.138, 0.162, 0.04], pupil: [0.092, 0.116, 0.03], highlight: 0.032,
+  lid: { size: [0.15, 0.045, 0.08], up: 0.076, out: 0.012, tiltRad: -0.1 }, // alert upper eyelid: a thin head-colour arc over the top of the eye, rising toward the outer corner
   ballDz: 0, irisDz: 0.02, pupilDz: 0.034, highlightDz: 0.05,
 } as const;
 export function isButterfly(model: CreatureModel): boolean {
   return model.headFamily === 'Insecta';
 }
 
-// -- #84 rest profile of the body: radius and centre line of the union of body, neck seat and head (smooth union k = 22), as a table --
-const BF_PRIMS: readonly { c: Vec3; r: Vec3 }[] = [
-  { c: [0, 0.74, 0], r: [0.9, 0.55, 0.8] }, // body
-  { c: [0, 1.88, 0.1], r: [0.78, 0.58, 0.62] }, // head
-  { c: [0, 1.3, 0.05], r: [0.66, 0.2, 0.6] }, // neck seat
-];
-const BF_SMOOTH_K = 22;
-const BF_HEAD_Y = 1.88; // demo height of the head centre
-function bfField(x: number, y: number, z: number): number {
-  let s = 0;
-  for (const e of BF_PRIMS) {
-    const px = x - e.c[0];
-    const py = y - e.c[1];
-    const pz = z - e.c[2];
-    const [a, b, d] = e.r;
-    const k0 = Math.hypot(px / a, py / b, pz / d);
-    const k1 = Math.hypot(px / (a * a), py / (b * b), pz / (d * d));
-    s += Math.exp(-BF_SMOOTH_K * (k1 < 1e-9 ? -Math.min(a, b, d) : (k0 * (k0 - 1)) / k1));
-  }
-  return -Math.log(s) / BF_SMOOTH_K;
-}
-function bfExtent(f: (t: number) => number): number {
-  let lo = 0;
-  let hi = 2;
-  for (let i = 0; i < 40; i++) {
-    const m = (lo + hi) / 2;
-    if (f(m) < 0) lo = m;
-    else hi = m;
-  }
-  return (lo + hi) / 2;
-}
+// -- Rest profile of the body: a slim segmented insect (abdomen, thorax, head), a table of radius and centre line over the demo height --
+// Three lobes joined by a smooth p-norm union (no creases), a soft waist between abdomen and thorax and a soft neck below the head, and shallow
+// segment rings on the abdomen. Demo units as before (the demo body half width 0.9 is the app body half width), so only the shape changed.
 const bfStep = (a: number, b: number, x: number): number => {
   const t = clamp01((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
+const BF_HEAD_Y = 1.88; // demo height of the head centre
+const BF_YBOT = 0.12; // demo height of the abdomen tip: the ground
+const BF_YTOP = 2.4; // demo height of the crown
+const BF_HEAD_R = 0.66; // demo radius of the head (the size the eyes and antennae are laid out for, see BUTTERFLY_SKULL)
+const bfLobe = (y: number, c: number, h: number, R: number): number => {
+  const u = (y - c) / h;
+  return Math.abs(u) >= 1 ? 0 : R * Math.sqrt(1 - u * u);
+};
+export const BUTTERFLY_ABDOMEN_SEGMENTS = 7; // shallow rings along the abdomen
+function bfRadius(y: number): number {
+  const taper = 0.72 + 0.28 * clamp01((y - BF_YBOT) / 0.85); // the abdomen narrows toward its tip
+  const ring = 0.5 - 0.5 * Math.cos((2 * Math.PI * BUTTERFLY_ABDOMEN_SEGMENTS * (y - BF_YBOT)) / 0.85);
+  const ringEnv = bfStep(BF_YBOT + 0.08, BF_YBOT + 0.22, y) * (1 - bfStep(0.8, 0.95, y)); // no rings at the tip or near the thorax
+  const abdomen = bfLobe(y, 0.55, 0.43, 0.3) * taper * (1 - 0.075 * ring * ringEnv);
+  const thorax = bfLobe(y, 1.25, 0.38, 0.56);
+  const head = bfLobe(y, BF_HEAD_Y, BF_YTOP - BF_HEAD_Y, BF_HEAD_R);
+  const P = 3.2;
+  const union = (abdomen ** P + thorax ** P + head ** P) ** (1 / P);
+  const neck = 1 - 0.1 * Math.exp(-(((y - 1.48) / 0.12) ** 2)); // soft neck under the head
+  const waist = 1 - 0.1 * Math.exp(-(((y - 0.9) / 0.09) ** 2)); // soft waist between abdomen and thorax
+  return union * neck * waist;
+}
 const BF_TABLE = ((): { y: number[]; r: number[]; z: number[] } => {
-  const ends = (y0: number, y1: number, z: number): number => {
-    let lo = y0; // inside
-    let hi = y1; // outside
-    for (let i = 0; i < 40; i++) {
-      const m = (lo + hi) / 2;
-      if (bfField(0, m, z) < 0) lo = m;
-      else hi = m;
-    }
-    return (lo + hi) / 2;
-  };
-  const yMin = ends(0.74, 0, 0);
-  const yMax = ends(BF_HEAD_Y, 3, 0.1);
   const N = 240;
   const y: number[] = [];
   const r: number[] = [];
   const z: number[] = [];
   for (let i = 0; i <= N; i++) {
-    const yy = yMin + ((yMax - yMin) * (1 - Math.cos((Math.PI * i) / N))) / 2; // denser at both ends (the caps)
-    const zg = 0.1 * bfStep(1.0, BF_HEAD_Y, yy);
-    let rr = 0;
-    let zc = zg;
-    if (i > 0 && i < N && bfField(0, yy, zg) < 0) {
-      const rx = bfExtent((t) => bfField(t, yy, zg));
-      const zf = bfExtent((t) => bfField(0, yy, zg + t));
-      const zb = bfExtent((t) => bfField(0, yy, zg - t));
-      rr = Math.sqrt(rx * ((zf + zb) / 2));
-      zc = zg + (zf - zb) / 2;
-    }
+    const yy = BF_YBOT + ((BF_YTOP - BF_YBOT) * (1 - Math.cos((Math.PI * i) / N))) / 2; // denser at both ends (the caps)
     y.push(yy);
-    r.push(rr);
-    z.push(zc);
+    r.push(i === 0 || i === N ? 0 : bfRadius(yy));
+    z.push(0.1 * bfStep(1.0, BF_HEAD_Y, yy));
   }
-  // the end points sit on the centre line of their neighbours
-  z[0] = z[1]!;
-  z[N] = z[N - 1]!;
   return { y, r, z };
 })();
 const BF_Y0 = BF_TABLE.y[0]!; // demo height of the underside: the ground
@@ -2064,16 +2035,13 @@ function bfProfile(yd: number): { r: number; z: number } {
 }
 // Scene units per demo unit across the body: the demo body half-width 0.9 is the app body half-width (0.53 H / 2), so the wings keep the #85 size relative to the body.
 const BF_UNIT_PER_H = BUTTERFLY_BODY_WIDTH_PER_H / 2 / 0.9;
-// The head lobe is widened so that it is as wide as the head the eyes and antennae were laid out for (mean of the old skull's x and z semi-axes).
-export const BUTTERFLY_HEAD_WIDEN = Math.sqrt(BUTTERFLY_SKULL.semi[0] * BUTTERFLY_SKULL.semi[2]) / (bfProfile(BF_HEAD_Y).r * BF_UNIT_PER_H);
 // Weather: the middle of the body is fuller or slimmer by this share of the bulk deviation (bounded), nothing else changes with the weather.
 export const BUTTERFLY_FULLNESS_RESPONSE = 0.5;
 export const BUTTERFLY_FULLNESS_DEVIATION: readonly [number, number] = [-0.3, 0.45];
 export const butterflyFullness = (bulk: number): number =>
   1 + BUTTERFLY_FULLNESS_RESPONSE * Math.max(BUTTERFLY_FULLNESS_DEVIATION[0], Math.min(BUTTERFLY_FULLNESS_DEVIATION[1], bulk - 1));
-const bfMidWeight = (yd: number): number => bfStep(BF_Y0 + 0.1, 0.62, yd) * (1 - bfStep(0.95, 1.3, yd)); // 0 at both ends, 1 over the middle of the body lobe
-const bfHeadWeight = (yd: number): number => bfStep(1.15, 1.6, yd); // 0 over the body lobe, 1 over the head lobe
-export const BUTTERFLY_SPINE_RINGS = 56; // rings along the spine (spaced densely at both ends)
+const bfMidWeight = (yd: number): number => bfStep(BF_Y0 + 0.1, 0.5, yd) * (1 - bfStep(1.5, 1.8, yd)); // 0 at both ends, 1 over abdomen and thorax
+export const BUTTERFLY_SPINE_RINGS = 64; // rings along the spine (spaced densely at both ends)
 export const BUTTERFLY_SPINE_SEGMENTS = 20; // vertices around each ring
 export const BUTTERFLY_SPINE_DIVISIONS = 200; // samples of the radius profile
 const BF_KNOTS = 8; // control points of the centre line; 4 is the neck base (the head group pivot), 5 the head centre
@@ -2123,7 +2091,7 @@ export function butterflySpine(o: ButterflySpineInput): ButterflySpine {
   const bentPoint = (u: number): Vec3 => crPoint(ctrl, clamp01(u));
   return {
     rest, ctrl, pivot: [...ctrl[BF_PIVOT_KNOT]!] as Vec3, head: [...ctrl[BF_HEAD_KNOT]!] as Vec3,
-    radiusAtDemoY: (yd) => bfProfile(yd).r * o.sw * (1 + (o.fullness - 1) * bfMidWeight(yd)) * (1 + (BUTTERFLY_HEAD_WIDEN - 1) * bfHeadWeight(yd)),
+    radiusAtDemoY: (yd) => bfProfile(yd).r * o.sw * (1 + (o.fullness - 1) * bfMidWeight(yd)),
     restPoint, bentPoint,
     demoYAt: (u) => BF_Y0 + restPoint(u)[1] / o.sy,
   };
@@ -2203,22 +2171,25 @@ export function liftButterflySpine(rest: ArrayLike<number>, out: { [i: number]: 
 // -- #85 wings: each plate is the #84 fore / hind ellipsoid plate, put through the #85 rest enlargement (always on, also when motion is off) --
 export const BUTTERFLY_WING_YAW = 0.55; // wing sweep (#84 PSI)
 export const BUTTERFLY_WING_ENLARGE = 0.72; // #85: the outer wing is widened by this share about the hinge
-export const BUTTERFLY_HINGE: readonly [number, number] = [0.55, -0.27]; // demo x and z of the shared flap hinge (a vertical axis)
+export const BUTTERFLY_WING_ROOT_IN = 0.27; // the slim thorax: the whole wing (plate and hinge) sits this far closer to the body than in #84 (demo x)
+export const BUTTERFLY_HINGE: readonly [number, number] = [0.55 - BUTTERFLY_WING_ROOT_IN, -0.04]; // demo x and z of the shared flap hinge (a vertical axis, inside the thorax)
 export const BUTTERFLY_WING_PLATES = {
-  fore: { c: [1.02, 1.55, -0.38], r: [0.56, 0.6, 0.085], roll: -0.3 },
-  hind: { c: [1.08, 0.98, -0.55], r: [0.4, 0.38, 0.08], roll: 0 },
+  fore: { c: [1.02, 1.46, -0.38], r: [0.56, 0.6, 0.085], roll: -0.3 },
+  hind: { c: [1.08, 1.04, -0.55], r: [0.4, 0.38, 0.08], roll: 0 },
 } as const satisfies Record<string, { c: Vec3; r: Vec3; roll: number }>;
 export type ButterflyWingKind = keyof typeof BUTTERFLY_WING_PLATES;
-export const BUTTERFLY_WING_COLS = 24; // ribbon stations from the inner tip to the outer tip (cosine spaced)
-export const BUTTERFLY_WING_ROWS = 12; // vertices across the chord
+export const BUTTERFLY_FLAP_MAX = 0.52; // largest flap angle (rad) of the idle motion
+export const BUTTERFLY_SPAN_FILL = 0.9; // the wings reach at most this share of the half stage width (rest and flap)
+export const BUTTERFLY_WING_COLS = 56; // ribbon stations from the inner tip to the outer tip (cosine spaced)
+export const BUTTERFLY_WING_ROWS = 44; // vertices across the chord
 // Patterns in plate coordinates (x outward, y up), from #84: orange cells [x, y, length, width, angle] and cream dots on the rim [rim radii, angle range].
 export const BUTTERFLY_WING_PATTERN = {
   fore: {
-    cells: [[0.14, 0.4, 0.2, 0.07, 1.3], [0.28, 0.3, 0.25, 0.085, 0.85], [0.3, 0.1, 0.27, 0.09, 0.4], [0.28, -0.1, 0.25, 0.085, 0.0], [0.2, -0.3, 0.2, 0.07, -0.5]],
+    cells: [[0.14, 0.4, 0.2, 0.1, 1.3], [0.28, 0.3, 0.25, 0.12, 0.85], [0.3, 0.1, 0.27, 0.125, 0.4], [0.28, -0.1, 0.25, 0.12, 0.0], [0.2, -0.3, 0.2, 0.1, -0.5]],
     dots: { rx: 0.47, ry: 0.52, from: -70, step: 20, count: 9, size: 0.036 },
   },
   hind: {
-    cells: [[0.2, 0.0, 0.2, 0.075, 0.3], [0.2, -0.17, 0.17, 0.06, -0.2]],
+    cells: [[0.2, 0.0, 0.2, 0.1, 0.3], [0.2, -0.17, 0.17, 0.085, -0.2]],
     dots: { rx: 0.34, ry: 0.32, from: -130, step: 25, count: 6, size: 0.032 },
   },
 } as const;
@@ -2230,28 +2201,51 @@ function bfEnlarge(p: Vec3): Vec3 {
   return [hx + (p[0] - hx) * (1 + BUTTERFLY_WING_ENLARGE * w), p[1], p[2]];
 }
 export interface ButterflyWingFrame {
+  fit?: number; // span fit (1 = natural): the wing is scaled about the hinge column in x and z so the whole wingspan stays inside the stage
   sw: number; // scene units per demo unit
   anchorY: number; // scene height of the plate centre
   shift: Vec3; // lean offset of the spine at that height
   side: 1 | -1; // 1 right (+x), -1 left (mirror)
 }
+// Silhouette of each plate: lower and upper edge of the chord at station a, as fractions of the plate half height (the plate y of a point is
+// r_y x (mid + b x half)). The forewing is long with a pointed apex swept up and out and a short trailing edge; the hindwing is rounder, with a
+// scalloped lower margin and a soft tail lobe. Both close to a point at the inner tip, so the root is narrow and runs into the thorax.
+export function butterflyWingEdge(kind: ButterflyWingKind, a: number): { lo: number; hi: number } {
+  const c = Math.sqrt(Math.max(0, 1 - a * a));
+  if (kind === 'fore') {
+    const sh = 0.34 * bfStep(0.0, 1, a);
+    return { hi: 1.02 * c ** 0.95 * (0.55 + 0.45 * bfStep(-1, 0.25, a)) + sh, lo: -0.8 * c ** 1.25 * (0.3 + 0.7 * bfStep(-0.7, 0.45, a)) + sh };
+  }
+  const scallop = 0.05 * Math.sin(a * 9.5) * bfStep(-0.1, 0.5, a) * c;
+  const tail = 0.3 * Math.exp(-(((a - 0.34) / 0.17) ** 2)) * c ** 0.5;
+  return { hi: 0.78 * c ** 0.9, lo: -(0.98 * c ** 0.85 + scallop + tail) };
+}
+// Plate coordinates (x outward, y up, in demo units) of the grid point (a, b).
+export function butterflyWingPlate(kind: ButterflyWingKind, a: number, b: number): [number, number] {
+  const W = BUTTERFLY_WING_PLATES[kind];
+  const e = butterflyWingEdge(kind, a);
+  return [W.r[0] * a, W.r[1] * ((e.hi + e.lo) / 2 + (b * (e.hi - e.lo)) / 2)];
+}
 // Point of the plate mid surface at (a, b): a = sin(theta) along the plate x axis (inner tip -1 to outer tip 1), b = -1..1 across the chord.
 export function butterflyWingPoint(kind: ButterflyWingKind, a: number, b: number, f: ButterflyWingFrame): Vec3 {
   const W = BUTTERFLY_WING_PLATES[kind];
-  const cosT = Math.sqrt(Math.max(0, 1 - a * a));
-  const lx = W.r[0] * a;
-  const ly = W.r[1] * b * cosT;
+  const [lx, ly] = butterflyWingPlate(kind, a, b);
   const cz = Math.cos(W.roll);
   const sz = Math.sin(W.roll);
   const ry = BUTTERFLY_WING_YAW;
   const x1 = lx * cz - ly * sz;
   const y1 = lx * sz + ly * cz;
   const p: Vec3 = [W.c[0] + x1 * Math.cos(ry), W.c[1] + y1, W.c[2] - x1 * Math.sin(ry)]; // Ry(yaw) Rz(roll), no z in the plate
-  const e = bfEnlarge(p);
-  // The inner end of the plate is drawn into the hinge column, so the root stays on the body for every flap angle (in #84 the smooth union did this).
-  const pull = 1 - bfStep(-1, -0.55, a);
-  const ex = e[0] + (BUTTERFLY_HINGE[0] - e[0]) * pull;
-  const ez = e[2] + (BUTTERFLY_HINGE[1] - e[2]) * pull;
+  const e0 = bfEnlarge(p);
+  const e: Vec3 = [e0[0] - BUTTERFLY_WING_ROOT_IN, e0[1], e0[2]];
+  // The inner end of the plate is drawn into the hinge column over a long, eased stretch, so the root is one organic neck that stays inside the
+  // thorax for every flap angle (in #84 the smooth union did this).
+  const pull = 1 - bfStep(-1, -0.2, a);
+  let ex = e[0] + (BUTTERFLY_HINGE[0] - e[0]) * pull;
+  let ez = e[2] + (BUTTERFLY_HINGE[1] - e[2]) * pull;
+  const fit = f.fit ?? 1;
+  ex = BUTTERFLY_HINGE[0] + (ex - BUTTERFLY_HINGE[0]) * fit;
+  ez = BUTTERFLY_HINGE[1] + (ez - BUTTERFLY_HINGE[1]) * fit;
   return [f.side * f.sw * ex + f.shift[0], f.anchorY + f.sw * (e[1] - W.c[1]) + f.shift[1], f.sw * ez + f.shift[2]];
 }
 const bfSub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -2328,6 +2322,52 @@ export function butterflyRibbonMesh(points: readonly Vec3[], cols: number, rows:
   return { positions, indices, vertices: per * 2 };
 }
 
+// Wing pattern as surface shading: per grid vertex [cell, dot, shade], painted by the renderer as vertex colours (ground -> cell tone -> dot tone,
+// times shade). Cells and dots have soft edges, the margin darkens, and the root darkens a little. Plate coordinates as in BUTTERFLY_WING_PATTERN.
+export function butterflyWingMasks(kind: ButterflyWingKind, cols: number, rows: number): Float32Array {
+  const W = BUTTERFLY_WING_PLATES[kind];
+  const P = BUTTERFLY_WING_PATTERN[kind];
+  const dots: [number, number, number][] = [];
+  for (let d = 0; d < P.dots.count; d++) {
+    const phi = ((P.dots.from + d * P.dots.step) * Math.PI) / 180;
+    let dx = P.dots.rx * Math.cos(phi);
+    let dy = P.dots.ry * Math.sin(phi);
+    const a = Math.max(-0.97, Math.min(0.97, dx / W.r[0]));
+    const e = butterflyWingEdge(kind, a);
+    const mid = (e.hi + e.lo) / 2;
+    const half = (e.hi - e.lo) / 2;
+    const b = Math.max(-0.8, Math.min(0.8, (dy / W.r[1] - mid) / (half || 1))); // keep the dot inside the margin
+    dx = W.r[0] * a;
+    dy = W.r[1] * (mid + b * half);
+    dots.push([dx, dy, P.dots.size]);
+  }
+  const out = new Float32Array((cols + 1) * (rows + 1) * 3);
+  for (let i = 0; i <= cols; i++) {
+    const a = butterflyRibbonA(i, cols);
+    for (let j = 0; j <= rows; j++) {
+      const b = butterflyRibbonB(j, rows);
+      const [x, y] = butterflyWingPlate(kind, a, b);
+      let cell = 0;
+      for (const [cx, cy, l, w, ang] of P.cells) {
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const u = ((x - cx) * ca + (y - cy) * sa) / l;
+        const v = (-(x - cx) * sa + (y - cy) * ca) / w;
+        cell = Math.max(cell, 1 - bfStep(0.55, 1, Math.hypot(u, v)));
+      }
+      let dot = 0;
+      for (const [dx, dy, r] of dots) dot = Math.max(dot, 1 - bfStep(0.6, 1, Math.hypot(x - dx, y - dy) / r));
+      const rim = bfStep(0.8, 1, Math.abs(b));
+      const root = 1 - bfStep(-1, -0.45, a);
+      const o = (i * (rows + 1) + j) * 3;
+      out[o] = cell * (1 - dot);
+      out[o + 1] = dot;
+      out[o + 2] = 1 - 0.34 * rim - 0.28 * root;
+    }
+  }
+  return out;
+}
+
 // Colours come from the creature's palettes only: the wing ground is the body secondary (appendage) colour darkened, the cells are the body accent,
 // the dots the head accent (the lightest palette tone). Nothing is a fixed species colour.
 export function butterflyWingGround(bodySecondary: string): string {
@@ -2338,10 +2378,10 @@ export function butterflyWingGround(bodySecondary: string): string {
 const bv3 = (x: number, y: number, z: number): Vec3 => [r4(x) + 0, r4(y) + 0, r4(z) + 0]; // no negative zero (JSON turns it into 0)
 type ButterflyIn = {
   model: CreatureModel; H: number; Hb: number; pivotY: number; bodyScale: Vec3; bs: Vec3;
-  leanRad: number; droopRad: number; wilted: boolean; close: number;
+  leanRad: number; droopRad: number; wilted: boolean; close: number; nominalTop: number;
 };
 // Builds the whole butterfly (spine, head parts, wings) and returns the neck base (head group pivot).
-function buildButterfly(add: AddPart, col: (hex: string) => string, o: ButterflyIn): Vec3 {
+function buildButterfly(add: AddPart, col: (hex: string) => string, o: ButterflyIn): { pivot: Vec3; limbW: number } {
   const { model, H, Hb } = o;
   const body = model.palettes.body;
   const head = model.palettes.head;
@@ -2388,7 +2428,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     kind: 'spine', name: 'body', position: bv3(0, 0, 0), scale: bv3(k, k, k), rotation: bv3(0, 0, 0), color: col(body.primary), color2: col(head.primary),
     params: {
       radius: r4(maxR / k), rings: BUTTERFLY_SPINE_RINGS, segments: BUTTERFLY_SPINE_SEGMENTS, unit: r4(sw),
-      blendFrom: Math.round(fracAtY(1.25) * 1e6) / 1e6, blendTo: Math.round(fracAtY(1.6) * 1e6) / 1e6,
+      blendFrom: Math.round(fracAtY(1.3) * 1e6) / 1e6, blendTo: Math.round(fracAtY(1.85) * 1e6) / 1e6,
       liftFrom: Math.round(tPivot * 1e6) / 1e6, liftTo: Math.round(tHead * 1e6) / 1e6,
     },
     points: sp.ctrl.map((p): Vec3 => [Math.round((p[0] / k) * 1e6) / 1e6 + 0, Math.round((p[1] / k) * 1e6) / 1e6 + 0, Math.round((p[2] / k) * 1e6) / 1e6 + 0]),
@@ -2401,18 +2441,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   const sn = Math.sin(o.droopRad);
   const hc: Vec3 = [sp.head[0] - pivot[0], sp.head[1] - pivot[1], sp.head[2] - pivot[2]];
   const loc = (x: number, y: number, z: number): Vec3 => bv3(hc[0] + x * Hb, hc[1] + (y * cs - z * sn) * Hb, hc[2] + (y * sn + z * cs) * Hb);
-  const rot0 = bv3(o.droopRad, 0, 0);
   const prim = col(head.primary);
-  const ell = (name: string, c: Vec3, size: readonly number[], color: string): void => {
-    add({
-      kind: 'sphere', name, position: c, scale: bv3(1, size[1]! / size[0]!, size[2]! / size[0]!), rotation: rot0, color,
-      params: { radius: r4(size[0]! * 0.5 * Hb) }, ...head3,
-    });
-  };
-  // Cheeks: two ellipsoids of the head colour, buried deep in the head so it reads as one mass.
-  const C = BUTTERFLY_CHEEK;
-  for (const side of [-1, 1]) ell(`cheek-${side < 0 ? 'left' : 'right'}`, loc(side * C.x, C.y, C.z), C.size, prim);
-
   // Antennae: one tube per side bowed up and outward, ending in a club sphere (head shade).
   const A = BUTTERFLY_ANTENNA;
   const tipX = (A.tipSpacingPerHeadWidth * 2 * S[0]) / 2; // tip spacing = 1.7 x head width
@@ -2446,6 +2475,15 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
         params: { radius: r4((size[0]! / 2) * Hb) }, ...head3,
       });
     };
+    if (!o.wilted) {
+      // The alert upper lid (fresh; the wilted eye has its own lid): a flat head-colour ellipsoid on the eye's upper rim.
+      const L = E.lid;
+      add({
+        kind: 'sphere', name: `lidbrow-${nm}`, position: at(L.out, L.up * wy), scale: bv3(1, L.size[1] / L.size[0], L.size[2] / L.size[0]),
+        rotation: bv3(o.droopRad, side * E.yawRad, -side * L.tiltRad), color: col(headShade(head.primary)),
+        params: { radius: r4((L.size[0] / 2) * Hb) }, ...head3,
+      });
+    }
     layer(`eye-${nm}`, E.ball, E.ballDz, col(EYE_BALL_COLOR));
     layer(`eye-iris-${nm}`, E.iris, E.irisDz, col(headShade(head.secondary)));
     layer(`eye-pupil-${nm}`, E.pupil, E.pupilDz, col(EYE_COLOR));
@@ -2467,6 +2505,33 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     });
   }
 
+  // --- Wing span fit (geometry only, never the camera or the stage): the widest reach of the wings over the whole flap range (the flap turns them
+  // about the hinge column by up to BUTTERFLY_FLAP_MAX) stays within BUTTERFLY_SPAN_FILL of the half stage, so nothing is clipped at the frame.
+  const hingeScene = (BUTTERFLY_WING_PLATES.fore.c[1] - BF_Y0) * sy;
+  const hingeSh = leanShiftAt(sp, hingeScene);
+  const hingeX = sw * BUTTERFLY_HINGE[0] + hingeSh[0];
+  const hingeZ = sw * BUTTERFLY_HINGE[1] + hingeSh[2];
+  let reach = 0; // widest |x| of the wing points relative to the hinge column, over both sides, the flap range and every row
+  for (const side of [1, -1] as const) {
+    for (const kind of ['fore', 'hind'] as const) {
+      const anchorY = (BUTTERFLY_WING_PLATES[kind].c[1] - BF_Y0) * sy;
+      const fr: ButterflyWingFrame = { sw, anchorY, shift: leanShiftAt(sp, anchorY), side };
+      for (let i = 0; i <= 40; i++) {
+        for (let j = 0; j <= 8; j++) {
+          const p = butterflyWingPoint(kind, butterflyRibbonA(i, 40), butterflyRibbonB(j, 8), fr);
+          const hx = side * sw * BUTTERFLY_HINGE[0] + hingeSh[0];
+          for (const ang of [-BUTTERFLY_FLAP_MAX, 0, BUTTERFLY_FLAP_MAX]) {
+            const dx = p[0] - hx;
+            const dz = p[2] - hingeZ;
+            reach = Math.max(reach, Math.abs(hx + dx * Math.cos(ang) + side * dz * Math.sin(ang)), Math.abs(hx + dx * Math.cos(ang) - side * dz * Math.sin(ang)));
+          }
+        }
+      }
+    }
+  }
+  const limitX = (BUTTERFLY_SPAN_FILL * o.nominalTop) / STAGE_FILL / 2;
+  const fit = reach > limitX ? Math.max(0.5, (limitX - Math.abs(hingeX)) / (reach - Math.abs(hingeX))) : 1;
+
   // --- Wings: per side a fore and a hind ribbon, each in a flap group about the shared hinge. Patterns ride on both faces.
   const ground = col(butterflyWingGround(body.secondary));
   const cellColor = col(body.accent);
@@ -2480,47 +2545,20 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     for (const kind of ['fore', 'hind'] as const) {
       const W = BUTTERFLY_WING_PLATES[kind];
       const anchorY = (W.c[1] - BF_Y0) * sy;
-      const frame: ButterflyWingFrame = { sw, anchorY, shift: leanShiftAt(sp, anchorY), side };
+      const frame: ButterflyWingFrame = { sw, anchorY, shift: leanShiftAt(sp, anchorY), side, fit };
       const pts: Vec3[] = [];
       for (let i = 0; i <= BUTTERFLY_WING_COLS; i++) {
         const a = butterflyRibbonA(i, BUTTERFLY_WING_COLS);
         for (let j = 0; j <= BUTTERFLY_WING_ROWS; j++) pts.push(butterflyWingPoint(kind, a, butterflyRibbonB(j, BUTTERFLY_WING_ROWS), frame));
       }
       add({
-        kind: 'ribbon', name: `${kind}wing-${nm}`, position: bv3(0, 0, 0), scale: bv3(1, 1, 1), rotation: bv3(0, 0, 0), color: ground,
+        kind: 'ribbon', name: `${kind}wing-${nm}`, position: bv3(0, 0, 0), scale: bv3(1, 1, 1), rotation: bv3(0, 0, 0), color: ground, color2: cellColor, color3: dotColor,
         params: { cols: BUTTERFLY_WING_COLS, rows: BUTTERFLY_WING_ROWS, unit: r4(sw), kindIndex: kind === 'fore' ? 0 : 1 },
         points: pts.map((p) => bv3(p[0], p[1], p[2])), flap,
       });
-      // Pattern: flat ellipsoids lying on the front and the back face (the same marks show through both).
-      const P = BUTTERFLY_WING_PATTERN[kind];
-      const lay = (label: string, lx: number, ly: number, rx: number, ry: number, ang: number, color: string): void => {
-        const a = Math.max(-0.98, Math.min(0.98, lx / W.r[0]));
-        const b = Math.max(-0.95, Math.min(0.95, ly / (W.r[1] * Math.sqrt(1 - a * a))));
-        const pt = butterflyWingPoint(kind, a, b, frame);
-        const fr = butterflyWingFrame(kind, a, b, frame);
-        const h = butterflyWingHalfThickness(kind, a, b, sw);
-        const tz = 0.02 * sw;
-        const spin = bfCross(fr.n, fr.t);
-        const tr: Vec3 = bfUnit([fr.t[0] * Math.cos(ang) + spin[0] * Math.sin(ang) * side, fr.t[1] * Math.cos(ang) + spin[1] * Math.sin(ang) * side, fr.t[2] * Math.cos(ang) + spin[2] * Math.sin(ang) * side]);
-        for (const face of [1, -1] as const) {
-          const n: Vec3 = [fr.n[0] * face, fr.n[1] * face, fr.n[2] * face];
-          const off = h + 0.35 * tz;
-          add({
-            kind: 'sphere', name: `${kind}wing-${label}-${nm}-${face > 0 ? 'f' : 'b'}`,
-            position: bv3(pt[0] + n[0] * off, pt[1] + n[1] * off, pt[2] + n[2] * off),
-            scale: bv3(1, ry / rx, 0.02 / rx), rotation: bv3(...eulerForAxis('z', n, tr)), color,
-            params: { radius: r4(rx * sw), widthSegments: 16, heightSegments: 8 }, flap,
-          });
-        }
-      };
-      P.cells.forEach(([lx, ly, l, w, ang], i) => lay(`spot-${i}`, lx, ly, l, w, ang, cellColor));
-      for (let d = 0; d < P.dots.count; d++) {
-        const phi = ((P.dots.from + d * P.dots.step) * Math.PI) / 180;
-        lay(`dot-${d}`, P.dots.rx * Math.cos(phi), P.dots.ry * Math.sin(phi), P.dots.size, P.dots.size, 0, dotColor);
-      }
     }
   }
-  return pivot;
+  return { pivot, limbW: 0.34 * sw }; // the legs hang from the slim abdomen
 }
 // Offset of the bent spine's centre line at the height of a scene point of the rest spine (the lean carries the wings with the spine).
 function leanShiftAt(sp: ButterflySpine, yScene: number): Vec3 {
@@ -2551,7 +2589,7 @@ export function butterflyIdle(time: number, amplitude: number, unit: number): Bu
     breath: Math.sin(time * 1.52) * 0.016 * amplitude + 0,
     blink: Math.min(1, amplitude) * 0.985 * bfStep(0, 0.095, cycle) * (1 - bfStep(0.12, 0.27, cycle)),
     shadow: 1 - lift * 0.04 * amplitude,
-    flap: amplitude * 0.52 * Math.sin(time * 1.85) + 0,
+    flap: amplitude * BUTTERFLY_FLAP_MAX * Math.sin(time * 1.85) + 0,
   };
 }
 // Rotation about y of the flap group of one side (three.js turns the other way round than the #85 shader, hence the minus).
@@ -2725,10 +2763,11 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
   } else if (isButterfly(model)) {
     // Insecta in units of H (derived from the body width): one swept spine for body and head (the droop is one smooth forward bend of it, so the
     // head group keeps rest tilt 0), the head parts carried by that spine, and ribbon wings in flap groups.
-    const bp = buildButterfly(add, col, { model, H, Hb: (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H, pivotY, bodyScale, bs, leanRad: tiltZ, droopRad: tilt, wilted, close });
-    pivot[0] = r4(bp[0]);
-    pivot[1] = r4(bp[1]);
-    pivot[2] = r4(bp[2]);
+    const bp = buildButterfly(add, col, { model, H, Hb: (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H, pivotY, bodyScale, bs, leanRad: tiltZ, droopRad: tilt, wilted, close, nominalTop });
+    pivot[0] = r4(bp.pivot[0]);
+    pivot[1] = r4(bp.pivot[1]);
+    pivot[2] = r4(bp.pivot[2]);
+    limbBody = { ...limbBody, w: bp.limbW };
   } else if (octopus) {
     // Fresh-octopus integration (#84 rest geometry): one central sweep and eight swept arms. The height follows posture only; the weather
     // (bulk x posture width, with the wilt width factor) is the fullness of the belly radii. The posture tilt leans the spine and the species droop

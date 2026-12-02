@@ -141,8 +141,8 @@ test('L69 species exceptions: owl iris, butterfly wing pattern (palette-derived,
   assert.equal(buildScene(owl, 'fresh').parts.find((p) => p.name === 'eye-iris-left')?.color, '#e8890c');
   const bfly = generateCreature(slices(0, 18, species('Danaus plexippus', 1, 'Insecta', 'Nymphalidae', 'Danaus')), tokyo);
   const bparts = buildScene(bfly, 'fresh').parts;
-  assert.ok(bparts.some((p) => p.name.startsWith('forewing-spot') && p.color === bfly.palettes.body.accent), 'wing cells use the body accent');
-  assert.ok(!bparts.some((p) => ['#e8731a', '#3b2314', '#f3e7bd'].includes(p.color)), 'no fixed monarch colours');
+  assert.ok(bparts.some((p) => p.name === 'forewing-right' && p.color2 === bfly.palettes.body.accent), 'wing cells use the body accent');
+  assert.ok(!bparts.some((p) => [p.color, p.color2, p.color3].some((c) => c !== undefined && ['#e8731a', '#3b2314', '#f3e7bd'].includes(c))), 'no fixed monarch colours');
   const koala = generateCreature(slices(0, 18, species('Phascolarctos cinereus', 2, 'Mammalia', 'Phascolarctidae', 'Phascolarctos')), tokyo);
   const nose = buildScene(koala, 'fresh').parts.find((p) => p.name === 'nose');
   assert.ok(nose && hsl(nose.color)[2] <= 14.5, 'dark nose');
