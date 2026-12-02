@@ -278,7 +278,7 @@ function buildCreature(
   group.add(rig);
   rig.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
   let sweepBody: SweepMesh | null = null;
   let sweepGeometry: BufferGeometry | null = null;
@@ -400,7 +400,6 @@ function buildCreature(
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.003 * unit;
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
-    contactShadow = { mesh: contact, x: contact.scale.x, y: contact.scale.y };
     scene.add(contact);
     contactMesh = contact;
   }
