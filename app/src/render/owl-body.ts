@@ -548,13 +548,13 @@ export function owlTuft(plume: number): { points: V3[]; radius: number[] } {
 }
 
 // ---- #84 beak and eyes (unit space) ----
-// Polish round 1: the #84 beak (radius 0.1, height 0.26, 0.03 off the surface) sat under the raised face disc. It is now 1.4x wider, 1.4x longer and
-// roots 0.12 off the surface (clear of the disc, which rises at most 0.064), pitched down a little more, so its tip stands well out of the face.
-export const OWL_BEAK_84 = { x: 0, y: 1.7, radius: 0.14, height: 0.36, dir: [0, -0.55, 1] as V3, off: 0.12, up: 0.02 } as const;
+// Round 2 beak: a hooked, laterally narrowed bill. Its root is sunk 0.06 into the face (no cone seat), it runs forward and curves down to a rounded tip.
+// `length`: path scale, `drop`: how far the hook falls (share of the length), `radius`: the root radius.
+export const OWL_BEAK_84 = { x: 0, y: 1.66, radius: 0.15, length: 0.44, drop: 0.62, off: -0.06, narrow: 0.82 } as const;
 export const OWL_EYE_84 = { x: 0.37, y: 1.92, r: 0.3, irisR: 0.145, pupilR: 0.14 } as const;
-// Polish round 1 face disc: two dished lobes (the floor sits on the surface, a raised feathered rim rises 0.06 around it and falls back to the surface at the
-// outline), each with a darker ruff ring under it that is 12% wider; the bridge stays a soft patch. `dish` 1 = fully concave profile (owl-body.ts OwlDecal).
-export const OWL_DISC_84 = { x: 0.4, y: 1.9, rx: 0.56, ry: 0.58, lobes: 9, lobeDepth: 0.05, rot: 0.3, base: 0.004, lift: 0.06, dish: 1, bridgeY: 1.78, bridgeRx: 0.28, bridgeRy: 0.4, bridgeLift: 0.014, ruff: 1.12, ruffLift: 0.014, eyeRaise: 0.045 } as const; // eyeRaise: the eye layers sit this much higher than in #84, clear of the rim inside the dish
+// Polish round 1 face disc: two dished lobes (the floor sits on the surface, a raised feathered rim rises 0.045 around it and falls back to the surface at the
+// outline), each with a darker ruff ring under it that is 9% wider; the bridge stays a soft patch. `dish` 1 = fully concave profile (owl-body.ts OwlDecal).
+export const OWL_DISC_84 = { x: 0.4, y: 1.9, rx: 0.56, ry: 0.58, lobes: 9, lobeDepth: 0.05, rot: 0.3, base: 0.004, lift: 0.045, dish: 1, bridgeY: 1.78, bridgeRx: 0.28, bridgeRy: 0.4, bridgeLift: 0.014, ruff: 1.09, ruffLift: 0.012, eyeRaise: 0.032 } as const; // eyeRaise: the eye layers sit this much higher than in #84, clear of the rim inside the dish
 
 // ---- analytic surface of the weathered body, for placement and projection of surface details ----
 function surfaceF(sh: OwlShape, x: number, y: number, z: number): number {
@@ -768,23 +768,35 @@ export class OwlDecal {
   }
 }
 
-// ---- folded wings (polish round 1; owl only) ----
-// A wing is a broad, thick folded form that grows out of the shoulder (just under the neck) and wraps the side of the body, sweeping back and down to a
-// rounded, tapering tip. It is lofted on the same ring frames as the body surface, so it follows the weather, the posture lean and the wilt droop bend
-// and needs no joint. Its outline is a teardrop (angular half width `half` x d(s), d = 0 at both ends); its thickness grows with the width, so the edge
-// ends 0.012 below the body surface and no seam or stick-on rim shows.
-export const OWL_WING = {
-  top: 1.28, // shoulder height (unit space), below the neck waist
-  bottom: 0.4, // tip height
-  rows: 18,
-  cols: 13,
-  half: 0.82, // angular half width at the widest, radians around the body
-  sweepFrom: -0.1, // angle of the wing axis at the shoulder (0 = the body side, negative = toward the back), radians
-  sweepTo: -0.95, // and at the tip
-  thick: 0.22, // largest height above the surface (unit space)
-  sink: 0.012,
-} as const;
-const wingShape = (s: number): number => Math.pow(1 - s, 0.7) * Math.sqrt(smooth(0, 0.16, s)); // d(s): 0 at both ends, round at the shoulder, tapering to the tip
+// ---- lofts on the spine: folded wing tiers, chest bib and throat ruff (owl only) ----
+// A loft is a thick lens-like form lofted on the same ring frames as the body surface, so it follows the weather, the posture lean and the wilt droop bend
+// and needs no joint. Its outline is an angular band around the body (centre angle `axis0` at `top`, `axis1` at `bottom`, half width `half` x d(s), with d = 0 at
+// both ends); its height above the surface grows with the width, and its edge ends `sink` below the surface plus `lift`, so a tier can rest on the tier under it
+// and a plain loft (lift 0) grows out of the body with no seam or stick-on rim. Angles: 0 = the body side (+x), pi / 2 = the front, negative = toward the back.
+export interface OwlLoftSpec {
+  top: number; // unit space heights
+  bottom: number;
+  rows: number;
+  cols: number;
+  half: number; // angular half width at the widest, radians
+  axis0: number; // angle of the axis at the top and at the bottom
+  axis1: number;
+  thick: number; // largest height above the edge (unit space)
+  sink: number;
+  lift: number; // height of the edge above the body surface (a tier resting on the one below)
+  round: number; // taper exponent toward the bottom of a wing (lens 0): small = blunt, large = pointed
+  lens: number; // 1 = symmetric lens (patches), 0 = wing teardrop
+}
+export const OWL_WING: OwlLoftSpec = { top: 1.28, bottom: 0.4, rows: 18, cols: 13, half: 0.82, axis0: -0.1, axis1: -0.95, thick: 0.22, sink: 0.012, lift: 0, round: 0.7, lens: 0 };
+export const owlLoftSpecOf = (p: Record<string, number>): OwlLoftSpec => {
+  const d = OWL_WING;
+  return {
+    top: p.top ?? d.top, bottom: p.bottom ?? d.bottom, rows: p.rows ?? d.rows, cols: p.cols ?? d.cols, half: p.half ?? d.half, axis0: p.axis0 ?? d.axis0, axis1: p.axis1 ?? d.axis1,
+    thick: p.thick ?? d.thick, sink: p.sink ?? d.sink, lift: p.lift ?? d.lift, round: p.round ?? d.round, lens: p.lens ?? d.lens,
+  };
+};
+export const owlLoftParams = (sp: Partial<OwlLoftSpec>): Record<string, number> => ({ ...owlLoftSpecOf({}), ...sp } as unknown as Record<string, number>);
+const loftShape = (s: number, sp: OwlLoftSpec): number => (sp.lens !== 0 ? Math.pow(Math.sin(Math.PI * s), 0.6) : Math.pow(1 - s, sp.round) * Math.sqrt(smooth(0, 0.16, s))); // d(s): 0 at both ends
 
 export class OwlWing {
   readonly positions: Float32Array;
@@ -793,13 +805,15 @@ export class OwlWing {
   readonly vertexCount: number;
   readonly spine: OwlSpine;
   readonly side: number;
+  readonly spec: OwlLoftSpec;
   private readonly k: number;
   private readonly rowIndex: number[]; // dense spine index of each row
   private readonly ox: Float64Array; // per vertex: offset in the ring frame (world units): across (x, already mirrored) and front to back (z)
   private readonly oz: Float64Array;
 
-  constructor(shape: OwlShape, k: number, side: number) {
-    const W = OWL_WING;
+  constructor(shape: OwlShape, k: number, side: number, spec: OwlLoftSpec = OWL_WING) {
+    const W = spec;
+    this.spec = spec;
     this.k = k;
     this.side = side < 0 ? -1 : 1;
     this.spine = new OwlSpine(shape);
@@ -818,13 +832,13 @@ export class OwlWing {
       let i = 0;
       while (i + 1 < sp.n && sp.uy[i + 1]! <= y) i++; // the last ring at or below y (the table is small and this runs once)
       this.rowIndex.push(i);
-      const d = wingShape(s);
-      const axis = W.sweepFrom + (W.sweepTo - W.sweepFrom) * Math.pow(s, 1.15);
-      const T = W.thick * shape.s * Math.pow(d, 0.55) * (1 - 0.4 * s);
+      const d = loftShape(s, W);
+      const axis = W.axis0 + (W.axis1 - W.axis0) * Math.pow(s, 1.15);
+      const T = W.thick * shape.s * Math.pow(d, 0.55) * (W.lens !== 0 ? 1 : 1 - 0.4 * s);
       for (let c = 0; c < C; c++) {
         const u = (2 * c) / (C - 1) - 1;
         const psi = axis + u * W.half * d;
-        const h = -W.sink * shape.s + T * Math.pow(Math.max(0, 1 - u * u), 0.65);
+        const h = (-W.sink + W.lift) * shape.s + T * Math.pow(Math.max(0, 1 - u * u), 0.65);
         const a = sp.rx[i]!;
         const b = sp.rz[i]!;
         const ex = Math.cos(psi);
@@ -855,9 +869,10 @@ export class OwlWing {
   update(theta: number): void {
     const sp = this.spine;
     sp.integrate(theta);
-    const C = OWL_WING.cols;
+    const C = this.spec.cols;
+    const R = this.spec.rows;
     const P = this.positions;
-    for (let r = 0; r < OWL_WING.rows; r++) {
+    for (let r = 0; r < R; r++) {
       const f = sp.frame(this.rowIndex[r]!, theta);
       for (let c = 0; c < C; c++) {
         const v = r * C + c;
@@ -885,7 +900,6 @@ export class OwlWing {
         N[o + 2] = N[o + 2]! + fz;
       }
     }
-    const R = OWL_WING.rows;
     for (let v = 0; v < this.vertexCount; v++) {
       const row = Math.floor(v / C);
       // The two end rows are points (no area): take the normal of the neighbouring row at the same column.
@@ -897,4 +911,18 @@ export class OwlWing {
       this.normals[v * 3 + 2] = N[o + 2]! / l;
     }
   }
+}
+
+// A point on the rest body at unit height y and ring angle psi (0 = +x, pi / 2 = front, -pi / 2 = back), pushed out along the ring by `out` (unit space,
+// negative = inside). World units, rest pose (no droop), plus the ring frame's axes (used for the tail and the feet).
+export function owlRingPoint(sh: OwlShape, y: number, psi: number, out = 0): V3 {
+  const sp = new OwlSpine(sh);
+  let i = 0;
+  while (i + 1 < sp.n && sp.uy[i + 1]! <= y) i++;
+  const f = sp.frame(i, 0);
+  const a = sp.rx[i]! + out * sh.s;
+  const b = sp.rz[i]! + out * sh.s;
+  const x = a * Math.cos(psi);
+  const z = b * Math.sin(psi);
+  return [f.centre[0] + f.x[0] * x + f.z[0] * z, f.centre[1] + f.x[1] * x + f.z[1] * z, f.centre[2] + f.x[2] * x + f.z[2] * z];
 }

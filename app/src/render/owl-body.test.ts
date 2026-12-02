@@ -6,7 +6,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, owlBeakShade, headShade, lightPartTone, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
-  OWL_BEAK_84, OWL_DISC_84, OWL_NECK, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_WING, OwlWing, OWL_EYE_84, OWL_DECAL_DEFAULT, owlDecalCentre, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlDecal, OwlSpine, OwlSurface, owlBodyRange, owlDecalSpecOf, owlEggField, owlHalf,
+  OWL_BEAK_84, OWL_DISC_84, OWL_NECK, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_WING, OwlWing, owlLoftSpecOf, OWL_EYE_84, OWL_DECAL_DEFAULT, owlDecalCentre, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlDecal, OwlSpine, OwlSurface, owlBodyRange, owlDecalSpecOf, owlEggField, owlHalf,
   owlMapY, owlNeckFactor, owlNeutralHalf, owlShapeOf, owlSpineFacts, owlTuft, type OwlShape,
 } from './owl-body.ts';
 
@@ -369,26 +369,50 @@ test('polish neck: a shallow waist between head and trunk (8% radius dip, smooth
   near(s.rx[iw]! / owlNeutralHalf(s.uy[iw]!)[0], owlNeckFactor(s.uy[iw]!), 1e-12); // s = 1 here
 });
 
-test('polish beak: wider, longer and rooted clear of the face disc; its tip stands well out of the face; darkest head shade', () => {
-  assert.ok(OWL_BEAK_84.radius >= 0.13 && OWL_BEAK_84.height >= 0.33 && OWL_BEAK_84.off >= OWL_DISC_84.lift + OWL_DISC_84.base + 0.03);
+test('round 2 beak: a hooked, narrowed tube sunk into the face, running forward and curving down to a rounded tip; darkest head shade', () => {
   const m = owl();
   const s = buildScene(m, 'fresh');
   const b = part(s.parts, 'beak');
+  const tip = part(s.parts, 'beak-tip');
+  assert.equal(b.kind, 'tube');
   assert.equal(b.color, owlBeakShade(m.palettes.head.primary));
-  const tipZ = b.position[2] + Math.sin(b.rotation[0]) * b.params.height! / 2;
-  const rootZ = b.position[2] - Math.sin(b.rotation[0]) * b.params.height! / 2;
+  assert.equal(tip.color, b.color);
+  assert.ok(b.scale[0] < 0.9 && b.scale[1] === 1 && b.scale[2] === 1, 'narrowed sideways');
+  const pts = b.points!;
+  const first = pts[0]!;
+  const last = pts[pts.length - 1]!;
   const [, hz] = owlHalf(owlShapeOf({ s: OWL_SCALE }), OWL_BEAK_84.y);
-  const discFront = hz * OWL_SCALE; // the surface in front of the beak, in head-group z (the pivot is on the centre line)
-  assert.ok(tipZ - discFront > 0.25 * OWL_SCALE, `tip ${tipZ} vs face ${discFront}`);
-  assert.ok(rootZ > discFront, 'the root is outside the face disc');
-  assert.ok(b.params.height! > 0.33 * OWL_SCALE && b.params.radius! > 0.13 * OWL_SCALE);
-  assert.ok(b.rotation[0] > Math.PI / 2 && b.rotation[0] < Math.PI, 'the apex points forward and down (cone axis turned past horizontal about x)');
-  // readable against the disc: the beak shade is far darker than the disc tint
+  assert.ok(first[2] < hz * OWL_SCALE, 'the root is sunk into the face');
+  assert.ok(last[2] - hz * OWL_SCALE > 0.2 * OWL_SCALE, 'the tip stands out of the face');
+  assert.ok(last[1] < first[1] - 0.15 * OWL_SCALE, 'the bill curves down');
+  const dz = pts.map((q, i) => (i ? q[2] - pts[i - 1]![2] : 0));
+  const dy = pts.map((q, i) => (i ? q[1] - pts[i - 1]![1] : 0));
+  assert.ok(dz[1]! > Math.abs(dy[1]!) && Math.abs(dy[dy.length - 1]!) > dz[dz.length - 1]!, 'forward at the root, falling at the tip (a hook)');
+  const prof = b.radiusProfile!;
+  for (let i = 1; i < prof.length; i++) assert.ok(prof[i]!.radius <= prof[i - 1]!.radius + 1e-9, 'tapers');
+  assert.ok(prof[0]!.radius > 0.12 * OWL_SCALE && prof[prof.length - 1]!.radius < 0.05 * OWL_SCALE);
+  assert.deepEqual(tip.position, last);
   const lum = (hex: string): number => {
     const n = parseInt(hex.slice(1), 16);
     return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
   };
-  assert.ok(lum(part(s.parts, 'facial-disc-left').color) - lum(b.color) > 0.3);
+  assert.ok(lum(part(s.parts, 'facial-disc-left').color) - lum(b.color) > 0.3, 'readable against the disc');
+  assert.equal(OWL_BEAK_84.off < 0, true);
+});
+
+test('round 2 eyes: a brow (upper lid) in the head shade over each eye, under the wilted lid, never part of the eye blink', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const sc = buildScene(owl(), h);
+    for (const nm of ['left', 'right']) {
+      const brow = part(sc.parts, `brow-${nm}`);
+      const eye = part(sc.parts, `eye-${nm}`);
+      assert.equal(brow.color, h === 'fresh' ? headShade(owl().palettes.head.primary) : wiltColor(headShade(owl().palettes.head.primary)));
+      assert.equal(brow.params.bcy, undefined, 'the brow stays when the eye blinks');
+      assert.ok(brow.params.base! > eye.params.base!, 'above the eye layers');
+      if (h === 'stale') assert.ok(part(sc.parts, `lid-${nm}`).params.base! > brow.params.base! + brow.params.lift!, 'the wilted lid covers the brow');
+      assert.ok(!brow.name.startsWith('eye'));
+    }
+  }
 });
 
 test('polish face disc: a dished, layered disc (floor on the surface, raised rim, dark ruff ring under it); the eye stack sits clear of the rim', () => {
@@ -399,7 +423,7 @@ test('polish face disc: a dished, layered disc (floor on the surface, raised rim
     const disc = part(s.parts, `facial-disc-${nm}`);
     assert.equal(disc.params.dish, 1);
     assert.equal(ruff.color, headShade(m.palettes.head.primary));
-    assert.ok(ruff.params.rx! > disc.params.rx! * 1.1 && ruff.params.ry! > disc.params.ry! * 1.1, 'the ruff is wider');
+    assert.ok(ruff.params.rx! > disc.params.rx! * 1.05 && ruff.params.ry! > disc.params.ry! * 1.05, 'the ruff is wider');
     assert.ok(s.parts.indexOf(ruff) < s.parts.indexOf(disc), 'drawn under the disc');
   }
   // Heights above the true surface, measured on the mesh (unit space)
@@ -435,84 +459,85 @@ test('polish face disc: a dished, layered disc (floor on the surface, raised rim
   assert.equal(OWL_DECAL_DEFAULT.dish, 0, 'other decals (eyes, bridge) stay convex patches');
 });
 
-test('polish wings: folded wings only for limb type wings; broad, thick, tapering, growing out of the shoulder; follow the droop; appendage colour', () => {
-  const calm = buildScene(owl(), 'fresh');
-  assert.equal(owl().limbs.type === 'wings', false);
-  assert.ok(!calm.parts.some((p) => p.kind === 'wing' || /^wing-/.test(p.name)), 'no wings without the wings limb type');
-  const m = windy();
-  assert.equal(m.limbs.type, 'wings');
-  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
-    const sc = buildScene(m, h);
-    const ws = sc.parts.filter((p) => p.kind === 'wing');
-    assert.deepEqual(ws.map((p) => p.name), ['wing-0', 'wing-1']);
-    assert.ok(!sc.parts.some((p) => p.kind === 'cone' && /^wing-/.test(p.name)), 'the generic wing cones are gone');
-    for (const w of ws) {
-      assert.equal(w.color, h === 'fresh' ? m.palettes.body.accent : wiltColor(m.palettes.body.accent));
-      assert.equal(w.group, undefined, 'a body-side part, not in the head group');
-      assert.deepEqual(w.scale, part(sc.parts, 'body').scale);
+test('round 2 wings, bib, ruff, tail and feet: always built for the owl, on the spine, stepped, close to the body, grounded', () => {
+  for (const wind of [5, 90]) {
+    const m = owl({ windSpeedKmh: wind });
+    for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+      const sc = buildScene(m, h);
+      const names = sc.parts.map((p) => p.name);
+      const wings = sc.parts.filter((p) => p.kind === 'wing');
+      assert.deepEqual(wings.map((p) => p.name), ['left', 'right'].flatMap((n) => [0, 1, 2].map((t) => `wing-${n}-${t}`)));
+      assert.ok(!sc.parts.some((p) => /^(wing|sail|leg|foot)-\d+$/.test(p.name)), 'no generic limbs');
+      const acc = h === 'fresh' ? m.palettes.body.accent : wiltColor(m.palettes.body.accent);
+      assert.equal(part(sc.parts, 'wing-left-1').color, acc);
+      assert.notEqual(part(sc.parts, 'wing-left-0').color, part(sc.parts, 'wing-left-2').color, 'selective tones');
+      for (const w of wings) assert.equal(w.group, undefined);
+      for (const n of ['chest-bib', 'throat-ruff']) assert.equal(part(sc.parts, n).kind, 'loft', n);
+      assert.equal(part(sc.parts, 'throat-ruff').color, h === 'fresh' ? m.palettes.body.primary : wiltColor(m.palettes.body.primary));
+      assert.equal(names.filter((n) => n.startsWith('tail-feather-')).length, 5);
+      assert.equal(names.filter((n) => n.startsWith('toe-')).length, 6);
+      assert.deepEqual(buildScene(m, h), sc);
+      // toes rest on the ground; the tail is short, behind the body and pointing down and back
+      for (const t of sc.parts.filter((p) => p.name.startsWith('toe-'))) near(t.position[1] - t.params.radius! * t.scale[1], 0, 1e-3, 'toe on the ground');
+      const centre = part(sc.parts, 'tail-feather-2');
+      assert.ok(centre.position[2] < -0.5 && centre.params.radius! * 2 < 0.7 * OWL_SCALE);
+      assert.ok(centre.rotation[0] < 0, 'pitched down');
     }
-    assert.deepEqual(buildScene(m, h), sc);
   }
   const sh = owlShapeOf({ s: OWL_SCALE });
-  for (const side of [-1, 1]) {
-    const w = new OwlWing(sh, 1, side);
-    const P = w.positions;
-    const R = OWL_WING.rows;
-    const C = OWL_WING.cols;
-    assert.equal(w.vertexCount, R * C);
-    for (const v of P) assert.ok(Number.isFinite(v));
-    // the wing is on its own side of the body and reaches beyond the body surface by its thickness
-    let out = 0;
-    let under = 0;
-    let rowSpanMax = 0;
-    let rowSpanTop = 0;
-    let rowSpanTip = Infinity;
-    for (let r = 0; r < R; r++) {
-      let lo = Infinity;
-      let hi = -Infinity;
-      for (let c = 0; c < C; c++) {
-        const k = (r * C + c) * 3;
-        assert.ok(P[k]! * side > -0.05, 'the wing stays on its own side');
-        const d = fieldDistance(P[k]! / OWL_SCALE, P[k + 1]! / OWL_SCALE, P[k + 2]! / OWL_SCALE);
-        const inside = (P[k]! / OWL_SCALE) ** 2 / owlHalf(sh, P[k + 1]! / OWL_SCALE)[0] ** 2 + (P[k + 2]! / OWL_SCALE) ** 2 / owlHalf(sh, P[k + 1]! / OWL_SCALE)[1] ** 2 < 1;
-        out = Math.max(out, inside ? 0 : d);
-        if (inside) under = Math.max(under, d);
-        lo = Math.min(lo, P[k + 2]!);
-        hi = Math.max(hi, P[k + 2]!);
-      }
-      const span = hi - lo;
-      rowSpanMax = Math.max(rowSpanMax, span);
-      if (r === 2) rowSpanTop = span;
-      if (r === R - 3) rowSpanTip = span;
-    }
-    assert.ok(out > 0.15, `thick: stands ${out} proud of the body`);
-    assert.ok(under < 0.02, `the edge is only ${under} under the surface (grows out of it)`);
-    assert.ok(rowSpanTop > 2 * rowSpanTip, 'tapers from the shoulder to the tip');
-    assert.ok(rowSpanMax > 0.8, `broad: ${rowSpanMax} front to back`);
-    // shoulder under the neck waist, tip low and behind
-    const top = [0, 1, 2].map((a) => P[(1 * C + (C >> 1)) * 3 + a]!);
-    const tip = [0, 1, 2].map((a) => P[((R - 2) * C + (C >> 1)) * 3 + a]!);
-    assert.ok(top[1]! > 1.0 * OWL_SCALE && top[1]! < OWL_NECK.y * OWL_SCALE, 'the shoulder is just below the waist');
-    assert.ok(tip[1]! < 0.55 * OWL_SCALE && tip[2]! < top[2]! - 0.3, 'the tip is low and swept back');
-    // outward-facing normals
-    let bad = 0;
-    for (let v = 0; v < w.vertexCount; v++) {
-      const n = [w.normals[v * 3]!, w.normals[v * 3 + 1]!, w.normals[v * 3 + 2]!];
-      assert.ok(Math.abs(Math.hypot(...(n as [number, number, number])) - 1) < 1e-5);
-      const x = P[v * 3]!;
-      const z = P[v * 3 + 2]!;
-      if (Math.hypot(x, z) > 0.2 && n[0]! * x + n[2]! * z < -0.02) bad++;
-    }
-    assert.ok(bad <= 2 * C, `${bad} vertices with inward normals`);
-    // follows the droop and returns to rest exactly; buffers are rewritten in place
-    const rest = Float32Array.from(P);
-    w.update(0.25);
-    assert.equal(w.positions, P);
-    assert.ok(P.some((v, k) => Math.abs(v - rest[k]!) > 1e-3));
-    w.update(0);
-    assert.deepEqual(Array.from(P), Array.from(rest));
+  const sc = buildScene(owl({ windSpeedKmh: 90 }), 'fresh');
+  // stepped tiers: each is shorter and narrower than the one under it and rests on it (its edge is lifted)
+  const spec = (n: string) => owlLoftSpecOf(part(sc.parts, n).params);
+  for (const side of ['left', 'right']) {
+    const [a, b, c] = [0, 1, 2].map((t) => spec(`wing-${side}-${t}`));
+    assert.ok(a!.bottom < b!.bottom && b!.bottom < c!.bottom, 'lower edges step up');
+    assert.ok(a!.half > b!.half && b!.half > c!.half, 'narrower toward the shoulder');
+    assert.ok(a!.lift < b!.lift && b!.lift < c!.lift);
+    assert.ok(c!.lift + c!.thick < 0.2, 'the folded wing stays close to the body');
   }
-  // weather: wings follow the belly width
+  for (const side of [-1, 1]) {
+    for (const t of [0, 1, 2]) {
+      const w = new OwlWing(sh, 1, side, spec(`wing-${side < 0 ? 'left' : 'right'}-${t}`));
+      const P = w.positions;
+      for (const v of P) assert.ok(Number.isFinite(v));
+      const R = w.spec.rows;
+      const C = w.spec.cols;
+      let proud = 0;
+      let rowSpanMax = 0;
+      let rowSpanTop = 0;
+      let rowSpanTip = Infinity;
+      for (let r = 0; r < R; r++) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let c = 0; c < C; c++) {
+          const k = (r * C + c) * 3;
+          assert.ok(P[k]! * side > -0.1, 'on its own side');
+          proud = Math.max(proud, fieldDistance(P[k]! / OWL_SCALE, P[k + 1]! / OWL_SCALE, P[k + 2]! / OWL_SCALE));
+          lo = Math.min(lo, P[k + 2]!);
+          hi = Math.max(hi, P[k + 2]!);
+        }
+        rowSpanMax = Math.max(rowSpanMax, hi - lo);
+        if (r === 2) rowSpanTop = hi - lo;
+        if (r === R - 3) rowSpanTip = hi - lo;
+      }
+      assert.ok(proud < 0.2 && proud > 0.03, `tier ${t} stands ${proud} off the body`);
+      assert.ok(rowSpanTop > rowSpanTip, 'tapers toward the tip');
+      if (t === 0) assert.ok(rowSpanMax > 0.7, 'the base sheet is broad');
+      let bad = 0;
+      for (let v = 0; v < w.vertexCount; v++) {
+        assert.ok(Math.abs(Math.hypot(w.normals[v * 3]!, w.normals[v * 3 + 1]!, w.normals[v * 3 + 2]!) - 1) < 1e-5);
+        if (w.normals[v * 3]! * P[v * 3]! + w.normals[v * 3 + 2]! * P[v * 3 + 2]! < -0.02 && Math.hypot(P[v * 3]!, P[v * 3 + 2]!) > 0.2) bad++;
+      }
+      assert.ok(bad <= 2 * C, `${bad} inward normals`);
+      const rest = Float32Array.from(P);
+      w.update(0.25);
+      assert.equal(w.positions, P);
+      assert.ok(P.some((v, k) => Math.abs(v - rest[k]!) > 1e-4));
+      w.update(0);
+      assert.deepEqual(Array.from(P), Array.from(rest));
+    }
+  }
+  // weather: the lofts follow the belly width
   const fat = new OwlWing({ ...sh, fullness: 1.2 }, 1, 1);
   const thin = new OwlWing({ ...sh, fullness: 0.9 }, 1, 1);
   assert.ok(Math.max(...Array.from(fat.positions).filter((_, k) => k % 3 === 0)) > Math.max(...Array.from(thin.positions).filter((_, k) => k % 3 === 0)));
@@ -521,6 +546,6 @@ test('polish wings: folded wings only for limb type wings; broad, thick, taperin
 test('polish scope: other species are untouched (no owl kinds, no waist, same parts as the koala stack)', () => {
   for (const [fam, genus] of [['Mammalia', 'Phascolarctos'], ['Syngnathidae', 'Hippocampus'], ['Octopodidae', 'Octopus'], ['Aves', 'Corvus'], ['Mammalia', 'Ursus']] as const) {
     const kinds = new Set(buildScene({ ...windy(), headFamily: fam, genus }, 'fresh').parts.map((p) => p.kind));
-    assert.ok(!kinds.has('surface') && !kinds.has('decal') && !kinds.has('wing'), genus);
+    assert.ok(!kinds.has('surface') && !kinds.has('decal') && !kinds.has('wing') && !kinds.has('loft'), genus);
   }
 });

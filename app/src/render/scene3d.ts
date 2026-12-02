@@ -6,7 +6,7 @@ import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
 import {
   OWL_BEAK_84, OWL_DECAL_DEFAULT, OWL_FRAMING_TIP, OWL_DISC_84, OWL_EYE_84, OWL_ROLL_TO, OWL_ROLL_Y, OWL_SCALE, OWL_TUFT_FLAT, OWL_WEATHER_RESPONSE, OWL_YB,
-  owlDecalCentre, owlFront, owlHalf, owlMapY, owlRollWeight, owlShapeParams, owlSpineFacts, owlTuft, owlWorld,
+  owlDecalCentre, owlFront, owlHalf, owlLoftParams, owlMapY, owlRingPoint, owlRollWeight, owlShapeParams, owlSpineFacts, owlTuft, owlWorld,
   type OwlDecalSpec, type OwlShape,
 } from './owl-body.ts';
 
@@ -18,9 +18,9 @@ export type Vec3 = [number, number, number];
 
 export interface ScenePart {
   // 'surface' (owl only): one continuous swept body, described by params (owl-body.ts: scale, posture height, weather fullness, wilt width, lean); the renderer
-  // tessellates it. 'decal' (owl only): a felt patch that follows the surface, described by params (owl-body.ts OwlDecalSpec). 'wing' (owl only): a folded
-  // wing lofted on the owl spine, described by the shape params and its side.
-  kind: 'sphere' | 'torus' | 'cylinder' | 'cone' | 'tube' | 'ring' | 'sweep' | 'mesh' | 'surface' | 'decal' | 'wing';
+  // tessellates it. 'decal' (owl only): a felt patch that follows the surface, described by params (owl-body.ts OwlDecalSpec). 'wing' and 'loft' (owl only): a
+  // folded wing tier, the chest bib and the throat ruff, lofted on the owl spine and described by the shape params, a side and an OwlLoftSpec.
+  kind: 'sphere' | 'torus' | 'cylinder' | 'cone' | 'tube' | 'ring' | 'sweep' | 'mesh' | 'surface' | 'decal' | 'wing' | 'loft';
   name: string;
   // World position, or relative to headGroup.pivot when group === 'head'.
   position: Vec3;
@@ -1692,7 +1692,7 @@ function owlBellyScale(sh: OwlShape): Vec3 {
   return v3(sh.s * hx, (owlMapY(sh, 1.24 + 1.22) - owlMapY(sh, 1.24 - 1.22)) / 2, sh.s * hz);
 }
 
-function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], head: CreatureModel['palettes']['head'], sh: OwlShape, k: number, wilted: boolean, close: number, droopDeg: number, wings: boolean): void {
+function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureModel['palettes']['body'], head: CreatureModel['palettes']['head'], sh: OwlShape, k: number, wilted: boolean, close: number, droopDeg: number): void {
   const head3 = { group: 'head' as const };
   const pivotY = owlMapY(sh, OWL_YB);
   const toHead = (p: readonly number[]): Vec3 => {
@@ -1710,11 +1710,63 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
   // their meaning; the surface data are in units of 1 / k and the renderer tessellates it (owl-body.ts).
   add({ kind: 'surface', name: 'body', position: Z0, scale: v3(k, k, k), rotation: Z0, color: col(body.primary), params: owlShapeParams(sh) });
 
-  // Folded wings (limb type 'wings' only, in the appendage colour): body-side parts on the same spine, so they bend with the body and are not in the head group.
-  if (wings) {
-    for (const side of [-1, 1]) {
-      add({ kind: 'wing', name: `wing-${side < 0 ? 0 : 1}`, position: Z0, scale: v3(k, k, k), rotation: Z0, color: col(body.accent), params: { ...owlShapeParams(sh), side } });
-    }
+  // Folded wings: three stepped feather groups per side (long base sheet, flight group, shoulder coverts), each shorter and narrower than the one under it, so the
+  // lower edges step like layered feathers. Body-side parts on the same spine (not in the head group), in the appendage colour with two selective tones.
+  const wingTone = [col(headShade(body.accent)), col(body.accent), col(lightPartTone(body.accent))];
+  const WING_TIERS = [
+    { top: 1.26, bottom: 0.3, half: 0.88, axis0: -0.3, axis1: -1.1, thick: 0.055, lift: 0, round: 0.62 },
+    { top: 1.22, bottom: 0.56, half: 0.74, axis0: -0.3, axis1: -0.9, thick: 0.045, lift: 0.035, round: 0.4 },
+    { top: 1.27, bottom: 0.84, half: 0.62, axis0: -0.25, axis1: -0.65, thick: 0.045, lift: 0.07, round: 0.32 },
+  ] as const;
+  for (const side of [-1, 1]) {
+    WING_TIERS.forEach((tier, n) => {
+      add({
+        kind: 'wing', name: `wing-${side < 0 ? 'left' : 'right'}-${n}`, position: Z0, scale: v3(k, k, k), rotation: Z0, color: wingTone[n]!,
+        params: { ...owlShapeParams(sh), side, ...owlLoftParams(tier) },
+      });
+    });
+  }
+  // Chest bib (a soft light patch on the breast, the body tone) and shoulder ruff (a soft roll of body feathers just under the neck waist): two separate volumes
+  // meeting at a feathered shoulder contour instead of one cylinder.
+  add({
+    kind: 'loft', name: 'chest-bib', position: Z0, scale: v3(k, k, k), rotation: Z0, color: col(lightPartTone(body.primary)),
+    params: { ...owlShapeParams(sh), side: 1, ...owlLoftParams({ top: 1.04, bottom: 0.52, half: 0.5, axis0: Math.PI / 2, axis1: Math.PI / 2, thick: 0.025, lens: 1, sink: 0.01, rows: 14, cols: 15 }) },
+  });
+  add({
+    kind: 'loft', name: 'throat-ruff', position: Z0, scale: v3(k, k, k), rotation: Z0, color: col(body.primary),
+    params: { ...owlShapeParams(sh), side: 1, ...owlLoftParams({ top: 1.38, bottom: 1.1, half: 1.15, axis0: Math.PI / 2, axis1: Math.PI / 2, thick: 0.06, lens: 1, sink: 0.01, rows: 12, cols: 21 }) },
+  });
+
+  // Tail fan: five flat feathers peeking out of the lower back, fanned about 25 degrees apart and pointing back and down, the middle one longest.
+  const tailRoot = owlRingPoint(sh, 0.5, -Math.PI / 2, -0.16);
+  [-2, -1, 0, 1, 2].forEach((f, i) => {
+    const len = [0.4, 0.46, 0.5, 0.46, 0.4][i]! * sh.s;
+    const yaw = f * 0.25;
+    const pitch = -0.3;
+    // the long axis is local z; Rx(pitch) Ry(yaw) turns -z to (sin(yaw) cos(pitch)..., down, back)
+    const dir: Vec3 = v3(-Math.sin(yaw), Math.sin(pitch) * Math.cos(yaw), -Math.cos(pitch) * Math.cos(yaw));
+    add({
+      kind: 'sphere', name: `tail-feather-${i}`, position: v3(tailRoot[0] + dir[0] * len * 0.5, tailRoot[1] + dir[1] * len * 0.5, tailRoot[2] + dir[2] * len * 0.5),
+      scale: v3(0.3 * sh.s / len, 0.09 * sh.s / len, 1), rotation: v3(pitch, yaw, 0), color: col(i === 2 ? body.accent : headShade(body.accent)), params: { radius: r4(len * 0.5) },
+    });
+  });
+
+  // Feet: a short feathered leg under the belly and three toes on the ground on each side; the toes fan forward and rest on y = 0.
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const lx = 0.4 * sh.s;
+    add({
+      kind: 'sphere', name: `thigh-${nm}`, position: v3(side * lx, 0.2 * sh.s, 0.46 * sh.s), scale: v3(0.17, 0.3, 0.19), rotation: Z0, color: col(body.secondary), params: { radius: r4(0.8 * sh.s) },
+    });
+    [-1, 0, 1].forEach((t, j) => {
+      const half = (t === 0 ? 0.16 : 0.13) * sh.s; // half length
+      const yaw = t * 0.32;
+      add({
+        kind: 'sphere', name: `toe-${nm}-${j}`,
+        position: v3(side * lx + t * 0.06 * sh.s + Math.sin(yaw) * half, 0.055 * sh.s, 0.54 * sh.s + Math.cos(yaw) * half), scale: v3((0.06 * sh.s) / half, (0.055 * sh.s) / half, 1),
+        rotation: v3(0, yaw, 0), color: col(body.secondary), params: { radius: r4(half) },
+      });
+    });
   }
 
   const decal = (name: string, color: string, uy: number, spec: Partial<OwlDecalSpec> & { cx: number; cy: number }, extra: Record<string, number> = {}): void => {
@@ -1753,6 +1805,8 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
     layer(`eye-pupil-${nm}`, col(EYE_COLOR), E.irisR, 0.04 + up, 0.003, [0, wilted ? gaze : 0]);
     layer(`eye-highlight-${nm}`, EYE_HIGHLIGHT_COLOR, E.pupilR * 0.42, 0.0445 + up, 0.002, [E.irisR * 0.28, wilted ? -0.35 * E.irisR : E.irisR * 0.3], 3, 16);
     layer(`eye-highlight-small-${nm}`, EYE_HIGHLIGHT_COLOR, E.pupilR * 0.2, 0.0445 + up, 0.002, [-E.irisR * 0.22, wilted ? -0.5 * E.irisR : -E.irisR * 0.28], 2, 12);
+    // Upper lid / brow: a soft crescent in the head shade over the top of the eye (below the wilted lid), so the eye reads as set under a lid.
+    decal(`brow-${nm}`, shade, E.y, { ...at, cy: E.y + E.r * 0.92 * wy, rx: E.r * 1.22, ry: E.r * 0.3 * wy, rot: -side * 0.12, base: 0.044 + up, lift: 0.003, rings: 3, segs: 24 });
     if (wilted) {
       // The lid's lower edge is `close` of the squashed eye height below its top; its upper edge clears the dark ring.
       const eyeHy = E.r * wy;
@@ -1789,17 +1843,35 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
     });
   }
 
-  // Beak: a larger cone on the centre line below the eyes, rooted clear of the face disc and pointing forward and down, in the darkest head shade.
+  // Beak: a hooked bill, a laterally narrowed tube whose root is sunk into the face; it runs forward along the surface normal and curves down to a rounded tip.
+  // Darkest head shade.
   const B = OWL_BEAK_84;
   const front = owlFront(sh, B.x, B.y);
-  const root = toHead([front.p[0] + front.n[0] * B.off, front.p[1] + front.n[1] * B.off + B.up, front.p[2] + front.n[2] * B.off]);
-  const dl = Math.hypot(...B.dir);
-  const dir = [B.dir[0] / dl, B.dir[1] / dl, B.dir[2] / dl] as const;
-  const h = B.height * OWL_SCALE;
+  const fwd = front.n;
+  const dn0: Vec3 = v3(0, -1, 0);
+  const dd = dn0[1] * fwd[1];
+  const dnv: Vec3 = v3(-fwd[0] * dd, -1 - fwd[1] * dd, -fwd[2] * dd);
+  const dnl = Math.hypot(...dnv) || 1;
+  const down = [dnv[0] / dnl, dnv[1] / dnl, dnv[2] / dnl] as const;
+  const N = 9;
+  const bp: Vec3[] = [];
+  const br: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const f = B.length * 0.95 * Math.sin(t * 1.25);
+    const d = B.length * B.drop * t * t;
+    bp.push(toHead([front.p[0] + fwd[0] * (B.off + f) + down[0] * d, front.p[1] + fwd[1] * (B.off + f) + down[1] * d, front.p[2] + fwd[2] * (B.off + f) + down[2] * d]));
+    br.push((B.radius * Math.pow(1 - t, 0.75) * 0.92 + 0.03) * OWL_SCALE);
+  }
+  const barc: number[] = [0];
+  for (let i = 1; i < bp.length; i++) barc.push(barc[i - 1]! + Math.hypot(bp[i]![0] - bp[i - 1]![0], bp[i]![1] - bp[i - 1]![1], bp[i]![2] - bp[i - 1]![2]));
+  const beakColor = col(owlBeakShade(head.primary));
+  const beakScale = v3(B.narrow, 1, 1);
   add({
-    kind: 'cone', name: 'beak', position: v3(root[0] + (dir[0] * h) / 2, root[1] + (dir[1] * h) / 2, root[2] + (dir[2] * h) / 2), scale: ONE,
-    rotation: v3(Math.atan2(dir[2], dir[1]), 0, 0), color: col(owlBeakShade(head.primary)), params: { radius: r4(B.radius * OWL_SCALE), height: r4(h), ...roll(B.y) }, ...head3,
+    kind: 'tube', name: 'beak', position: Z0, scale: beakScale, rotation: Z0, color: beakColor,
+    params: { radiusStart: r4(br[0]!), radius: r4(br[N]!), ...roll(B.y) }, points: bp, radiusProfile: barc.map((a, i) => ({ t: r4(a / barc[N]!), radius: r4(br[i]!) })), ...head3,
   });
+  add({ kind: 'sphere', name: 'beak-tip', position: bp[N]!, scale: beakScale, rotation: Z0, color: beakColor, params: { radius: r4(br[N]!), ...roll(B.y) }, ...head3 });
 }
 
 // ---- Raven (Corvus) head, throat hackles and folded wings, rebuilt (L59, design v2.21) ----
@@ -2303,8 +2375,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     buildKoalaHead(add, col, body, head, { bodyHeight: H, midScale: sx / sy, pivot, pivotFresh: layout(model, false).pivotY + (Math.cos(tiltZ) - 1) * sy, widen: bs[0] }, wilted, close);
   } else if (owlShape !== null) {
     // v2.32: Bubo is one continuous surface (body and head, no neck) from the #84 field; the head group origin is the ring at OWL_YB on the bent spine.
-    // The folded wings replace the generic wing cones (limb type 'wings'); every other limb type is built by the shared code below.
-    buildOwl(add, col, body, head, owlShape, bodyScale[0], wilted, close, droopDeg, model.limbs.type === 'wings');
+    // The owl has its own folded wings, tail fan and feet (every limb type): the generic limbs below are skipped for it.
+    buildOwl(add, col, body, head, owlShape, bodyScale[0], wilted, close, droopDeg);
     const facts = owlSpineFacts(owlShape, tilt);
     pivot[0] = r4(facts.pivot[0]);
     pivot[1] = r4(facts.pivot[1]);
@@ -2427,8 +2499,8 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
 
   // Limbs at body base (legs) or sides (sails, wings).
   const l = model.limbs;
-  if (owlShape !== null && l.type === 'wings') {
-    // (The owl's folded wings are built with its body.)
+  if (owlShape !== null) {
+    // (The owl's folded wings, tail and feet are built with its body.)
   } else if (l.type === 'sails' || l.type === 'wings') {
     const c = Math.max(2, l.sailCount > 0 ? l.sailCount : l.count);
     const reach = l.type === 'wings' ? 0.8 : 0.65;

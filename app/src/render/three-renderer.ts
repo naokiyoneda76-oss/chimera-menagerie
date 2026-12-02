@@ -42,7 +42,7 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
-import { OwlDecal, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlShapeOf } from './owl-body.ts';
+import { OwlDecal, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
 import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
@@ -141,7 +141,11 @@ const owlSource = new WeakMap<BufferGeometry, OwlSource>();
 function owlGeometry(part: ScenePart): BufferGeometry {
   const shape = owlShapeOf(part.params);
   const src: OwlSource =
-    part.kind === 'surface' ? new OwlSurface(shape, part.scale[0]) : part.kind === 'wing' ? new OwlWing(shape, part.scale[0], part.params.side ?? 1) : new OwlDecal(shape, owlDecalSpecOf(part.params));
+    part.kind === 'surface'
+      ? new OwlSurface(shape, part.scale[0])
+      : part.kind === 'wing' || part.kind === 'loft'
+        ? new OwlWing(shape, part.scale[0], part.params.side ?? 1, owlLoftSpecOf(part.params))
+        : new OwlDecal(shape, owlDecalSpecOf(part.params));
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(src.positions, 3));
   g.setAttribute('normal', new BufferAttribute(src.normals, 3));
@@ -157,6 +161,7 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'surface':
     case 'decal':
     case 'wing':
+    case 'loft':
       return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
