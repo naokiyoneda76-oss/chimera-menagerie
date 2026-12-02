@@ -31,7 +31,10 @@ import {
   WebGLRenderer,
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
-import { buildScene, type ScenePart } from './scene3d.ts';
+import {
+  advanceMotionTime, buildScene, clampMotion, deformSeahorseSpine, motionRates, seahorseIdle, spineMotionOf,
+  type MotionRates, type ScenePart, type SpineMotion,
+} from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
@@ -41,6 +44,8 @@ import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './st
 export interface ThreeCreature {
   dispose(): void;
   redraw(): void; // L64: render the current scene once (used right before a PNG capture)
+  // Idle motion rates of this mount (continuous seahorse spine only; a no-op value for other species). The phase is kept across a change.
+  setMotion(next: Partial<MotionRates>): MotionRates;
   canvas: HTMLCanvasElement;
 }
 
@@ -214,6 +219,10 @@ function buildCreature(
   const eyeMeshes: { mesh: Mesh; scaleY: number }[] = []; // L70: blinked by the tap reaction
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
+  // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
+  let spineMesh: Mesh | null = null;
+  let spineMotion: SpineMotion | null = null;
+  let spineRest: Float32Array | null = null;
   for (const part of description.parts) {
     const geometry = geometryFor(part);
     const isEye = part.name.startsWith('eye');
@@ -239,8 +248,15 @@ function buildCreature(
     (part.group === 'head' ? headGroup : group).add(mesh);
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1] });
     if (part.name === 'body') {
-      bodyMesh = mesh;
-      bodyScale = [...part.scale];
+      const spine = spineMotionOf(part, description.headGroup.pivot);
+      if (spine !== null) {
+        spineMesh = mesh;
+        spineMotion = spine;
+        spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
+      } else {
+        bodyMesh = mesh;
+        bodyScale = [...part.scale];
+      }
     }
   }
 
@@ -261,6 +277,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
+  let contactMesh: Mesh | null = null;
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -274,6 +291,7 @@ function buildCreature(
     contact.position.y = 0.003 * unit;
     contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
     scene.add(contact);
+    contactMesh = contact;
   }
 
   const L = description.lighting;
@@ -345,11 +363,35 @@ function buildCreature(
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
+  // Idle motion of the continuous seahorse spine, composed with the tap reaction (never added on top of it). Rates: Fresh 1 / 1, Wilted 0.55 / 0.35.
+  // Time is local to this mount and advances only while a frame runs; setMotion changes the rates without resetting the phase.
+  let motion: MotionRates = clampMotion(motionRates(description.wilted), { speed: 1, amplitude: 1 }, reduced ? 0 : 2);
+  let motionTime = 0;
+  let motionLast: number | null = null;
+  const contactBase = contactMesh === null ? null : { x: (contactMesh as Mesh).scale.x, y: (contactMesh as Mesh).scale.y };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
-    group.position.y = pose.hop;
+    const sm = spineMotion;
+    const idle = sm === null ? null : seahorseIdle(motionTime, motion.amplitude, sm.unit);
+    // Every value below is absolute: hop + float, the head lift, and the blink on top of the tap blink.
+    group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
-    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY;
+    if (idle !== null) {
+      group.rotation.set(idle.rotX, 0, idle.rotZ);
+      group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
+      if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+    }
+    for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink);
+    if (sm !== null && spineMesh !== null && spineRest !== null) {
+      // Tail sway and the L70 head lift rebuilt from the cached rest vertices, so raycasts follow the real surface.
+      const mesh = spineMesh as Mesh;
+      const attr = mesh.geometry.getAttribute('position');
+      deformSeahorseSpine(spineRest, attr.array as unknown as Record<number, number>, sm, motionTime, motion.amplitude, pose.headLift);
+      attr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingSphere();
+      mesh.geometry.computeBoundingBox();
+    }
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
     tapRippleMaterial.opacity = pose.rippleOpacity;
@@ -359,6 +401,8 @@ function buildCreature(
     frame = 0;
     if (disposed) return;
     const t = ms / 1000;
+    if (motionLast !== null) motionTime = advanceMotionTime(motionTime, (ms - motionLast) / 1000, motion.speed);
+    motionLast = ms;
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
@@ -435,6 +479,10 @@ function buildCreature(
   return {
     redraw: draw,
     canvas,
+    setMotion(next: Partial<MotionRates>): MotionRates {
+      motion = clampMotion(next, motion, reduced ? 0 : 2);
+      return { ...motion };
+    },
     dispose(): void {
       if (disposed) return;
       disposed = true;

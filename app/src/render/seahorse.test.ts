@@ -1,0 +1,648 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { CITIES } from '../data/cities.ts';
+import { generateCreature } from '../creature/generate.ts';
+import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
+import {
+  SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_RENDER_ARC_DIVISIONS, seahorseFromSource, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
+  advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
+  spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
+} from './scene3d.ts';
+import type { ScenePart, Vec3 } from './scene3d.ts';
+
+// The seahorse is ONE continuous swept tube (design v2.32). These tests pin that spine: continuity, weather radii, posture lean, the single
+// droop bend, anchored accessories and the presentation motion helpers. The renderer (three) is not importable in node: its wiring is checked
+// on the source text, and the motion math it calls is tested here as pure functions.
+
+const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
+const T = '2025-01-01T00:00:00Z';
+const slices: FeedSlices = {
+  weather: { values: { temperatureC: 20, humidityPct: 60, weatherCode: 61, windSpeedKmh: 15, windDirectionDeg: 90, precipitationMm: 1, observedAtUtc: T }, source: 'live', referenceTimeUtc: T },
+  seismic: { values: { eventCount: 8, maxMagnitude: 5.6, anyTsunami: true, generatedAtUtc: T }, source: 'live', referenceTimeUtc: T },
+  species: {
+    values: { scientificName: 'Hippocampus kuda Bleeker, 1852', canonicalName: 'Hippocampus kuda', usageKey: 1, matchType: 'EXACT', klass: 'Actinopterygii', family: 'Syngnathidae', phylum: 'Chordata', genus: 'Hippocampus', resolvedAtUtc: T },
+    source: 'live',
+    referenceTimeUtc: T,
+  },
+};
+const base = (): CreatureModel => generateCreature(slices, tokyo);
+const SEA = (health: HealthState = 'fresh', o: Partial<CreatureModel> = {}): ReturnType<typeof buildScene> =>
+  buildScene({ ...base(), bulk: 1, posture: 'neutral', postureTiltDeg: 0, headFamily: 'Syngnathidae', aura: null, ...o }, health);
+const part = (parts: ScenePart[], name: string): ScenePart => {
+  const p = parts.find((x) => x.name === name);
+  assert.ok(p, `missing part ${name}`);
+  return p;
+};
+const rad = (d: number): number => (d * Math.PI) / 180;
+const deg = (r: number): number => (r * 180) / Math.PI;
+const near = (a: number, b: number, tol: number, msg = ''): void => assert.ok(Math.abs(a - b) <= tol, `${msg} ${a} vs ${b} (tol ${tol})`);
+const sub = (a: readonly number[], b: readonly number[]): Vec3 => [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!];
+const len = (a: readonly number[]): number => Math.hypot(a[0]!, a[1]!, a[2]!);
+const unitOf = (s: ReturnType<typeof buildScene>): number => part(s.parts, 'body').params.spineUnit!;
+const PER = SEAHORSE_SPINE_SEGMENTS / (SEAHORSE_SPINE.length - 1); // dense samples per control interval used by these tests (8)
+// ---- independent evaluators (written here, not imported): three.js CatmullRomCurve3 'centripetal', three's arc-length map, and the PCHIP
+// radius of the fresh-seahorse source. Used both for the #83 reference and to evaluate the description the way the renderer reads it.
+function crEval(P: readonly Vec3[], t: number): Vec3 {
+  const l = P.length;
+  const q = (l - 1) * t;
+  let i = Math.floor(q);
+  let w = q - i;
+  if (w === 0 && i === l - 1) { i = l - 2; w = 1; }
+  const p1 = P[i]!, p2 = P[i + 1]!;
+  const p0: Vec3 = i === 0 ? [2 * p1[0] - p2[0], 2 * p1[1] - p2[1], 2 * p1[2] - p2[2]] : P[i - 1]!;
+  const p3: Vec3 = i + 2 < l ? P[i + 2]! : [2 * p2[0] - p1[0], 2 * p2[1] - p1[1], 2 * p2[2] - p1[2]];
+  const dd = (a: Vec3, b: Vec3): number => Math.pow((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2, 0.25);
+  let dt0 = dd(p0, p1), dt1 = dd(p1, p2), dt2 = dd(p2, p3);
+  if (dt1 < 1e-4) dt1 = 1;
+  if (dt0 < 1e-4) dt0 = dt1;
+  if (dt2 < 1e-4) dt2 = dt1;
+  const o: Vec3 = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const x0 = p0[k]!, x1 = p1[k]!, x2 = p2[k]!, x3 = p3[k]!;
+    const t1 = ((x1 - x0) / dt0 - (x2 - x0) / (dt0 + dt1) + (x2 - x1) / dt1) * dt1;
+    const t2 = ((x2 - x1) / dt1 - (x3 - x1) / (dt1 + dt2) + (x3 - x2) / dt2) * dt1;
+    o[k] = (2 * x1 - 2 * x2 + t1 + t2) * w ** 3 + (-3 * x1 + 3 * x2 - 2 * t1 - t2) * w * w + t1 * w + x1;
+  }
+  return o;
+}
+function arcMap(P: readonly Vec3[], div: number): { total: number; u2t: (u: number) => number; t2u: (t: number) => number } {
+  const L = [0];
+  let prev = crEval(P, 0);
+  for (let i = 1; i <= div; i++) { const c = crEval(P, i / div); L.push(L[i - 1]! + len(sub(c, prev))); prev = c; }
+  const total = L[div]!;
+  const u2t = (u: number): number => {
+    const target = u * total;
+    let i = 0;
+    while (i < div - 1 && L[i + 1]! <= target) i++;
+    return (i + Math.max(0, Math.min(1, (target - L[i]!) / (L[i + 1]! - L[i]! || 1)))) / div;
+  };
+  const t2u = (t: number): number => { const x = t * div; const i = Math.min(div - 1, Math.floor(x)); return (L[i]! + (L[i + 1]! - L[i]!) * (x - i)) / total; };
+  return { total, u2t, t2u };
+}
+function pchip(xs: number[], ys: number[]): (x: number) => number {
+  const n = xs.length, h: number[] = [], d: number[] = [];
+  for (let i = 0; i < n - 1; i++) { h[i] = xs[i + 1]! - xs[i]!; d[i] = (ys[i + 1]! - ys[i]!) / h[i]!; }
+  const edge = (h0: number, h1: number, d0: number, d1: number): number => {
+    let v = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+    if (Math.sign(v) !== Math.sign(d0)) v = 0;
+    else if (Math.sign(d0) !== Math.sign(d1) && Math.abs(v) > 3 * Math.abs(d0)) v = 3 * d0;
+    return v;
+  };
+  const m = new Array<number>(n).fill(0);
+  m[0] = edge(h[0]!, h[1]!, d[0]!, d[1]!);
+  m[n - 1] = edge(h[n - 2]!, h[n - 3]!, d[n - 2]!, d[n - 3]!);
+  for (let i = 1; i < n - 1; i++) { if (d[i - 1]! * d[i]! > 0) { const w1 = 2 * h[i]! + h[i - 1]!, w2 = h[i]! + 2 * h[i - 1]!; m[i] = (w1 + w2) / (w1 / d[i - 1]! + w2 / d[i]!); } }
+  return (x: number): number => {
+    let k = 0;
+    while (k < n - 2 && x > xs[k + 1]!) k++;
+    const t = Math.max(0, Math.min(1, (x - xs[k]!) / h[k]!)), t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[k]! + (t3 - 2 * t2 + t) * h[k]! * m[k]! + (-2 * t3 + 3 * t2) * ys[k + 1]! + (t3 - t2) * h[k]! * m[k + 1]!;
+  };
+}
+const profileAt = (prof: readonly { t: number; radius: number }[], f: number): number => {
+  if (f <= prof[0]!.t) return prof[0]!.radius;
+  for (let i = 1; i < prof.length; i++) if (f <= prof[i]!.t) return prof[i - 1]!.radius + ((prof[i]!.radius - prof[i - 1]!.radius) * (f - prof[i - 1]!.t)) / (prof[i]!.t - prof[i - 1]!.t || 1);
+  return prof[prof.length - 1]!.radius;
+};
+// The description's body tube as the renderer reads it, in world units: centre = CatmullRomCurve3(points) at curve parameter t, radius =
+// the radiusProfile at the renderer's (200 division) arc fraction of t, both times the uniform mesh factor.
+const descSpine = (s: ReturnType<typeof buildScene>): { at: (t: number) => { p: Vec3; r: number }; total: number } => {
+  const b = part(s.parts, 'body');
+  const k = b.scale[0];
+  const pts = (b.points as Vec3[]).map((p): Vec3 => [p[0] * k, p[1] * k, p[2] * k]);
+  const map = arcMap(pts, 200);
+  return { at: (t) => ({ p: crEval(pts, t), r: profileAt(b.radiusProfile!, map.t2u(t)) * k }), total: map.total };
+};
+// Dense samples at uniform curve parameter (8 per control interval), so sample index / 8 is the source knot index.
+const rings = (s: ReturnType<typeof buildScene>): { p: Vec3; r: number }[] => {
+  const d = descSpine(s);
+  return Array.from({ length: SEAHORSE_SPINE_SEGMENTS + 1 }, (_, j) => d.at(j / SEAHORSE_SPINE_SEGMENTS));
+};
+const ringAt = (s: ReturnType<typeof buildScene>, index: number): { p: Vec3; r: number } => descSpine(s).at(index / (SEAHORSE_SPINE.length - 1));
+const tangentAt = (s: ReturnType<typeof buildScene>, index: number): Vec3 => {
+  const d = descSpine(s);
+  const e = 0.25 / (SEAHORSE_SPINE.length - 1);
+  return sub(d.at(Math.min(1, index / (SEAHORSE_SPINE.length - 1) + e)).p, d.at(Math.max(0, index / (SEAHORSE_SPINE.length - 1) - e)).p);
+};
+// Pitch (down, about x) of the spine tangent in the y-z plane.
+const pitchAt = (s: ReturnType<typeof buildScene>, index: number): number => {
+  const t = tangentAt(s, index);
+  return Math.atan2(-t[1], t[2]);
+};
+const world = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 =>
+  p.group === 'head' ? [s.headGroup.pivot[0] + p.position[0], s.headGroup.pivot[1] + p.position[1], s.headGroup.pivot[2] + p.position[2]] : p.position;
+// Signed distance from a point to the nearest swept sphere of the body tube (about the skin distance).
+const skinGap = (s: ReturnType<typeof buildScene>, w: readonly number[]): number => Math.min(...rings(s).map((q) => len(sub(w, q.p)) - q.r));
+
+test('seahorse body is ONE continuous variable-radius tube named body: uniform mesh factor, aligned profile, no separate neck, tail, head or snout parts', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const tubes = s.parts.filter((p) => p.kind === 'tube' && p.params.spineUnit !== undefined);
+    assert.equal(tubes.length, 1);
+    const b = tubes[0]!;
+    assert.equal(b.name, 'body');
+    assert.equal(b.group, undefined, 'the spine is in the world group');
+    assert.deepEqual(b.position, [0, 0, 0]);
+    assert.deepEqual(b.rotation, [0, 0, 0]);
+    assert.ok(b.scale[0] > 0 && b.scale[0] === b.scale[1] && b.scale[1] === b.scale[2], 'one uniform factor');
+    assert.equal(b.points!.length, SEAHORSE_SPINE.length, 'the centre line is the 25 source knots, not resampled points');
+    assert.equal(b.radiusProfile!.length, SEAHORSE_RENDER_ARC_DIVISIONS + 1, 'one radius per renderer arc division');
+    assert.equal(b.radiusProfile![0]!.t, 0);
+    assert.equal(b.radiusProfile![b.radiusProfile!.length - 1]!.t, 1);
+    for (let j = 1; j < b.radiusProfile!.length; j++) assert.ok(b.radiusProfile![j]!.t > b.radiusProfile![j - 1]!.t, 'arc length strictly increases');
+    assert.equal(b.params.tubularSegments, undefined, 'no tessellation override: the renderer keeps its own ring and side counts');
+    assert.equal(b.params.radialSegments, undefined);
+    for (const gone of ['neck', 'tail', 'tail-tip', 'head', 'cheek', 'muzzle', 'snout']) assert.ok(!s.parts.some((p) => p.name === gone), `${gone} is part of the spine now`);
+    assert.equal(s.parts.filter((p) => p.kind === 'tube' && p.group === undefined).length, 1, 'no other world tube');
+  }
+});
+
+test('the sweep is continuous from tail tip to snout: bounded ring spacing and turn, and the control radii are met at every knot', () => {
+  const s = SEA();
+  const u = unitOf(s);
+  const rs = rings(s);
+  for (let j = 1; j < rs.length; j++) assert.ok(len(sub(rs[j]!.p, rs[j - 1]!.p)) < 0.2 * u, `ring ${j} spacing`);
+  let worst = 0;
+  for (let j = 1; j < rs.length - 1; j++) {
+    const a = sub(rs[j]!.p, rs[j - 1]!.p);
+    const c = sub(rs[j + 1]!.p, rs[j]!.p);
+    worst = Math.max(worst, Math.acos(Math.max(-1, Math.min(1, (a[0] * c[0] + a[1] * c[1] + a[2] * c[2]) / (len(a) * len(c))))));
+  }
+  assert.ok(deg(worst) < 40, `largest turn between rings ${deg(worst)} deg`);
+  // At every control knot the radius is the source radius times the scale (fullness 1 for a neutral bulk 1 creature).
+  SEAHORSE_SPINE.forEach((c, i) => near(ringAt(s, i).r, c[3] * u, 2e-3 * u + 1e-3, `knot ${i}`));
+  // Anatomical order: tail tip (smallest, near the ground), coil, pear body (widest), neck (narrower), head (wider), tube snout (narrow, last, most forward).
+  const idx = (i: number): { p: Vec3; r: number } => ringAt(s, i);
+  assert.ok(idx(0).r < idx(4).r && idx(4).r < idx(7).r && idx(7).r < idx(10).r, 'tail grows into the body');
+  assert.ok(idx(10).r > idx(13).r && idx(13).r > idx(16).r && idx(18).r > idx(16).r && idx(24).r < idx(18).r, 'body, neck, head, snout');
+  assert.ok(idx(0).p[1] < idx(10).p[1] && idx(10).p[1] < idx(13).p[1] && idx(13).p[1] < idx(17).p[1], 'rises from the tail to the head');
+  assert.ok(idx(24).p[2] > idx(18).p[2] && idx(18).p[2] > idx(10).p[2], 'the snout points forward');
+  const floor = Math.min(...rs.map((q) => q.p[1] - q.r));
+  near(floor, 0, 0.03 * u, 'the tail coil rests on the ground');
+});
+
+test('weather bulk is the fullness of the middle radii, blended to the unchanged ends; the bookkeeping factor is the old horizontal scale; height does not follow bulk', () => {
+  const ref = SEA('fresh', { bulk: 1 });
+  for (const bulk of [0.8, 1.15, 1.3]) {
+    const s = SEA('fresh', { bulk });
+    const u = unitOf(s);
+    near(u, unitOf(ref), 1e-9, 'unit');
+    assert.equal(s.framing.height, ref.framing.height, 'the framing does not follow bulk');
+    near(part(s.parts, 'body').scale[0], bulk, 1e-9, 'the uniform mesh factor is the old horizontal scale (bulk x posture width)');
+    for (const i of [0, 1, 2, 3, 4, 5, 6, 14, 16, 18, 20, 24]) near(ringAt(s, i).r, ringAt(ref, i).r, 1e-3, `end knot ${i} unchanged`);
+    const F = 1 + SEAHORSE_FULLNESS_RESPONSE * (bulk - 1); // the weather moves the middle radii 30% as far as the old body scale
+    near(seahorseFullness(bulk), F, 1e-12);
+    near(ringAt(s, 10).r, F * 1.0 * u, 2e-3, 'widest point follows the attenuated bulk');
+    near(ringAt(s, 9).r, F * 0.9 * u, 2e-3);
+    near(ringAt(s, 11).r, F * 0.92 * u, 2e-3);
+    // In between, the weight blends smoothly: 0 at the ends, 1 over the middle.
+    for (const i of [7, 8, 12, 13]) {
+      const w = seahorseFullnessWeight(i);
+      assert.ok(w > 0 && w < 1, `blend at ${i}`);
+      near(ringAt(s, i).r, SEAHORSE_SPINE[i]![3] * u * (1 + (F - 1) * w), 2e-3, `blend knot ${i}`);
+    }
+  }
+  assert.deepEqual([6, 9, 10, 11, 14].map(seahorseFullnessWeight), [0, 1, 1, 1, 0]);
+  // Posture: width x1.07 and height x0.85 when hunched, height x1.1 when upright.
+  const hunched = SEA('fresh', { posture: 'hunched' });
+  near(unitOf(hunched) / unitOf(ref), 0.85, 1e-3);
+  near(ringAt(hunched, 10).r / unitOf(hunched), seahorseFullness(1.07), 2e-3);
+  near(part(hunched.parts, 'body').scale[0], 1.07, 1e-9);
+  near(unitOf(SEA('fresh', { posture: 'upright' })) / unitOf(ref), 1.1, 1e-3);
+});
+
+test('posture lean: the spine leans by postureTiltDeg from the body base to the neck base and stays leaned; the tail does not move', () => {
+  const flat = SEA('fresh', { postureTiltDeg: 0 });
+  const lean = SEA('fresh', { postureTiltDeg: 12 });
+  const ang = (s: ReturnType<typeof buildScene>, a: number, b: number): number => {
+    const d = sub(ringAt(s, b).p, ringAt(s, a).p);
+    return Math.atan2(d[1], d[0]);
+  };
+  for (const i of [0, 2, 4, 6]) near(len(sub(ringAt(lean, i).p, ringAt(flat, i).p)), 0, 1e-3, `tail knot ${i} unmoved`);
+  near(deg(ang(lean, 14, 17) - ang(flat, 14, 17)), 12, 0.05, 'neck and head leaned by the full posture angle');
+  // The lean grows smoothly along the body (no overshoot past the posture angle).
+  const grow = [[7, 8], [8, 9], [9, 10], [10, 11], [11, 12], [12, 13]].map(([a, b]) => deg(ang(lean, a!, b!) - ang(flat, a!, b!)));
+  for (let i = 1; i < grow.length; i++) assert.ok(grow[i]! > grow[i - 1]!, `lean grows along the body: ${grow.join(', ')}`);
+  assert.ok(grow[0]! > 0 && grow[grow.length - 1]! < 12.05, `no overshoot: ${grow.join(', ')}`);
+  assert.ok(lean.headGroup.pivot[0] < flat.headGroup.pivot[0], 'the head leans toward -x like the old body tilt');
+  // The pivot is the neck base of the leaned spine.
+  const q = ringAt(lean, SEAHORSE_NECK_BASE).p;
+  assert.ok(len(sub(q, lean.headGroup.pivot)) < 2e-3);
+  assert.equal(lean.framing.height <= flat.framing.height + 1e-9, true);
+});
+
+test('droop: the species angle (7 deg) bends the head-side spine once, smoothly; the head group keeps rest tilt 0 and the angle stays in the wilt metadata', () => {
+  const f = SEA('fresh');
+  assert.equal(f.headGroup.tilt, 0);
+  assert.equal(f.wilt, null);
+  for (const h of ['stale', 'emergency'] as HealthState[]) {
+    const w = SEA(h);
+    assert.equal(w.headGroup.tilt, 0, 'no second angle on the group');
+    assert.equal(w.headGroup.baseTilt, f.headGroup.baseTilt);
+    near(w.wilt!.headTilt, rad(WILT_DROOP_DEG.seahorse), 1e-9, 'metadata keeps the requested angle');
+    near(w.headGroup.baseTilt, SEAHORSE_SNOUT_PITCH_RAD, 1e-4, 'base tilt is the rest snout pitch');
+    // The rigid head (snout end) is bent forward and down by exactly the droop angle: not 0 and not doubled.
+    near(deg(pitchAt(w, 23) - pitchAt(f, 23)), WILT_DROOP_DEG.seahorse, 0.05, `${h} snout pitch change`);
+    near(deg(pitchAt(w, 19) - pitchAt(f, 19)), WILT_DROOP_DEG.seahorse, 0.05, `${h} head pitch change`);
+    // Below the neck base nothing bends; the bend grows smoothly between the neck base and the head.
+    near(deg(pitchAt(w, 8) - pitchAt(f, 8)), 0, 0.05, 'body unchanged');
+    const d = [13.5, 14, 15, 16].map((i) => deg(pitchAt(w, i) - pitchAt(f, i)));
+    for (let i = 1; i < d.length; i++) assert.ok(d[i]! > d[i - 1]!, `bend grows toward the head: ${d.join(', ')}`);
+    assert.ok(d[0]! >= 0 && d[d.length - 1]! < WILT_DROOP_DEG.seahorse, `still below the droop angle at index 16: ${d.join(', ')}`);
+    for (const i of [17, 17.5, 18, 20, 22]) near(deg(pitchAt(w, i) - pitchAt(f, i)), WILT_DROOP_DEG.seahorse, 0.15, `rigid head at ${i}`); // no overshoot past the droop angle
+    // The accessories turn with the head: the vectors between head parts are the fresh ones rotated by the same angle (after the uniform wilt scale).
+    const ratio = unitOf(w) / unitOf(f);
+    const a = rad(WILT_DROOP_DEG.seahorse);
+    const ref = world(f, part(f.parts, 'snout-lip'));
+    const refW = world(w, part(w.parts, 'snout-lip'));
+    for (const name of ['eye-left', 'eye-right', 'crest-0', 'crest-4', 'spot-head-0']) {
+      const pf = sub(world(f, part(f.parts, name)), ref);
+      const expected: Vec3 = [pf[0] * ratio, (pf[1] * Math.cos(a) - pf[2] * Math.sin(a)) * ratio, (pf[1] * Math.sin(a) + pf[2] * Math.cos(a)) * ratio];
+      const got = sub(world(w, part(w.parts, name)), refW);
+      assert.ok(len(sub(got, expected)) < 4e-3 * unitOf(f) + 2e-3, `${h} ${name} turns with the head`);
+    }
+  }
+});
+
+test('face details stay anchored on the skin in every pose (rest, wilted bend, lean, full and slim weather)', () => {
+  const poses: [string, ReturnType<typeof buildScene>][] = [
+    ['fresh', SEA()], ['stale', SEA('stale')], ['lean', SEA('fresh', { postureTiltDeg: 14 })], ['full', SEA('fresh', { bulk: 1.3 })], ['slim', SEA('emergency', { bulk: 0.8, postureTiltDeg: -10 })],
+  ];
+  for (const [label, s] of poses) {
+    const u = unitOf(s);
+    for (const name of ['eye-left', 'eye-right', 'eye-ring-left', 'eye-iris-right', 'eye-pupil-left']) near(skinGap(s, world(s, part(s.parts, name))), name === 'eye-left' || name === 'eye-right' ? -0.045 * u : -0.045 * u, 0.2 * u, `${label} ${name}`);
+    for (const p of s.parts.filter((q) => q.name.startsWith('spot-'))) assert.ok(skinGap(s, world(s, p)) > -0.2 * u && skinGap(s, world(s, p)) < 0.05 * u, `${label} ${p.name} sits on the skin (gap ${skinGap(s, world(s, p))})`);
+    for (const p of s.parts.filter((q) => q.name.startsWith('crest-stem-'))) assert.ok(skinGap(s, world(s, p)) < 0.3 * u && skinGap(s, world(s, p)) > -0.2 * u, `${label} ${p.name} sits on the crest`);
+    // Eyes are on the two sides, mirrored about the spine plane.
+    const l = world(s, part(s.parts, 'eye-left'));
+    const r = world(s, part(s.parts, 'eye-right'));
+    assert.ok(l[0] < r[0], `${label} left eye is on -x`);
+    // The mouth caps the snout end ring.
+    const end = ringAt(s, 24);
+    assert.ok(len(sub(world(s, part(s.parts, 'snout-lip')), end.p)) < 0.02 * u, `${label} lip at the snout end`);
+    near(part(s.parts, 'snout-lip').params.radius! + part(s.parts, 'snout-lip').params.tube!, end.r * 1.02, 0.02 * end.r, `${label} lip covers the rim`);
+    assert.ok(part(s.parts, 'snout-inner').params.radius! < end.r, `${label} inner wall is inside the tube`);
+  }
+});
+
+test('head parts are in the head group at the neck base on the spine; the continuous body and the body spots are not', () => {
+  const s = SEA();
+  assert.ok(len(sub(s.headGroup.pivot, ringAt(s, SEAHORSE_NECK_BASE).p)) < 2e-3);
+  const headNames = s.parts.filter((p) => p.group === 'head').map((p) => p.name);
+  for (const n of ['eye-left', 'eye-right', 'snout-lip', 'snout-inner', 'snout-floor', 'crest-0', 'crest-ridge', 'smile-left', 'smile-right', 'spot-head-0']) assert.ok(headNames.includes(n), n);
+  for (const n of ['body', 'spot-body-0']) assert.equal(part(s.parts, n).group, undefined, n);
+  assert.equal(s.parts.filter((p) => p.name.startsWith('spot-body-')).length, 14);
+  assert.equal(s.parts.filter((p) => p.name.startsWith('spot-head-')).length, 6);
+  assert.equal(s.parts.filter((p) => p.name.startsWith('crest-stem-')).length, 5);
+  // Spots away from the eyes, and the same description every time (deterministic).
+  assert.equal(JSON.stringify(SEA()), JSON.stringify(SEA()));
+});
+
+test('wilted seahorse: lids over the eyes, squashed eyes, gaze and colours through the wilt rule; no aura ripples', () => {
+  const f = SEA('fresh');
+  for (const h of ['stale', 'emergency'] as HealthState[]) {
+    const w = SEA(h);
+    assert.equal(w.wilted, true);
+    assert.equal(w.parts.filter((p) => p.name.startsWith('lid-')).length, 2);
+    for (const side of ['left', 'right']) {
+      const lid = part(w.parts, `lid-${side}`);
+      const eye = part(w.parts, `eye-${side}`);
+      assert.equal(lid.group, 'head');
+      near(lid.params.radius! / eye.params.radius!, WILT_LID_RADIUS_MULT, 0.01);
+      near(eye.scale[1], WILT_EYE_SCALE_Y, 1e-9);
+      assert.equal(lid.color, part(w.parts, 'body').color, 'the lid is the skin colour');
+    }
+    for (const n of ['body', 'snout-lip', 'crest-0', 'crest-stem-3', 'spot-body-0', 'spot-head-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
+  }
+  const aura = { size: 0.9, colorHeat: 0.5, hasHalo: true, tremorAmplitude: 2 };
+  assert.ok(SEA('fresh', { aura }).parts.some((p) => p.name === 'ripple-0'));
+  assert.ok(!SEA('stale', { aura }).parts.some((p) => p.name.startsWith('ripple-')));
+});
+
+test('framing: height is the crown top, constant over health and bulk; colours come from the app palettes', () => {
+  const f = SEA();
+  const H0 = SEAHORSE_HEIGHT_PER_BODY * 2;
+  const top = Math.max(...f.parts.filter((p) => /^crest-\d$/.test(p.name)).map((p) => f.headGroup.pivot[1] + p.position[1] + p.params.radius!));
+  near(f.framing.height, top, 0.02, 'framing follows the crown top');
+  assert.ok(f.framing.height / H0 > 0.98 && f.framing.height / H0 < 1.05, `framing ${f.framing.height} vs H ${H0}`);
+  for (const h of ['stale', 'emergency'] as HealthState[]) assert.equal(SEA(h).framing.height, f.framing.height);
+  const m = base();
+  const body = m.palettes.body.primary;
+  assert.equal(part(f.parts, 'body').color, body);
+  assert.equal(part(f.parts, 'crest-0').color, crownShade(body));
+  assert.equal(part(f.parts, 'snout-inner').color, mouthInnerColor(body));
+  assert.equal(part(f.parts, 'eye-iris-left').color, headShade(m.palettes.head.secondary));
+  // No fixed demo colours of the source (gold, amber, deep orange) are used for the surface.
+  for (const demo of ['#e9b43c', '#e58a26', '#cf5f1c', '#f9de94', '#ee9a30', '#c4601a']) assert.ok(!f.parts.some((p) => p.color === demo), demo);
+});
+
+// ---- motion: pure presentation helpers (Fresh 1 / 1, Wilted 0.55 / 0.35) ----
+test('motion rates follow the state: Fresh speed 1 amplitude 1, Wilted speed 0.55 amplitude 0.35; clamps and reduced motion', () => {
+  assert.deepEqual(MOTION_FRESH, { speed: 1, amplitude: 1 });
+  assert.deepEqual(MOTION_WILTED, { speed: 0.55, amplitude: 0.35 });
+  assert.deepEqual(motionRates(false), { speed: 1, amplitude: 1 });
+  assert.deepEqual(motionRates(true), { speed: 0.55, amplitude: 0.35 });
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) assert.deepEqual(motionRates(SEA(h).wilted), h === 'fresh' ? MOTION_FRESH : MOTION_WILTED);
+  motionRates(true).speed = 9; // a copy: the presets are not shared
+  assert.equal(MOTION_WILTED.speed, 0.55);
+  const cur = { speed: 1, amplitude: 1 };
+  assert.deepEqual(clampMotion({ speed: 7, amplitude: 9 }, cur), { speed: 3, amplitude: 2 });
+  assert.deepEqual(clampMotion({ speed: -1, amplitude: -2 }, cur), { speed: 0, amplitude: 0 });
+  assert.deepEqual(clampMotion({ speed: Number.NaN }, cur), cur, 'non-finite values are ignored');
+  assert.deepEqual(clampMotion({}, cur), cur);
+  assert.deepEqual(clampMotion(MOTION_FRESH, cur, 0), { speed: 1, amplitude: 0 }, 'reduced motion: amplitude capped at 0');
+});
+
+test('motion clock keeps its phase across a state change and a frame step is capped', () => {
+  let t = 0;
+  t = advanceMotionTime(t, 0.016, 1);
+  t = advanceMotionTime(t, 0.016, 1);
+  near(t, 0.032, 1e-12);
+  const before = t;
+  t = advanceMotionTime(t, 0.016, 0.55); // state changed to wilted: slower, same phase
+  near(t - before, 0.016 * 0.55, 1e-12);
+  assert.ok(t > before, 'no reset');
+  near(advanceMotionTime(0, 5, 1), 0.05, 1e-12, 'a hidden tab does not jump');
+  near(advanceMotionTime(1, -1, 1), 1, 1e-12, 'time never runs backward');
+  near(advanceMotionTime(1, 0.016, 0), 1, 1e-12, 'speed 0 freezes');
+});
+
+test('idle pose is an absolute function of time and amplitude: breathing, sway, float, blink and shadow', () => {
+  const u = 0.5;
+  assert.deepEqual(seahorseIdle(3.7, 1, u), seahorseIdle(3.7, 1, u), 'pure');
+  const rest = seahorseIdle(2.2, 0, u);
+  for (const v of [rest.floatY, rest.rotZ, rest.rotX, rest.breath, rest.blink]) assert.equal(Math.abs(v), 0);
+  assert.equal(rest.shadow, 1);
+  const a = seahorseIdle(2.2, 1, u);
+  const b = seahorseIdle(2.2, 0.35, u);
+  for (const k of ['floatY', 'rotZ', 'rotX', 'breath'] as const) near(b[k], a[k] * 0.35, 1e-12, k);
+  let maxFloat = 0;
+  let maxBlink = 0;
+  let maxBlinkW = 0;
+  let blinkLen = 0;
+  for (let t = 0; t < 10; t += 0.005) {
+    const p = seahorseIdle(t, 1, u);
+    maxFloat = Math.max(maxFloat, Math.abs(p.floatY));
+    maxBlink = Math.max(maxBlink, p.blink);
+    maxBlinkW = Math.max(maxBlinkW, seahorseIdle(t, 0.35, u).blink);
+    if (p.blink > 0.5) blinkLen += 0.005;
+    assert.ok(p.blink >= 0 && p.blink <= 0.985 + 1e-9);
+    assert.ok(Math.abs(p.breath) <= 0.016 + 1e-9 && Math.abs(p.rotZ) <= 0.018 + 1e-9 && Math.abs(p.rotX) <= 0.009 + 1e-9);
+  }
+  near(maxFloat, 0.11 * u, 1e-3, 'float amplitude');
+  assert.ok(maxBlink > 0.97, `Fresh blink closes the eyes (${maxBlink})`);
+  near(maxBlinkW, 0.35 * 0.985, 0.01, 'Wilted blink is partial');
+  assert.ok(blinkLen > 0.1 && blinkLen < 1, `a blink is short (${blinkLen}s of 10s)`);
+});
+
+test('spine deformation: rest at zero, tail sway only on the tail, head lift only on the head side, absolute and non-accumulating', () => {
+  const s = SEA();
+  const body = part(s.parts, 'body');
+  const m = spineMotionOf(body, s.headGroup.pivot)!;
+  assert.ok(m !== null);
+  assert.equal(spineMotionOf(part(buildScene({ ...base(), headFamily: 'Mammalia' }, 'fresh').parts, 'body'), [0, 0, 0]), null, 'other species have no spine motion');
+  const k0 = body.scale[0];
+  const rest = Float32Array.from(rings(s).flatMap((q) => [q.p[0] / k0, q.p[1] / k0, q.p[2] / k0])); // dense skin-centre stand-in, in mesh coordinates
+  const out = new Float32Array(rest.length);
+  deformSeahorseSpine(rest, out, m, 1.3, 0, 0);
+  assert.deepEqual(Array.from(out), Array.from(rest), 'amplitude 0 and no lift is the rest geometry');
+  const u = m.unit;
+  const at = (arr: ArrayLike<number>, index: number): Vec3 => {
+    const j = Math.round(index * PER) * 3;
+    return [arr[j]! * m.factor, arr[j + 1]! * m.factor, arr[j + 2]! * m.factor];
+  };
+  // Tail sway.
+  deformSeahorseSpine(rest, out, m, 1.3, 1, 0);
+  const moved = [1, 2, 3, 4].map((i) => len(sub(at(out, i), at(rest, i))));
+  assert.ok(moved.some((d) => d > 0.02 * u) && moved.every((d) => d < 0.25 * u), `tail moves a little ${moved}`);
+  for (const i of [9, 12, 14, 18, 22, 24]) assert.ok(len(sub(at(out, i), at(rest, i))) < 1e-5, `knot ${i} above the tail stays`);
+  const half = new Float32Array(rest.length);
+  deformSeahorseSpine(rest, half, m, 1.3, 0.35, 0);
+  for (const i of [2, 3, 4]) near(len(sub(at(half, i), at(rest, i))), 0.35 * len(sub(at(out, i), at(rest, i))), 1e-5, `amplitude scales the sway at ${i}`);
+  // Head lift: the L70 lift rotates the head side about the neck base by -lift (what the head group does), the body below does not move.
+  const lift = rad(6);
+  deformSeahorseSpine(rest, out, m, 0, 0, lift);
+  for (const i of [0, 4, 8, 12]) assert.ok(len(sub(at(out, i), at(rest, i))) < 1e-5, `knot ${i} below the neck stays`);
+  const piv = s.headGroup.pivot;
+  for (const i of [18, 20, 24]) {
+    const p = sub(at(rest, i), piv);
+    const expected: Vec3 = [p[0], p[1] * Math.cos(-lift) - p[2] * Math.sin(-lift), p[1] * Math.sin(-lift) + p[2] * Math.cos(-lift)];
+    assert.ok(len(sub(sub(at(out, i), piv), expected)) < 1e-4, `head knot ${i} rotated rigidly like the head group`);
+  }
+  const partway = deg(Math.atan2(sub(at(out, 15), piv)[2], sub(at(out, 15), piv)[1]) - Math.atan2(sub(at(rest, 15), piv)[2], sub(at(rest, 15), piv)[1]));
+  assert.ok(Math.abs(partway) > 0.1 && Math.abs(partway) < 6, `neck bends part way (${partway})`);
+  // The deformed skin and the lifted head group agree: an eye stays at the same distance from the skin it had at rest.
+  const eye = world(s, part(s.parts, 'eye-left'));
+  const pe = sub(eye, piv);
+  const lifted: Vec3 = [piv[0] + pe[0], piv[1] + pe[1] * Math.cos(-lift) - pe[2] * Math.sin(-lift), piv[2] + pe[1] * Math.sin(-lift) + pe[2] * Math.cos(-lift)];
+  const gapRest = Math.min(...Array.from({ length: SEAHORSE_SPINE_SEGMENTS + 1 }, (_, j) => len(sub(eye, at(rest, j / PER))) - rings(s)[j]!.r));
+  const gapLift = Math.min(...Array.from({ length: SEAHORSE_SPINE_SEGMENTS + 1 }, (_, j) => len(sub(lifted, at(out, j / PER))) - rings(s)[j]!.r));
+  near(gapLift, gapRest, 2e-3 * u, 'eye keeps its distance to the lifted skin');
+  // Absolute and pure: the output depends only on the arguments, not on earlier calls; the rest array is not modified.
+  const restCopy = Array.from(rest);
+  const o1 = new Float32Array(rest.length);
+  const o2 = new Float32Array(rest.length);
+  deformSeahorseSpine(rest, o1, m, 4.2, 1, lift);
+  deformSeahorseSpine(rest, out, m, 9.9, 0.35, rad(2));
+  deformSeahorseSpine(rest, o2, m, 4.2, 1, lift);
+  assert.deepEqual(Array.from(o1), Array.from(o2));
+  assert.deepEqual(Array.from(rest), restCopy);
+});
+
+test('the scene description carries no time, speed or motion state, and motion is not part of the geometry description', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const json = JSON.stringify(SEA(h));
+    assert.ok(!/"(motion|speed|phase|time|blink|sway|float)/i.test(json), 'no motion keys');
+    const b = part(SEA(h).parts, 'body');
+    for (const v of Object.values(b.params)) assert.ok(Number.isFinite(v));
+  }
+  const a = SEA('fresh');
+  const b = SEA('fresh');
+  assert.deepEqual(a, b);
+  // Building the scene does not depend on the motion rates: they are not inputs.
+  assert.equal(buildScene.length, 2);
+});
+
+test('renderer wiring (source): rates on mount, setMotion, composed with the tap reaction and the existing frame loop, no new loop, no changes to the pointer code', () => {
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  for (const needle of ['motionRates(description.wilted)', 'setMotion(next', 'seahorseIdle(', 'deformSeahorseSpine(', 'advanceMotionTime(', 'pose.hop + ', 'pose.headLift', 'pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink)', 'computeBoundingSphere']) {
+    assert.ok(src.includes(needle), needle);
+  }
+  assert.equal((src.match(/requestAnimationFrame\(/g) ?? []).length, 2, 'only the existing tick/wake frame requests');
+  assert.ok(!/setInterval|setTimeout/.test(src), 'no timers');
+  assert.ok(src.includes("isTap(down, { x: e.clientX, y: e.clientY, t: e.timeStamp }) && hitsCreature(e.clientX, e.clientY)"), 'tap classification and hit test are unchanged');
+  assert.ok(src.includes('if (reaction.start(performance.now())) wake();'));
+  assert.ok(src.includes('reduced ? 0 : 2'), 'reduced motion caps the amplitude at 0');
+  assert.ok(src.includes('const tubular = profile !== undefined ? 48 : 24;') && src.includes('const radial = 14;') && !/tubularSegments|radialSegments/.test(src), 'static tube tessellation is the original');
+});
+
+// ---- visual corrections after the first render of PR #86 ----
+const LIME = { body: { primary: '#e5b061', secondary: '#d9e250', accent: '#e88273' }, head: { primary: '#e7c679', secondary: '#d9e250', accent: '#eee1c4' } };
+const limeModel = (o: Partial<CreatureModel> = {}): Partial<CreatureModel> => ({ palettes: { ...base().palettes, ...LIME }, ...o });
+
+test('mid-body diameter / height matches the fresh-seahorse spine (PR #83) at neutral inputs, and the weather response is small, bounded and monotonic', () => {
+  // Landmarks: knots 8 to 12 (the body) and 14, 16, 18 (neck and head), normalised by the creature height (framing, the crown top).
+  const demoHeight = 5.85; // crown top minus tail bottom, in the units of the source spine
+  const neutral = SEA('fresh', { bulk: 1 });
+  for (const i of [7, 8, 9, 10, 11, 12, 14, 16, 18]) {
+    const demo = (2 * SEAHORSE_SPINE[i]![3]) / demoHeight;
+    const mine = (2 * ringAt(neutral, i).r) / neutral.framing.height;
+    near(mine / demo, 1, 0.02, `landmark ${i}: ${mine.toFixed(4)} vs demo ${demo.toFixed(4)}`);
+  }
+  // The Tokyo bulk (1.046) is within 1.5% of the source silhouette; the full weather range stays within about -6% / +9% of it, in order.
+  const tokyoBulk = SEA('fresh', { bulk: 1.046 });
+  near(ringAt(tokyoBulk, 10).r / ringAt(neutral, 10).r, 1, 0.015, 'Tokyo mid-body');
+  let last = 0;
+  for (const bulk of [0.8, 0.9, 1, 1.1, 1.2, 1.3]) {
+    const r = ringAt(SEA('fresh', { bulk }), 10).r / unitOf(neutral);
+    assert.ok(r > last, `monotonic in bulk (${bulk})`);
+    assert.ok(r > 0.93 && r < 1.14, `bounded ${r}`);
+    last = r;
+  }
+  // Even an extreme input is bounded.
+  assert.ok(seahorseFullness(5) <= 1 + SEAHORSE_FULLNESS_RESPONSE * 0.45 + 1e-12 && seahorseFullness(-5) >= 1 - SEAHORSE_FULLNESS_RESPONSE * 0.3 - 1e-12);
+  // The old bookkeeping scale (ripple width) is untouched: still bulk x posture width.
+  near(part(tokyoBulk.parts, 'body').scale[0], 1.046, 1e-9);
+});
+
+test('no legacy feet or cheek stains: no leg-/foot-/blush parts, no part drawn in the secondary (lime) palette colour, sails still hang on the body', () => {
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    for (const limbs of [{ type: 'long' as const, count: 2, sailCount: 0 }, { type: 'stubby' as const, count: 4, sailCount: 0 }]) {
+      const s = SEA(h, limeModel({ limbs }));
+      assert.deepEqual(s.parts.filter((p) => /^(leg|foot|blush)/.test(p.name)).map((p) => p.name), [], `${h} ${limbs.type}`);
+      for (const p of s.parts) {
+        for (const lime of [LIME.body.secondary, LIME.head.secondary]) assert.notEqual(p.color, h === 'fresh' ? lime : wiltColor(lime), `${h} ${p.name} is lime`);
+      }
+    }
+    // The dorsal sails / fins are kept and stay on the body surface.
+    const sails = SEA(h, limeModel({ limbs: { type: 'sails', count: 2, sailCount: 3 } }));
+    const names = sails.parts.filter((p) => p.name.startsWith('sail-')).map((p) => p.name);
+    assert.deepEqual(names, ['sail-0', 'sail-1', 'sail-2']);
+    for (const n of names) assert.ok(skinGap(sails, world(sails, part(sails.parts, n))) < 0.35 * unitOf(sails), `${h} ${n} near the body`);
+  }
+  // The coil is intact: the tail knots are still part of the one tube.
+  const s = SEA();
+  assert.ok(ringAt(s, 4).p[1] < 0.4 * unitOf(s) * 2 && ringAt(s, 4).r < ringAt(s, 6).r);
+  // Other species keep their legs (shared generic limbs are not removed).
+  const mammal = buildScene({ ...base(), headFamily: 'Mammalia', limbs: { type: 'long', count: 2, sailCount: 0 } }, 'fresh');
+  assert.equal(mammal.parts.filter((p) => p.name.startsWith('leg-')).length, 2);
+  assert.equal(mammal.parts.filter((p) => p.name.startsWith('foot-')).length, 2);
+});
+
+// ---- exact rest evaluation against the fresh-seahorse source (PR #83, branch pichon/seahorse-fresh, commit 16f12f2) ----
+// The control table below is copied from fresh-seahorse/seahorse.js at 16f12f2 (CP: x, y, z, radius); the source sweeps the skin along
+// CatmullRomCurve3(CP, false, 'centripetal') with arcLengthDivisions 4000, rings at getUtoTmapping(i / 899) and radius = PCHIP(curve t).
+const CP83: readonly (readonly [number, number, number, number])[] = [
+  [0.30, -1.32, 0.05, 0.014], [0.43, -1.22, 0.05, 0.030], [0.62, -1.30, 0.04, 0.052], [0.66, -1.58, 0.03, 0.075], [0.32, -1.80, 0.02, 0.100],
+  [-0.07, -1.69, 0.01, 0.130], [-0.17, -1.35, 0.0, 0.170], [-0.11, -1.09, 0.0, 0.420], [-0.05, -0.88, 0.0, 0.670], [0.0, -0.55, 0.0, 0.900],
+  [0.0, -0.10, 0.0, 1.000], [0.0, 0.35, 0.0, 0.920], [-0.02, 0.80, 0.0, 0.720], [-0.08, 1.20, 0.0, 0.540], [-0.17, 1.60, 0.0, 0.460],
+  [-0.27, 2.00, 0.0, 0.420], [-0.28, 2.41, 0.0, 0.410], [-0.09, 2.83, 0.0, 0.450], [0.19, 3.07, 0.0, 0.550], [0.54, 3.18, 0.0, 0.550],
+  [1.04, 3.14, 0.0, 0.400], [1.30, 3.06, 0.0, 0.220], [1.55, 3.03, 0.0, 0.170], [1.80, 3.00, 0.0, 0.170], [2.00, 2.976, 0.0, 0.170],
+];
+const REF_P: Vec3[] = CP83.map((c) => [c[0], c[1], c[2]]);
+const REF_R = pchip(CP83.map((_, i) => i / (CP83.length - 1)), CP83.map((c) => c[3]));
+const REF_MAP = arcMap(REF_P, 4000);
+const ref = (f: number): { p: Vec3; r: number; t: number } => { const t = REF_MAP.u2t(f); return { p: crEval(REF_P, t), r: REF_R(t), t }; };
+// Proper rotation (-90 deg about y), isotropic unit, translation: written out here independently of seahorseFromSource.
+const toScene = (p: Vec3, u: number): Vec3 => [-p[2] * u, (p[1] + 1.9) * u, p[0] * u];
+// Silhouette metrics of a swept tube given dense (centre, radius) samples along its arc: all normalised by the tube's own height.
+const metrics = (samples: { p: Vec3; r: number; f: number }[]): Record<string, number> => {
+  const top = Math.max(...samples.map((q) => q.p[1] + q.r));
+  const bottom = Math.min(...samples.map((q) => q.p[1] - q.r));
+  const H = top - bottom;
+  const body = samples.filter((q) => q.f > 0.2 && q.f < 0.6);
+  const belly = body.reduce((a, q) => (q.r > a.r ? q : a));
+  const neck = samples.filter((q) => q.f > belly.f && q.f < 0.75).reduce((a, q) => (q.r < a.r ? q : a));
+  let span = 0, run = 0, last: Vec3 | null = null;
+  for (const q of samples.filter((x) => x.f > belly.f && x.f < 0.8)) {
+    if (q.r < neck.r * 1.15) { if (last !== null) run += len(sub(q.p, last)); span = Math.max(span, run); } else run = 0;
+    last = q.p;
+  }
+  return { height: H, bellyD: (2 * belly.r) / H, bellyAt: belly.f, bellyY: (belly.p[1] - bottom) / H, neckD: (2 * neck.r) / H, neckAt: neck.f, neckToBelly: neck.r / belly.r, thinNeckSpan: span / H };
+};
+
+test('neutral rest spine equals the #83 evaluator: centres and radii at 1000 arc fractions and at equal curve parameter; rotation is proper; the mesh factor cancels', () => {
+  const s = SEA('fresh', { bulk: 1 });
+  const b = part(s.parts, 'body');
+  const u = unitOf(s);
+  assert.equal(b.scale[0], 1, 'neutral: the uniform factor is exactly 1');
+  // The basis change is a proper rotation (det +1) with one isotropic unit.
+  const M = [seahorseFromSource([1, 0, 0], 1), seahorseFromSource([0, 1, 0], 1).map((v, i) => v - seahorseFromSource([0, 0, 0], 1)[i]!), seahorseFromSource([0, 0, 1], 1)].map((c, i) => i === 0 || i === 2 ? c.map((v, j) => v - seahorseFromSource([0, 0, 0], 1)[j]!) : c);
+  const det = M[0]![0]! * (M[1]![1]! * M[2]![2]! - M[1]![2]! * M[2]![1]!) - M[0]![1]! * (M[1]![0]! * M[2]![2]! - M[1]![2]! * M[2]![0]!) + M[0]![2]! * (M[1]![0]! * M[2]![1]! - M[1]![1]! * M[2]![0]!);
+  near(det, 1, 1e-12, 'det');
+  // The centre line knots ARE the mapped source knots.
+  (b.points as Vec3[]).forEach((q, i) => assert.ok(len(sub(q, toScene(REF_P[i]!, u))) < 2e-6, `knot ${i}`));
+  const d = descSpine(s);
+  let maxParamC = 0, maxParamR = 0, maxArcC = 0, maxArcR = 0;
+  for (let i = 0; i <= 1000; i++) {
+    const t = i / 1000;
+    const a = d.at(t);
+    maxParamC = Math.max(maxParamC, len(sub(a.p, toScene(crEval(REF_P, t), u))) / u);
+    maxParamR = Math.max(maxParamR, Math.abs(a.r - REF_R(t) * u) / u);
+    // Same arc fraction: the description read through the renderer's 200-division arc map vs the source's 4000-division map.
+    const dm = arcMap((b.points as Vec3[]), 200);
+    const f = i / 1000;
+    const tt = dm.u2t(f);
+    const g = ref(f);
+    maxArcC = Math.max(maxArcC, len(sub(crEval(b.points as Vec3[], tt), toScene(g.p, u))) / u);
+    maxArcR = Math.max(maxArcR, Math.abs(profileAt(b.radiusProfile!, f) - g.r * u) / u);
+  }
+  assert.ok(maxParamC < 1e-5, `centre at equal curve parameter ${maxParamC}`);
+  assert.ok(maxParamR < 1.5e-3, `radius at equal curve parameter (linear profile between 201 entries) ${maxParamR}`);
+  assert.ok(maxArcC < 5e-3, `centre at equal arc fraction (renderer arc map, 200 divisions) ${maxArcC}`);
+  assert.ok(maxArcR < 5e-3, `radius at equal arc fraction ${maxArcR}`);
+});
+
+test('neutral and Tokyo silhouette metrics match #83: belly and neck diameter / height, where they sit, thin neck span; the renderer mesh (48 rings) error is bounded', () => {
+  const N = 1200;
+  const refS = Array.from({ length: N + 1 }, (_, i) => { const g = ref(i / N); return { p: g.p, r: g.r, f: i / N }; });
+  const R = metrics(refS);
+  // Source values (for the record): belly 2r/H about 0.34 at about 0.42 of the arc, neck 2r/H about 0.14, neck/belly about 0.41.
+  near(R.bellyD! * R.height!, 2, 0.002, 'the source belly radius is 1.0 at its widest');
+  const sample = (s: ReturnType<typeof buildScene>): { p: Vec3; r: number; f: number }[] => {
+    const b = part(s.parts, 'body');
+    const k = b.scale[0];
+    const pts = (b.points as Vec3[]).map((p): Vec3 => [p[0] * k, p[1] * k, p[2] * k]);
+    const m = arcMap(pts, 200);
+    return Array.from({ length: N + 1 }, (_, i) => ({ p: crEval(pts, m.u2t(i / N)), r: profileAt(b.radiusProfile!, i / N) * k, f: i / N }));
+  };
+  const neutral = metrics(sample(SEA('fresh', { bulk: 1 })));
+  for (const key of ['bellyD', 'bellyAt', 'bellyY', 'neckD', 'neckAt', 'neckToBelly', 'thinNeckSpan']) near(neutral[key]!, R[key]!, Math.max(0.004, 0.01 * R[key]!), `neutral ${key}`);
+  // Tokyo snapshot inputs as generated (bulk 1.046, neutral posture, tilt 8.5 deg): only the intended +1.4% middle fullness changes the radii.
+  const tokyo = SEA('fresh', { bulk: 1.046, postureTiltDeg: 8.5 });
+  const T = metrics(sample(tokyo));
+  // Radii in source units (the lean lowers the total height a little, so compare radii / unit, not / height).
+  near(ringAt(tokyo, 10).r / unitOf(tokyo), seahorseFullness(1.046) * REF_R(10 / 24), 2e-3, 'Tokyo belly: only the intended +1.4%');
+  for (const i of [14, 15, 16, 17, 18, 20, 22]) near(ringAt(tokyo, i).r / unitOf(tokyo), REF_R(i / 24) * (1 + (seahorseFullness(1.046) - 1) * seahorseFullnessWeight(i)), 2e-3, `Tokyo neck/head knot ${i}`);
+  near(T.neckD! / R.neckD!, 1, 0.02, 'Tokyo neck diameter / height');
+  near(T.thinNeckSpan!, R.thinNeckSpan!, 0.01, 'Tokyo thin neck span');
+  near(T.bellyAt!, R.bellyAt!, 0.01);
+  // Lean and droop are rotations of spine segments: the torso (knots 7-13) and neck (13-17) arc lengths are the source lengths x unit.
+  const segLen = (P: Vec3[], a: number, z: number): number => { let L = 0; let prev = crEval(P, a / 24); for (let i = 1; i <= 200; i++) { const c = crEval(P, (a + ((z - a) * i) / 200) / 24); L += len(sub(c, prev)); prev = c; } return L; };
+  for (const [label, s] of [['tokyo fresh', tokyo], ['tokyo stale', SEA('stale', { bulk: 1.046, postureTiltDeg: 8.5 })]] as const) {
+    const b = part(s.parts, 'body');
+    const P = (b.points as Vec3[]).map((p): Vec3 => [p[0] * b.scale[0], p[1] * b.scale[0], p[2] * b.scale[0]]);
+    const u = unitOf(s);
+    for (const [a, z] of [[0, 7], [7, 13], [13, 17], [17, 24]] as const) near(segLen(P, a, z) / u, segLen(REF_P, a, z), 0.03 * segLen(REF_P, a, z), `${label} arc ${a}-${z}`);
+  }
+  // Wilted is the explicit isotropic squash (0.95) only: same proportions.
+  near(unitOf(SEA('stale')) / unitOf(SEA('fresh')), 0.95, 1e-3);
+  // Renderer mesh: rings at getPointAt(i / 48) with radius profile(i / 48) (radialSegments 14 not modelled); radius error vs the exact PCHIP at
+  // the ring's own curve parameter, and ring spacing in source units.
+  const s = SEA('fresh', { bulk: 1 });
+  const b = part(s.parts, 'body');
+  const u = unitOf(s);
+  const m = arcMap(b.points as Vec3[], 200);
+  let worst = 0, spacing = 0;
+  let prev: Vec3 | null = null;
+  for (let i = 0; i <= 48; i++) {
+    const t = m.u2t(i / 48);
+    worst = Math.max(worst, Math.abs(profileAt(b.radiusProfile!, i / 48) - REF_R(t) * u) / u);
+    const c = crEval(b.points as Vec3[], t);
+    if (prev !== null) spacing = Math.max(spacing, len(sub(c, prev)) / u);
+    prev = c;
+  }
+  assert.ok(worst < 2e-3, `ring radius error ${worst} source units`);
+  near(spacing, REF_MAP.total / 48, 0.02, 'ring spacing is the arc length / 48 (the remaining mesh approximation)');
+});
