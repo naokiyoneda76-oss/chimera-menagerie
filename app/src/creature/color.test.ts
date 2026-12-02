@@ -8,7 +8,7 @@ import {
   APPENDAGE_HUE_DEG, BODY_BASE_HSL, CORAL_HSL, HEAD_HUE_LEAN_DEG, HEAD_HUE_SEED_DEG, HEAT_PULL_MAX, LIGHT_PART_LIGHTNESS_DELTA,
   LIGHT_PART_SATURATION_DELTA, RAVEN_HSL,
 } from './color-rules.ts';
-import { buildScene, lightPartTone, wiltColor } from '../render/scene3d.ts';
+import { buildScene, lightPartTone, ravenBodyColor, wiltColor } from '../render/scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
 const T = '2025-01-01T00:00:00Z';
@@ -132,7 +132,9 @@ test('L69 species exception: Corvus keeps a dark blue-grey head and wings while 
     assert.notEqual(m.palettes.body.primary, m.palettes.head.primary, 'the body keeps the weather colour');
     const s3 = buildScene(m, 'fresh');
     assert.equal(s3.parts.find((p) => p.name === 'folded-wing-left')?.color, m.palettes.head.secondary);
-    assert.equal(s3.parts.find((p) => p.name === 'body')?.color, m.palettes.body.primary);
+    // Raven silhouette rebuild: the body is the head blue-grey with a small share (RAVEN_BODY_REFLECT) of the weather colour, so it still reads as a black bird.
+    assert.equal(s3.parts.find((p) => p.name === 'body')?.color, ravenBodyColor(m.palettes.head, m.palettes.body));
+    assert.notEqual(s3.parts.find((p) => p.name === 'body')?.color, m.palettes.head.secondary, 'the weather colour still reaches the body');
   }
 });
 
