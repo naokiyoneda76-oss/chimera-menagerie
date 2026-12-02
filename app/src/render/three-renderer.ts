@@ -41,6 +41,8 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
+import { BEAR_SCALE, BearSurface, bearShapeOf } from './bear-body.ts';
+import { bearAdvance, bearBlinkPose, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
@@ -192,6 +194,17 @@ function geometryFor(part: ScenePart): BufferGeometry {
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
+    case 'surface': {
+      // Bear body and head: buffers are owned by the BearSurface and rewritten in place when the head bends.
+      const bear = new BearSurface(bearShapeOf(part.params), part.scale[0]);
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(bear.positions, 3));
+      g.setAttribute('normal', new BufferAttribute(bear.normals, 3));
+      g.setIndex(new BufferAttribute(bear.indices, 1));
+      g.computeBoundingSphere();
+      g.userData.bear = bear;
+      return g;
+    }
     case 'mesh': {
       // Koala belly patch and arms: a ready triangle mesh from the description.
       const g = new BufferGeometry();
@@ -269,6 +282,8 @@ function buildCreature(
   // Koala only (a 'sweep' body): the idle motion (breathing, sway, bob) is set on the shared rig below, so the ground ripples stay put.
   const sweepPart = description.parts.find((p) => p.kind === 'sweep');
   const koalaIdle = sweepPart?.sweep !== undefined ? koalaIdleSettings(health) : null;
+  // Bear only (a 'surface' body): the idle motion is set on the shared rig below; the body surface is re-bent from the head angle.
+  const isBear = description.parts.some((p) => p.kind === 'surface');
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
@@ -280,6 +295,9 @@ function buildCreature(
 
   const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
+  const bearSurfaces: { source: BearSurface; geometry: BufferGeometry }[] = [];
+  const bearBlinkers: { mesh: Mesh; rest: Vector3; cy: number; cz: number }[] = [];
+  const bearEars: { mesh: Mesh; rest: Vector3; side: number; at: [number, number, number] }[] = [];
   let sweepBody: SweepMesh | null = null;
   let sweepGeometry: BufferGeometry | null = null;
   let bodyMesh: Mesh | null = null;
@@ -320,6 +338,13 @@ function buildCreature(
     (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
+    if (geometry.userData.bear !== undefined) {
+      const source = geometry.userData.bear as BearSurface;
+      source.update(description.headGroup.tilt);
+      bearSurfaces.push({ source, geometry });
+    }
+    if (part.params.bcy !== undefined && part.params.bcz !== undefined) bearBlinkers.push({ mesh, rest: mesh.position.clone(), cy: part.params.bcy, cz: part.params.bcz });
+    if (part.params.earSide !== undefined) bearEars.push({ mesh, rest: mesh.position.clone(), side: part.params.earSide, at: [part.params.earX ?? 0, part.params.earY ?? 0, part.params.earZ ?? 0] });
     if (geometry.userData.sweep !== undefined) {
       sweepBody = geometry.userData.sweep as SweepMesh;
       sweepGeometry = geometry;
@@ -330,8 +355,8 @@ function buildCreature(
         spineMesh = mesh;
         spineMotion = spine;
         spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
-      } else if (octLift === null) {
-        bodyMesh = mesh;
+      } else if (octLift === null && !isBear) {
+        bodyMesh = mesh; // (the bear has its own idle: its body is not breathed by the generic scale)
         bodyScale = [...part.scale];
       }
     }
@@ -538,6 +563,39 @@ function buildCreature(
     }
     return idle.blink;
   };
+  // Bear idle (PR #85 numbers, in bear-motion.ts): breathing, sway, bob, blink and ear twitch on the shared rig; the ground ripples stay put.
+  // Every value is absolute (rest + offset). The body surface is re-bent from the head angle (droop minus the tap head lift) by rewriting its buffers.
+  const bearRates = bearMotionRates(description.wilted, reduced);
+  let bearTime = 0;
+  let bearLast: number | null = null;
+  let bearDrawn = Number.NaN; // head angle of the last buffer rewrite
+  const applyBear = (headLift: number): void => {
+    const idle = bearIdle(bearTime, bearRates.amplitude, BEAR_SCALE);
+    rig.position.y = idle.float;
+    rig.rotation.set(idle.pitchX, 0, idle.rollZ);
+    rig.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
+    if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+    const theta = description.headGroup.tilt - headLift;
+    if (theta !== bearDrawn) {
+      bearDrawn = theta;
+      for (const b of bearSurfaces) {
+        b.source.update(theta);
+        headGroup.position.set(...b.source.pivot);
+        b.geometry.attributes.position!.needsUpdate = true;
+        b.geometry.attributes.normal!.needsUpdate = true;
+        b.geometry.computeBoundingSphere(); // raycasts follow the bent surface
+      }
+    }
+    for (const e of bearBlinkers) {
+      const q = bearBlinkPose([e.rest.x, e.rest.y, e.rest.z], { cy: e.cy, cz: e.cz }, idle.blink);
+      e.mesh.position.set(e.rest.x, q.y, q.z);
+    }
+    for (const e of bearEars) {
+      const d = bearEarTwitch(bearTime, bearRates.amplitude, e.side, e.at);
+      e.mesh.position.set(e.rest.x + d[0] * BEAR_SCALE, e.rest.y + d[1] * BEAR_SCALE, e.rest.z + d[2] * BEAR_SCALE);
+    }
+    idleBlink = idle.blink;
+  };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
@@ -550,6 +608,7 @@ function buildCreature(
       if (sweepBody.setBend(headGroup.rotation.x)) bendBody();
     }
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
+    if (isBear) applyBear(pose.headLift);
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
       group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
@@ -558,6 +617,11 @@ function buildCreature(
     for (const e of eyeMeshes) {
       e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
       e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
+      if (isBear) {
+        // the bear blink: the eye layer squashes in y and 32% in z (its position moves toward the eye centre in applyBear)
+        e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
+        e.mesh.scale.z = e.scaleZ * (1 - 0.32 * idleBlink);
+      }
       if (koalaIdle !== null) {
         e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
         e.mesh.position.y = blinkedY(e.restY, e.centerY, eyeOpenness(pose.eyeScaleY, idleBlink));
@@ -608,6 +672,10 @@ function buildCreature(
     const t = ms / 1000;
     if (motionLast !== null) motionTime = advanceMotionTime(motionTime, (ms - motionLast) / 1000, motion.speed);
     motionLast = ms;
+    if (isBear) {
+      bearTime = bearAdvance(bearTime, bearLast === null ? 0 : t - bearLast, bearRates.speed);
+      bearLast = t;
+    }
     if (octLast !== null) octTime = octopusAdvanceTime(octTime, (ms - octLast) / 1000, octRates.speed);
     octLast = ms;
     if (koalaIdle !== null) applyKoalaIdle(ms);
