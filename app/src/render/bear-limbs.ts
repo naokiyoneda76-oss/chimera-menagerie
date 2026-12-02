@@ -10,26 +10,27 @@ export type LegV3 = [number, number, number];
 // Fore limb: a near-vertical column under the shoulder, elbow tucked a little back at the brisket, forearm tapering to the wrist, and a broad
 // paw that reaches forward of the wrist (sole 0.17 x 0.26).
 export const BEAR_FORE_LEG: readonly (readonly [number, number, number, number, number])[] = [
-  [0.15, 0.64, 1.12, 0.124, 0.159], // root, buried in the shoulder
-  [0.155, 0.48, 1.15, 0.116, 0.142], // upper arm (inside the torso)
-  [0.158, 0.37, 1.13, 0.104, 0.118], // elbow, a little behind the shoulder line, at the brisket
-  [0.155, 0.25, 1.16, 0.087, 0.094], // forearm
-  [0.152, 0.14, 1.185, 0.071, 0.076], // wrist: the thinnest point
-  [0.152, 0, 1.235, 0.1, 0.153], // paw sole
+  [0.14, 0.62, 1.03, 0.085, 0.1], // root, deep inside the shoulder mass (the torso is 0.29 wide there)
+  [0.15, 0.46, 1.04, 0.095, 0.11], // upper arm, inside
+  [0.155, 0.36, 1.05, 0.105, 0.12], // elbow at the brisket: the limb leaves the chest here, well behind its front
+  [0.155, 0.25, 1.07, 0.085, 0.095], // forearm
+  [0.152, 0.14, 1.095, 0.065, 0.07], // wrist: the thinnest point
+  [0.152, 0, 1.15, 0.092, 0.14], // paw sole
 ];
-// Hind limb: a heavy ham merged into the rump (its outer side shows past the flank), the stifle forward, the shin sloping back to the hock,
-// and a long plantigrade foot (sole 0.16 x 0.30) with the heel under the hock.
+// Hind limb: the ham inside the rump (nothing of it shows past the flank or the back), the leg leaving the belly under line, the shin sloping back
+// to the hock, and a long plantigrade foot (sole 0.18 x 0.33) with the heel under the hock.
 export const BEAR_HIND_LEG: readonly (readonly [number, number, number, number, number])[] = [
-  [0.135, 0.7, 0.3, 0.136, 0.206], // hip, buried in the rump
-  [0.15, 0.56, 0.36, 0.132, 0.195], // ham
-  [0.15, 0.42, 0.42, 0.106, 0.136], // stifle, forward
-  [0.146, 0.28, 0.34, 0.083, 0.097], // shin, sloping back
-  [0.142, 0.15, 0.26, 0.071, 0.083], // hock / ankle
-  [0.142, 0, 0.33, 0.094, 0.177], // foot sole
+  [0.12, 0.62, 0.32, 0.09, 0.13], // hip, inside the rump
+  [0.14, 0.5, 0.36, 0.105, 0.14], // ham, inside
+  [0.148, 0.4, 0.4, 0.105, 0.125], // knee at the belly under line
+  [0.146, 0.28, 0.34, 0.08, 0.095], // shin, sloping back
+  [0.142, 0.15, 0.27, 0.065, 0.075], // hock
+  [0.142, 0, 0.33, 0.09, 0.165], // foot sole
 ];
 export const BEAR_LEG_PATH_SAMPLES = 24; // tube rings along the limb (from the root to the wrist / ankle)
-export const BEAR_LEG_SIDES = 20;
+export const BEAR_LEG_SIDES = 56; // enough around the paw rim to resolve five toes
 export const BEAR_PAW_RINGS = 9; // horizontal rings of the paw loft, from the wrist ring down to the sole
+export const BEAR_TOES = { count: 5, pitch: 0.42, reach: 0.85, depth: 0.15 } as const; // toe lobes across the front of the paw: spacing (rad around the ring), half arc, groove depth (share of the ring radius)
 export const BEAR_PAW_ROUND = 4; // sole edge profile (1 - u^p)^(1/p): p > 2 gives a flat sole with a rounded rim
 
 // Uniform Catmull-Rom with clamped ends, through the control rows (each row any length), samples + 1 rows out.
@@ -76,7 +77,7 @@ export function bearLegGrid(rows: readonly (readonly number[])[], side: number):
   const path = bearCatmull(tube.map((r) => [side * r[0]!, r[1]!, r[2]!, r[3]!, r[4]!]), BEAR_LEG_PATH_SAMPLES);
   const S = BEAR_LEG_SIDES;
   const rings: LegV3[][] = [];
-  const ringAt = (c: LegV3, t: LegV3, rx: number, rz: number): LegV3[] => {
+  const ringAt = (c: LegV3, t: LegV3, rx: number, rz: number, toes = 0): LegV3[] => {
     // u: across (the x axis made perpendicular to the path); v: front to back, the right-handed partner of u about the path.
     const d = t[0];
     const u = norm([1 - t[0] * d, -t[1] * d, -t[2] * d]);
@@ -84,8 +85,14 @@ export function bearLegGrid(rows: readonly (readonly number[])[], side: number):
     const ring: LegV3[] = [];
     for (let j = 0; j < S; j++) {
       const th = (2 * Math.PI * j) / S;
-      const a = rx * Math.cos(th);
-      const b = rz * Math.sin(th);
+      // toe lobes: around the front of the paw (th = pi / 2, +z) the radius swings with the toe pitch, so the rim has five rounded lobes and four grooves
+      let m = 1;
+      if (toes > 0) {
+        const phi = Math.atan2(Math.sin(th - Math.PI / 2), Math.cos(th - Math.PI / 2));
+        m = 1 + BEAR_TOES.depth * toes * (1 - smooth(BEAR_TOES.reach, BEAR_TOES.reach + 0.25, Math.abs(phi))) * (Math.cos((2 * Math.PI * phi) / BEAR_TOES.pitch) - 1) * 0.5;
+      }
+      const a = rx * m * Math.cos(th);
+      const b = rz * m * Math.sin(th);
       ring.push([c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b, c[2] + u[2] * a + v[2] * b]);
     }
     return ring;
@@ -112,7 +119,7 @@ export function bearLegGrid(rows: readonly (readonly number[])[], side: number):
     const u = Math.max(0, (t - 0.72) / 0.28);
     const round = Math.pow(1 - Math.pow(u, BEAR_PAW_ROUND), 1 / BEAR_PAW_ROUND);
     const c: LegV3 = [last[0]! + (sole[0] - last[0]!) * flare, last[1]! * (1 - t), last[2]! + (sole[2] - last[2]!) * flare];
-    rings.push(ringAt(c, [0, -1, 0], (last[3]! + (paw[3]! - last[3]!) * flare) * round, (last[4]! + (paw[4]! - last[4]!) * flare) * round));
+    rings.push(ringAt(c, [0, -1, 0], (last[3]! + (paw[3]! - last[3]!) * flare) * round, (last[4]! + (paw[4]! - last[4]!) * flare) * round, smooth(0.15, 0.5, t)));
   }
   return { rings, top: [path[0]![0]!, path[0]![1]! + 0.02, path[0]![2]!], bottom: sole };
 }

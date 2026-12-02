@@ -554,7 +554,7 @@ test('bear: one surface part for body, neck, head and the four legs (no head ell
   const b = part(s.parts, 'body');
   assert.equal(b.kind, 'surface');
   assert.ok(!s.parts.some((p) => p.name === 'head' || p.name === 'neck' || p.kind === 'cone' || p.name.startsWith('leg-') || p.name.startsWith('foot-')));
-  assert.ok(!s.parts.some((p) => p.name.startsWith('socket') || p.name.startsWith('brow') || p.name.startsWith('cheek')));
+  assert.ok(!s.parts.some((p) => p.name.startsWith('socket') || p.name.startsWith('tuft')), 'no eye rings and no stray lumps');
   assert.equal(b.color, part(s.parts, 'body').color);
   for (const k of ['headRgb', 'muzzleRgb', 'lowerRgb', 'yaw', 's', 'fullness', 'lean']) assert.ok(typeof b.params[k] === 'number', k);
   assert.ok(b.params.yaw! < 0);

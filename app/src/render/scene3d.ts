@@ -5,7 +5,7 @@ import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../crea
 import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
 import {
-  BEAR_CHIN, BEAR_EAR, BEAR_EYE, BEAR_INNER_EAR, BEAR_MOUTH, BEAR_NOSE, BEAR_TAIL, BEAR_WEATHER_RESPONSE, BEAR_YAW, bearFootprint, bearFramingHeight,
+  BEAR_BROW, BEAR_CHEEK, BEAR_CHIN, BEAR_EAR, BEAR_EYE, BEAR_INNER_EAR, BEAR_MOUTH, BEAR_NOSE, BEAR_TAIL, BEAR_WEATHER_RESPONSE, BEAR_YAW, bearFootprint, bearFramingHeight,
   bearHeadPivot, bearPivotScene, bearScale, bearShapeOf, bearShapeParams, bearSurfaceAt, type BearShape, type V3,
 } from './bear-body.ts';
 
@@ -1500,12 +1500,34 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     });
   }
 
+  // Brow ridges and cheek ruffs: raised forms in the head colour (the same colour as the surface under them, so they read by their shading, not by an
+  // outline): a bar of fur over each eye, slanting down toward the nose, and a flattened ruff on each side of the jaw.
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const B = BEAR_BROW;
+    const bq = bearSurfaceAt(sh, B.z, side > 0 ? B.theta : Math.PI - B.theta);
+    const byaw = Math.asin(Math.max(-1, Math.min(1, bq.n[0])));
+    const bpitch = Math.asin(Math.max(-1, Math.min(1, -bq.n[1] / Math.cos(byaw))));
+    add({
+      kind: 'sphere', name: `brow-${nm}`, position: toHead(along(bq, -B.sink)), scale: v3(1, B.r[1] / B.r[0], B.r[2] / B.r[0]), rotation: v3(bpitch, byaw, -side * B.slant),
+      color: col(head.primary), params: { radius: r4(B.r[0] * s) }, ...head3,
+    });
+    const K = BEAR_CHEEK;
+    const kq = bearSurfaceAt(sh, K.z, side > 0 ? K.theta : Math.PI - K.theta);
+    const kyaw = Math.asin(Math.max(-1, Math.min(1, kq.n[0])));
+    const kpitch = Math.asin(Math.max(-1, Math.min(1, -kq.n[1] / Math.cos(kyaw))));
+    add({
+      kind: 'sphere', name: `cheek-${nm}`, position: toHead(along(kq, -K.sink)), scale: v3(1, K.r[1] / K.r[0], K.r[2] / K.r[0]), rotation: v3(kpitch, kyaw, 0),
+      color: col(head.primary), params: { radius: r4(K.r[0] * s) }, ...head3,
+    });
+  }
+
   // Nose pad at the tip of the muzzle, facing forward and a little up; the chin (the lower jaw, part 'muzzle') under the muzzle in the light tone;
   // the lip line from under the nose back along both sides.
   const N = BEAR_NOSE;
   const tip = bearSurfaceAt(sh, N.z, Math.PI / 2);
   add({
-    kind: 'sphere', name: 'nose', position: toHead([0, tip.p[1] - 0.012, tip.p[2] + 0.004]), scale: v3(1, N.r[1] / N.r[0], N.r[2] / N.r[0]), rotation: v3(N.pitch, 0, 0),
+    kind: 'sphere', name: 'nose', position: toHead([0, tip.p[1] + 0.004, tip.p[2] - 0.012]), scale: v3(1, N.r[1] / N.r[0], N.r[2] / N.r[0]), rotation: v3(N.pitch, 0, 0),
     color: col(bearNoseShade(head.primary)), params: { radius: r4(N.r[0] * s) }, ...head3,
   });
   const C = BEAR_CHIN;
@@ -1521,6 +1543,9 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     const z = Mo.front - (Mo.front - Mo.back) * t * t;
     lip.push(toHead(along(bearSurfaceAt(sh, z, -Math.PI / 2 + Mo.spread * t), Mo.radius * 0.4)));
   }
+  // philtrum: from under the nose pad down the rounded muzzle end (the centre line under the pole) to the middle of the lip line, so the nose runs into the mouth
+  const phil: Vec3[] = [1.924, 1.918, 1.909, Mo.front].map((z) => toHead(along(bearSurfaceAt(sh, z, -Math.PI / 2), Mo.radius * 0.4)));
+  add({ kind: 'tube', name: 'mouth-philtrum', position: Z0, scale: ONE, rotation: Z0, color: col(bearNoseShade(head.primary)), params: { radius: r4(Mo.radius * 0.9 * s) }, points: phil, ...head3 });
   add({ kind: 'tube', name: 'mouth', position: Z0, scale: ONE, rotation: Z0, color: col(bearNoseShade(head.primary)), params: { radius: r4(Mo.radius * s) }, points: lip, ...head3 });
 
   // Eyes (cream ball, dark iris and pupil, highlight) seated at the stop, facing the surface normal: small and dark, both gazes parallel. Wilted: the
@@ -1532,8 +1557,11 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
   const iris = col(headShade(head.secondary));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    const fr = bearSurfaceAt(sh, Ey.z, side > 0 ? Ey.theta : Math.PI - Ey.theta);
-    const n = fr.n;
+    const fr0 = bearSurfaceAt(sh, Ey.z, side > 0 ? Ey.theta : Math.PI - Ey.theta);
+    // the eye faces mostly outward and forward (a bear looks ahead), only a little up: the surface normal with its up part reduced and a forward part added
+    const nl = Math.hypot(fr0.n[0] * 0.8, fr0.n[1] * 0.3, fr0.n[2] + 0.55) || 1;
+    const n: V3 = [(fr0.n[0] * 0.8) / nl, (fr0.n[1] * 0.3) / nl, (fr0.n[2] + 0.55) / nl];
+    const fr = { p: fr0.p, n };
     const yaw = Math.asin(Math.max(-1, Math.min(1, n[0])));
     const pitch = Math.asin(Math.max(-1, Math.min(1, -n[1] / Math.cos(yaw))));
     const rot = v3(pitch, yaw, 0);

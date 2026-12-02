@@ -18,30 +18,34 @@ export const BEAR_BODY_ROWS: readonly (readonly [number, number, number, number,
   [0.05, 0.76, 0.46, 0.17, 2.3],
   [0.12, 0.8, 0.44, 0.22, 2.4],
   [0.24, 0.8, 0.435, 0.25, 2.4], // rump top 0.80
-  [0.4, 0.805, 0.44, 0.252, 2.4],
-  [0.6, 0.825, 0.42, 0.255, 2.4], // flank: the under line rises toward the hind legs
-  [0.8, 0.885, 0.385, 0.268, 2.4],
-  [0.98, 0.945, 0.355, 0.285, 2.4],
-  [1.14, 1.0, 0.345, 0.29, 2.4], // withers hump (1.0) above the shoulders, brisket the lowest under line
-  [1.26, 0.955, 0.36, 0.285, 2.3],
-  [1.35, 0.9, 0.42, 0.265, 2.2], // shoulder front, the neck begins
-  [1.42, 0.86, 0.47, 0.235, 2.1], // stocky neck
-  [1.48, 0.835, 0.51, 0.21, 2.0], // occiput
-  [1.56, 0.83, 0.52, 0.2, 2.0], // cranium, widest
-  [1.64, 0.8, 0.52, 0.18, 2.0],
-  [1.7, 0.75, 0.515, 0.15, 2.0], // stop: forehead steps down to the muzzle
-  [1.78, 0.7, 0.505, 0.125, 2.0], // muzzle
-  [1.86, 0.66, 0.505, 0.1, 2.1],
-  [1.92, 0.628, 0.51, 0.078, 2.1],
-  [1.955, 0.6, 0.52, 0.045, 2.0],
-  [1.972, 0.565, 0.545, 0.018, 2.0],
-  [1.976, 0.555, 0.555, 0.0, 2.0], // nose pole
+  [0.38, 0.805, 0.44, 0.252, 2.4],
+  [0.56, 0.825, 0.42, 0.255, 2.4], // flank: the under line rises toward the hind legs
+  [0.74, 0.875, 0.385, 0.268, 2.4],
+  [0.92, 0.94, 0.355, 0.28, 2.4],
+  [1.06, 0.985, 0.345, 0.288, 2.4],
+  [1.18, 1.0, 0.345, 0.29, 2.4], // withers hump (1.0) over the fore legs, brisket the lowest under line
+  [1.26, 0.97, 0.365, 0.28, 2.3],
+  [1.32, 0.915, 0.425, 0.255, 2.2], // the neck begins: short and stocky
+  [1.38, 0.87, 0.48, 0.23, 2.1],
+  [1.44, 0.845, 0.51, 0.21, 2.0], // occiput
+  [1.52, 0.835, 0.52, 0.205, 2.0], // cranium and cheeks, widest
+  [1.6, 0.825, 0.52, 0.198, 2.0],
+  [1.67, 0.8, 0.52, 0.185, 2.0], // forehead
+  [1.72, 0.76, 0.52, 0.165, 2.0], // brow: the forehead drops
+  [1.76, 0.725, 0.515, 0.155, 2.0], // stop: a clear step down to a broad muzzle
+  [1.81, 0.7, 0.51, 0.15, 2.1], // muzzle: short, deep and wide
+  [1.85, 0.68, 0.51, 0.14, 2.2],
+  [1.88, 0.66, 0.515, 0.122, 2.2],
+  [1.9, 0.64, 0.52, 0.1, 2.1], // the end rounds off (a blunt, wide nose, not a point)
+  [1.915, 0.615, 0.53, 0.07, 2.0],
+  [1.923, 0.585, 0.54, 0.035, 2.0],
+  [1.926, 0.565, 0.555, 0.0, 2.0], // nose pole
 ];
 export const BEAR_BODY_SUB = 3; // rings per row segment
 export const BEAR_BODY_SIDES = 36;
-export const BEAR_Z_MID = BEAR_BODY_ROWS[BEAR_BODY_ROWS.length - 1]![0] / 2; // the body is centred on z, so it turns about its middle
-export const BEAR_PIVOT_Z = 1.35; // raw z of the head group pivot (the neck base at the shoulder front); the head turns about it
-export const BEAR_DROOP_FROM = 1.1; // the droop bends the neck between here and the pivot; everything ahead of the pivot turns rigidly
+export const BEAR_Z_MID = 0.73; // the scene frame is centred on the footprint of the four soles (raw z 0.165 to 1.29), so the contact shadow sits under them
+export const BEAR_PIVOT_Z = 1.32; // raw z of the head group pivot (the neck base at the shoulder front); the head turns about it
+export const BEAR_DROOP_FROM = 1.18; // the droop bends the neck between here and the pivot; everything ahead of the pivot turns rigidly
 export const BEAR_YAW = (-25 * Math.PI) / 180; // default view: the nose turns 25 degrees, so the default camera (37 degrees) sees a 3/4 profile
 export const BEAR_WEATHER_RESPONSE = 0.5; // share of (bulk x posture width - 1) that reaches the torso width and belly depth
 export const BEAR_LEAN_RESPONSE = 0.5; // share of the posture tilt that leans the body sideways (the paws stay put)
@@ -218,7 +222,7 @@ export class BearSurface {
       for (let j = 0; j < S; j++) {
         const th = (2 * Math.PI * j) / S;
         pts.push(bearRingPoint(ring, th));
-        meta(ring.z, smooth(1.28, 1.46, ring.z), smooth(1.71, 1.8, ring.z) * smooth(-0.05, -0.55, Math.sin(th)));
+        meta(ring.z, smooth(1.26, 1.42, ring.z), smooth(1.76, 1.84, ring.z) * smooth(-0.05, -0.55, Math.sin(th)));
       }
     }
     const top = pts.length;
@@ -414,12 +418,15 @@ export function bearFramingHeight(sh: BearShape): number {
   const key = `${sh.s}|${sh.fullness}|${sh.lean}`;
   const hit = framingCache.get(key);
   if (hit !== undefined) return hit;
-  const pts = new BearSurface(sh, 1).world();
+  const surf = new BearSurface(sh, 1);
+  const pts = surf.world();
   // Per view (24 azimuths x 6 polar angles from 20 to 75 degrees): a point fits when |h| <= f H and |(y - H / 2) sin(polar) - d cos(polar)| <= f H,
   // with f = BEAR_FIT_FRACTION / 1.6 (h across the view, d toward the camera). Each bound is linear in H, so the smallest H is a maximum of ratios.
   const f = BEAR_FIT_FRACTION / 1.6;
   let H = 0;
   for (const p of pts) H = Math.max(H, p[1]);
+  // (every vertex of the body, every fourth of the legs: the legs are smooth tubes and their rims are covered by the paw rings)
+  const sample = pts.filter((_, i) => !surf.isLeg(i) || i % 4 === 0);
   for (let ai = 0; ai < 24; ai++) {
     const az = (ai / 24) * 2 * Math.PI;
     const [ca, sa] = [Math.cos(az), Math.sin(az)];
@@ -429,7 +436,7 @@ export function bearFramingHeight(sh: BearShape): number {
       let maxH = 0;
       let maxV = -Infinity;
       let minV = Infinity;
-      for (const p of pts) {
+      for (const p of sample) {
         maxH = Math.max(maxH, Math.abs(p[0] * ca - p[2] * sa));
         const v = p[1] * sp - (p[0] * sa + p[2] * ca) * cp;
         maxV = Math.max(maxV, v);
@@ -447,26 +454,34 @@ export function bearScale(): number {
   if (SCALE === null) SCALE = BEAR_TARGET_FRAMING / bearFramingHeight({ s: 1, fullness: 1, lean: 0 });
   return SCALE;
 }
-// Half extents (world x, z) of the four soles after the default yaw: the contact shadow ellipse is sized from them.
+// Half extents (world x, z) of the four soles after the default yaw: the contact shadow ellipse is sized from them. The soles are the leg rings at
+// the ground; the legs are not moved by the weather or the lean there, so this needs no mesh.
+let FOOT: V3[] | null = null;
 export function bearFootprint(sh: BearShape, yaw = BEAR_YAW): [number, number] {
-  const s = new BearSurface(sh, 1);
-  const pts = s.world();
+  if (FOOT === null) {
+    FOOT = [];
+    for (const g of bearLegGrids()) for (const ring of g.rings.slice(-2)) for (const q of ring) FOOT.push(q);
+  }
   let mx = 0;
   let mz = 0;
   const [c, si] = [Math.cos(yaw), Math.sin(yaw)];
-  pts.forEach((p, i) => {
-    if (!s.isLeg(i) || p[1] > 0.02 * sh.s) return;
-    mx = Math.max(mx, Math.abs(p[0] * c + p[2] * si));
-    mz = Math.max(mz, Math.abs(-p[0] * si + p[2] * c));
-  });
+  for (const q of FOOT) {
+    if (q[1] > 0.02) continue;
+    const x = q[0] * sh.s;
+    const z = (q[2] - BEAR_Z_MID) * sh.s;
+    mx = Math.max(mx, Math.abs(x * c + z * si));
+    mz = Math.max(mz, Math.abs(-x * si + z * c));
+  }
   return [mx, mz];
 }
 
 // ---- face landmarks (raw z, ring angle; sizes in u) ----
-export const BEAR_EYE = { z: 1.69, theta: (42 * Math.PI) / 180, r: 0.028 } as const; // dark, seated eyes at the stop (diameter 0.16 of the head width)
-export const BEAR_EAR = { z: 1.5, theta: (52 * Math.PI) / 180, r: [0.062, 0.056, 0.026] as V3, sink: 0.012 } as const; // small round ears on the rear skull
-export const BEAR_INNER_EAR = { r: 0.036, thick: 0.01 } as const;
-export const BEAR_NOSE = { z: 1.958, r: [0.046, 0.03, 0.03] as V3, pitch: -0.35 } as const; // the nose pad at the tip, facing forward and a little up
-export const BEAR_CHIN = { z: 1.84, theta: -Math.PI / 2, r: [0.06, 0.03, 0.085] as V3, sink: 0.012 } as const; // the lower jaw under the muzzle (part 'muzzle')
-export const BEAR_MOUTH = { front: 1.945, back: 1.8, spread: (58 * Math.PI) / 180, radius: 0.0075 } as const; // the lip line: from under the nose back along both sides
+export const BEAR_EYE = { z: 1.66, theta: (42 * Math.PI) / 180, r: 0.03 } as const; // dark, seated eyes just behind the stop
+export const BEAR_BROW = { z: 1.705, theta: (64 * Math.PI) / 180, r: [0.075, 0.022, 0.034] as V3, slant: 0.32, sink: 0.012 } as const; // brow ridge: a raised bar of fur over each eye
+export const BEAR_CHEEK = { z: 1.55, theta: (-14 * Math.PI) / 180, r: [0.07, 0.06, 0.05] as V3, sink: 0.022 } as const; // cheek ruff on each side of the jaw
+export const BEAR_EAR = { z: 1.455, theta: (56 * Math.PI) / 180, r: [0.075, 0.07, 0.03] as V3, sink: 0.014 } as const; // round ears on the rear skull
+export const BEAR_INNER_EAR = { r: 0.046, thick: 0.01 } as const;
+export const BEAR_NOSE = { z: 1.905, r: [0.054, 0.034, 0.038] as V3, pitch: -0.12 } as const; // a broad pad on the rounded muzzle end
+export const BEAR_CHIN = { z: 1.805, theta: -Math.PI / 2, r: [0.07, 0.03, 0.09] as V3, sink: 0.012 } as const; // the lower jaw under the muzzle (part 'muzzle')
+export const BEAR_MOUTH = { front: 1.9, back: 1.77, spread: (62 * Math.PI) / 180, radius: 0.008 } as const; // lip line, and a short philtrum under the nose
 export const BEAR_TAIL = { z: 0.07, theta: Math.PI / 2 - 0.5, r: 0.045 } as const; // high on the rump, on the centre line seen from behind

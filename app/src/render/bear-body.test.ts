@@ -21,21 +21,21 @@ export function bearMetrics(sh: BearShape = NEUTRAL): Record<string, number> {
   const zMax = Math.max(...body.map((p) => p[2]));
   const nose = body.reduce((a, b) => (b[2] > a[2] ? b : a));
   const hump = body.reduce((a, b) => (b[1] > a[1] ? b : a));
-  const shoulder = 2 * maxX(within(0.9, 1.3));
+  const shoulder = 2 * maxX(within(0.8, 1.3));
   const hips = 2 * maxX(within(0.2, 0.6));
-  const head = 2 * maxX(within(1.45, 1.7));
-  const occiput = 1.48;
-  const stop = 1.7;
+  const head = 2 * maxX(within(1.45, 1.68));
+  const occiput = 1.44;
+  const stop = 1.76;
   const soles = legs.filter((p) => p[1] < 0.02);
   return {
     length: zMax - zMin,
     humpTop: maxY(body),
     humpFromFront: (zMax - hump[2]) / (zMax - zMin),
     rumpTop: maxY(within(0.2, 0.5)),
-    skullTop: maxY(within(1.45, 1.7)),
+    skullTop: maxY(within(1.45, 1.68)),
     noseHeight: nose[1],
     bellyClearance: minY(within(0.4, 1.3)),
-    brisketClearance: minY(within(0.95, 1.3)),
+    brisketClearance: minY(within(0.9, 1.3)),
     flankClearance: minY(within(0.4, 0.7)),
     shoulderWidth: shoulder,
     hipWidth: hips,
@@ -43,7 +43,7 @@ export function bearMetrics(sh: BearShape = NEUTRAL): Record<string, number> {
     headToShoulder: head / shoulder,
     headLength: zMax - occiput,
     muzzleToSkull: (zMax - stop) / (stop - occiput),
-    neckDepth: maxY(within(1.38, 1.46)) - minY(within(1.38, 1.46)),
+    neckDepth: maxY(within(1.3, 1.4)) - minY(within(1.3, 1.4)),
     headDepth: maxY(within(1.5, 1.6)) - minY(within(1.5, 1.6)),
     soleMinY: Math.min(...legs.map((p) => p[1])),
     soleVertices: soles.length,
@@ -52,9 +52,9 @@ export function bearMetrics(sh: BearShape = NEUTRAL): Record<string, number> {
 
 test('bear structure metrics: a horizontal quadruped with a distinct shoulder hump, a lower head and a belly with room under it', () => {
   const m = bearMetrics();
-  assert.ok(m.length! >= 1.85 && m.length! <= 2.05, `length ${m.length}`);
+  assert.ok(m.length! >= 1.85 && m.length! <= 1.98, `length ${m.length}`);
   assert.ok(Math.abs(m.humpTop! - 1) < 0.01, `hump ${m.humpTop}`);
-  assert.ok(m.humpFromFront! >= 0.3 && m.humpFromFront! <= 0.45, `hump position ${m.humpFromFront}`);
+  assert.ok(m.humpFromFront! >= 0.3 && m.humpFromFront! <= 0.4, `hump position ${m.humpFromFront}`);
   assert.ok(m.rumpTop! >= 0.78 && m.rumpTop! <= 0.84, `rump ${m.rumpTop}`);
   assert.ok(m.humpTop! - m.skullTop! >= 0.1, `skull ${m.skullTop} below the hump`);
   assert.ok(m.noseHeight! >= 0.5 && m.noseHeight! <= 0.58, `nose height ${m.noseHeight}`);
@@ -63,8 +63,8 @@ test('bear structure metrics: a horizontal quadruped with a distinct shoulder hu
   assert.ok(m.shoulderWidth! >= 0.5 && m.shoulderWidth! <= 0.62, `shoulder ${m.shoulderWidth}`);
   assert.ok(m.shoulderWidth! / m.hipWidth! >= 1.05 && m.shoulderWidth! / m.hipWidth! <= 1.2, `shoulders against hips ${m.shoulderWidth! / m.hipWidth!}`);
   assert.ok(m.headToShoulder! >= 0.55 && m.headToShoulder! <= 0.8, `head against shoulders ${m.headToShoulder}`);
-  assert.ok(m.headLength! >= 0.48 && m.headLength! <= 0.56, `head length ${m.headLength}`);
-  assert.ok(m.muzzleToSkull! >= 0.9 && m.muzzleToSkull! <= 1.4, `muzzle to skull ${m.muzzleToSkull}`);
+  assert.ok(m.headLength! >= 0.46 && m.headLength! <= 0.56, `head length ${m.headLength}`);
+  assert.ok(m.muzzleToSkull! >= 0.5 && m.muzzleToSkull! <= 0.7, `muzzle to skull ${m.muzzleToSkull}`);
   assert.ok(m.neckDepth! >= 0.9 * m.headDepth!, 'the neck is as deep as the head');
 });
 
@@ -127,7 +127,7 @@ test('bear surface: valid indices, finite unit normals, fixed vertex count, dete
     assert.ok(Math.abs(l - 1) < 1e-4, `normal ${v} ${l}`);
   }
   assert.deepEqual(Array.from(new BearSurface(sh, [1, 1, 1]).positions), Array.from(s.positions));
-  assert.ok(s.vertexCount < 6000 && s.triangleCount < 12000, 'a light mesh: one buffer set, no per-mount extraction');
+  assert.ok(s.vertexCount < 11000 && s.triangleCount < 22000, 'a light mesh: one buffer set, no per-mount extraction');
   assert.equal(BEAR_BODY_SIDES % 4, 0);
   assert.ok(BEAR_BODY_ROWS.length > 10);
 });
@@ -142,8 +142,8 @@ test('bear normals face outward: the top of the torso points up, the sole points
 });
 
 test('bear face landmarks sit on the surface with outward normals; both eyes mirror each other', () => {
-  const l = bearSurfaceAt(NEUTRAL, 1.69, Math.PI - 0.7);
-  const r = bearSurfaceAt(NEUTRAL, 1.69, 0.7);
+  const l = bearSurfaceAt(NEUTRAL, 1.66, Math.PI - 0.7);
+  const r = bearSurfaceAt(NEUTRAL, 1.66, 0.7);
   assert.ok(Math.abs(l.p[0] + r.p[0]) < 1e-9 && Math.abs(l.p[1] - r.p[1]) < 1e-9 && Math.abs(l.p[2] - r.p[2]) < 1e-9);
   assert.ok(r.n[0] > 0.3 && l.n[0] < -0.3);
   assert.ok(Math.abs(Math.hypot(...r.n) - 1) < 1e-9);
