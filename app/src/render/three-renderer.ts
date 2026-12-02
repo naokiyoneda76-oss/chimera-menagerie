@@ -34,9 +34,10 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
+  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflySpineMesh, composeButterflyPose, liftButterflySpine,
+  clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
-  type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
+  type ButterflyWingKind, type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
 } from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
@@ -131,11 +132,51 @@ class RingPath extends Curve<Vector3> {
   }
 }
 
+// Butterfly body: one swept tube with its own ring count (the 48 x 14 tube defaults are not used), blended from color to color2 along the arc.
+function spineGeometry(part: ScenePart): BufferGeometry {
+  const p = part.params;
+  const mesh = butterflySpineMesh(part.points ?? [], part.radiusProfile ?? [], p.rings ?? 56, p.segments ?? 20);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  const c1 = new Color(part.color);
+  const c2 = new Color(part.color2 ?? part.color);
+  const colors = new Float32Array(mesh.positions.length);
+  const from = p.blendFrom ?? 0;
+  const to = p.blendTo ?? 1;
+  const mix = new Color();
+  for (let i = 0; i <= mesh.rings; i++) {
+    const u = Math.min(1, Math.max(0, (mesh.ringT[i]! - from) / (to - from || 1)));
+    mix.copy(c1).lerp(c2, u * u * (3 - 2 * u));
+    for (let s = 0; s < mesh.segments; s++) mix.toArray(colors, (i * mesh.segments + s) * 3);
+  }
+  g.setAttribute('color', new BufferAttribute(colors, 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  g.computeVertexNormals();
+  g.userData.spine = { ringT: mesh.ringT, segments: mesh.segments };
+  return g;
+}
+
+// Butterfly wing: ribbon grid with a front and a back face (see butterflyRibbonMesh).
+function ribbonGeometry(part: ScenePart): BufferGeometry {
+  const p = part.params;
+  const kind: ButterflyWingKind = p.kindIndex === 1 ? 'hind' : 'fore';
+  const mesh = butterflyRibbonMesh(part.points ?? [], p.cols ?? 24, p.rows ?? 12, kind, p.unit ?? 1);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  g.computeVertexNormals();
+  return g;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'spine':
+      return spineGeometry(part);
+    case 'ribbon':
+      return ribbonGeometry(part);
     case 'sphere': {
-      const g = new SphereGeometry(p.radius ?? 1, 32, 24);
+      const g = new SphereGeometry(p.radius ?? 1, p.widthSegments ?? 32, p.heightSegments ?? 24);
       const top = p.topTaper ?? 0;
       const bottom = p.bottomFull ?? 0;
       if (top !== 0 || bottom !== 0) {
@@ -292,12 +333,19 @@ function buildCreature(
   const octLift = description.parts.map(octopusLiftOf).find((l) => l !== null) ?? null;
   const octArms: { mesh: Mesh; arm: OctopusArmBinding; at: Vec3; rest: Float32Array | null; ringU: number[]; ring: number }[] = [];
   let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
+  // Butterfly: the swept spine (rest vertices cached so the head lift is rebuilt absolutely) and the flap groups of its wings.
+  let bfSpineMesh: Mesh | null = null;
+  let bfSpineRest: Float32Array | null = null;
+  let bfLift = 0;
+  const bfSpine = description.parts.find((p) => p.kind === 'spine');
+  const flapGroups = new Map<number, Group>();
   for (const part of description.parts) {
     const geometry = geometryFor(part);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.color),
+      color: new Color(part.kind === 'spine' ? '#ffffff' : part.color), // the spine carries its colours per vertex
+      vertexColors: part.kind === 'spine',
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,
@@ -317,14 +365,27 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
+    if (part.flap !== undefined) {
+      let fg = flapGroups.get(part.flap.side);
+      if (fg === undefined) {
+        fg = new Group();
+        fg.position.set(...part.flap.pivot);
+        rig.add(fg);
+        flapGroups.set(part.flap.side, fg);
+      }
+      mesh.position.set(part.position[0] - part.flap.pivot[0], part.position[1] - part.flap.pivot[1], part.position[2] - part.flap.pivot[2]);
+      fg.add(mesh);
+    } else (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
     if (geometry.userData.sweep !== undefined) {
       sweepBody = geometry.userData.sweep as SweepMesh;
       sweepGeometry = geometry;
     }
-    if (part.name === 'body') {
+    if (part.kind === 'spine') {
+      bfSpineMesh = mesh;
+      bfSpineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
+    } else if (part.name === 'body') {
       const spine = spineMotionOf(part, description.headGroup.pivot);
       if (spine !== null) {
         spineMesh = mesh;
@@ -572,6 +633,31 @@ function buildCreature(
       mesh.geometry.computeVertexNormals();
       mesh.geometry.computeBoundingSphere();
       mesh.geometry.computeBoundingBox();
+    }
+    if (bfSpine !== undefined) {
+      // Butterfly idle (breathe, sway, float, blink, wing flap) composed with the reaction; every value is absolute from (time, rates, pose).
+      const bi = butterflyIdle(motionTime, motion.amplitude, bfSpine.params.unit ?? 1);
+      const composed = composeButterflyPose(bi, pose, description.headGroup.tilt);
+      group.position.y = composed.groupY;
+      headGroup.rotation.x = composed.headRotX;
+      for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * composed.eyeScale;
+      group.rotation.set(bi.rotX, 0, bi.rotZ);
+      group.scale.set(1 + bi.breath, 1 + bi.breath * 0.32, 1 + bi.breath);
+      if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * bi.shadow, contactBase.y * bi.shadow, 1);
+      for (const [side, fg] of flapGroups) fg.rotation.y = butterflyFlapRotationY(bi, side as 1 | -1);
+      if (bfSpineMesh !== null && bfSpineRest !== null && composed.spineLift !== bfLift) {
+        // The head lift turns the head side of the spine about the neck base so the skin follows the head group (and the raycast follows the skin).
+        bfLift = composed.spineLift;
+        const mesh = bfSpineMesh as Mesh;
+        const attr = mesh.geometry.getAttribute('position');
+        const k = bfSpine.scale[0] || 1;
+        const info = mesh.geometry.userData.spine as { ringT: ArrayLike<number>; segments: number };
+        const pv = description.headGroup.pivot;
+        liftButterflySpine(bfSpineRest, attr.array as unknown as Record<number, number>, info, [pv[0] / k, pv[1] / k, pv[2] / k], bfSpine.params.liftFrom ?? 0, bfSpine.params.liftTo ?? 1, bfLift);
+        attr.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingSphere();
+      }
     }
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);
