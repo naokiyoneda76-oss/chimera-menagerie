@@ -79,7 +79,8 @@ test('owl colours are app-derived only (palettes, wilt rule, the owl iris consta
   const f = buildScene(m, 'fresh').parts;
   const w = buildScene(m, 'stale').parts;
   assert.equal(part(f, 'body').color, m.palettes.body.primary);
-  assert.equal(part(f, 'face').color, lightPartTone(m.palettes.head.primary));
+  assert.notEqual(part(f, 'face').color, lightPartTone(m.palettes.head.primary), 'the face tone is the light head tone pulled toward the surface colour');
+  assert.equal(part(f, 'face').edgeColor, m.palettes.body.primary);
   assert.notEqual(part(f, 'ear-tuft-left-0').color, headShade(m.palettes.head.primary), 'the plumes blend the head tone into the surface colour');
   assert.equal(part(f, 'eye-iris-left').color, OWL_IRIS_COLOR);
   for (const n of ['body', 'face', 'eye-iris-left', 'beak']) assert.equal(part(w, n).color, wiltColor(part(f, n).color), n);
@@ -166,9 +167,14 @@ test('owl wilt: belly 1.02 wide and 0.95 high, head keeps its shape, lids cover 
     assert.equal(eyeF.params.ry, eyeF.params.rx);
     // lid lower edge: share of the squashed eye height below its top
     const lid = part(w.parts, `lid-${nm}`);
-    const lowEdge = lid.params.cy! - lid.params.ry!;
-    const halfH = eyeW.params.ry!;
-    near((eyeW.params.cy! + halfH - lowEdge) / (2 * halfH), WILT_LID_CLOSE.owl, 1e-9, 'lid closure');
+    // The lid IS the squashed eye outline cut at its lower edge (a clipped ellipse centred on the eye): its closure is the cut share of that outline.
+    const eyeCy = lid.params.cy! - lid.params.clipDy!;
+    near(eyeCy, eyeW.params.cy!, 1e-9, 'the lid outline is centred on the eye');
+    const lowEdge = lid.params.cy! + lid.params.clipLow!;
+    near((eyeCy + lid.params.clipRy! - lowEdge) / (2 * lid.params.clipRy!), WILT_LID_CLOSE.owl, 1e-9, 'lid closure');
+    assert.ok(lid.params.clipRx! >= eyeW.params.rx! && lid.params.clipRx! <= eyeW.params.rx! * 1.1, 'the lid width follows the eye outline');
+    assert.ok(lid.params.clipRy! >= eyeW.params.ry! && lid.params.clipRy! <= eyeW.params.ry! * 1.1, 'the lid height follows the squashed eye outline');
+    assert.equal(lid.params.faceFollow, 1, 'the lid lies on the face plane');
     assert.ok(part(w.parts, `eye-pupil-${nm}`).params.shiftY! > 0, 'gaze moves up');
     assert.equal(part(f.parts, `eye-pupil-${nm}`).params.shiftY, 0);
   }
@@ -351,7 +357,7 @@ const loftPoints = (sc: ReturnType<typeof buildScene>, names: (n: string) => boo
   return out;
 };
 
-test('structure front: head 0.80 of the chest or less, waist about half the chest, a slight neck dip, a shoulder gain from the folded wings', () => {
+test('structure front: head 0.82 to 0.88 of the chest, waist about half the chest, a slight neck dip, a shoulder gain from the folded wings', () => {
   const chest = scan(0.3, 0.55, widthAt);
   const head = scan(0.62, 0.95, widthAt);
   let neck = Infinity;
@@ -366,9 +372,9 @@ test('structure front: head 0.80 of the chest or less, waist about half the ches
   };
   const gain = scan(0.35, 0.5, silhouette) / scan(0.35, 0.5, widthAt) - 1;
   console.log(`# front: head/chest ${(head / chest).toFixed(3)} waist/chest ${waist.toFixed(3)} neck dip ${(dip * 100).toFixed(1)}% shoulder gain ${(gain * 100).toFixed(1)}%`);
-  assert.ok(head / chest <= 0.8, `head ${head / chest}`);
+  assert.ok(head / chest >= 0.82 && head / chest <= 0.88, `head ${head / chest}`); // contour round: a sloping shoulder, not a shelf (was <= 0.80)
   assert.ok(waist <= 0.62 && waist >= 0.35, `waist ${waist}`);
-  assert.ok(dip >= 0.03 && dip <= 0.06, `dip ${dip}`);
+  assert.ok(dip >= 0.01 && dip <= 0.03, `dip ${dip}`); // a faint neck dip (was 3 to 6%)
   assert.ok(gain >= 0.06 && gain <= 0.1, `gain ${gain}`);
 });
 
@@ -397,7 +403,7 @@ test('structure side: the chest leans forward of the head, the back stays near u
   const drop = (bp[0]![1] - bp[bp.length - 1]![1]) / HB;
   const belowEye = (OWL_EYE_84.y * sIn - tipY) / HB;
   console.log(`# side: chest overhang ${overhang.toFixed(3)}H back lean ${lean.toFixed(1)}deg tail behind back line ${behind.toFixed(3)}H beak forward ${fwd.toFixed(3)}H drop ${drop.toFixed(3)}H tip below eye line ${belowEye.toFixed(3)}H`);
-  assert.ok(overhang >= 0.12, `overhang ${overhang}`);
+  assert.ok(overhang >= 0.06 && overhang <= 0.12, `overhang ${overhang}`); // contour round: less horizontal chest bulge (was >= 0.12)
   assert.ok(Math.abs(lean) <= 8, `lean ${lean}`);
   assert.ok(behind >= 0.2, `tail ${behind}`);
   assert.ok(fwd >= 0.07 && drop >= 0.04 && belowEye >= 0.04, `beak ${fwd} ${drop} ${belowEye}`);
@@ -498,7 +504,7 @@ test('structure face: ONE plane, smooth heart outline, height eases to the surfa
   for (const h of ['fresh', 'stale'] as HealthState[]) {
     const sc = buildScene(m, h);
     const face = part(sc.parts, 'face');
-    assert.equal(face.color, h === 'fresh' ? lightPartTone(m.palettes.head.primary) : wiltColor(lightPartTone(m.palettes.head.primary)));
+    if (h === 'stale') assert.equal(face.color, wiltColor(part(buildScene(m, 'fresh').parts, 'face').color));
     assert.equal(face.edgeColor, h === 'fresh' ? m.palettes.body.primary : wiltColor(m.palettes.body.primary), 'fades into the surface colour: no colour border');
     const spec = owlDecalSpecOf(face.params);
     assert.ok(spec.heart > 0 && spec.faceFollow === 1 && spec.lobes === 0 && spec.dish === 0);
@@ -569,11 +575,137 @@ test('structure plumes: closed flat ribbons, short, near upright, round tips, no
 test('structure profile: perched shape constants, the chest forward offset is 0 from the head-group ring up and the head is not moved', () => {
   assert.equal(owlChestZ(OWL_YB), 0);
   assert.equal(owlChestZ(2), 0);
-  assert.ok(owlChestZ(0.95) > 0.1, 'the chest sits forward');
+  assert.ok(owlChestZ(0.95) > 0.05, 'the chest sits forward');
   assert.ok(OWL_PROFILE.baseTaper >= 0.2 && OWL_PROFILE.headShrink > 0);
   const calm = buildScene(structModel(), 'fresh');
   near(calm.headGroup.pivot[2], 0, 1e-9, 'rest pivot z');
   const ring = owlRingPoint(SH, 0.25, Math.PI / 2);
   assert.ok(ring[2] > 0, 'ring points include the forward offset');
   assert.equal(calm.framing.height, 3.1616, 'framing keeps the reference tip');
+});
+
+// ---- contour round: face rim, wilted lids on the eye, one layered tuft per side, wing roots, tail wedge ----
+test('contour face rim: the rim stands above the chord error of the tessellated body (no z-fight into a jagged line) and the colour has no white band', () => {
+  const chord = restError(OWL_TESSELLATION.rings, OWL_TESSELLATION.sides).max * OWL_TUFT_TIP_TOP; // unit space
+  assert.ok(OWL_FACE.base >= 2 * chord, `rim ${OWL_FACE.base} vs chord error ${chord}`);
+  const sc = buildScene(owl(), 'fresh');
+  const face = part(sc.parts, 'face');
+  assert.ok(owlDecalSpecOf(face.params).fadeFrom <= 0.5, 'the colour has faded to the surface colour well before the outline');
+  const lum = (hex: string): number => {
+    const n = parseInt(hex.slice(1), 16);
+    return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  };
+  assert.ok(lum(face.color) - lum(face.edgeColor!) < 0.2, 'the face tone is a gentle step from the surface colour, not white');
+});
+
+test('contour lids: the wilted lid is the eye outline cut at the closure, on the face plane, blinking with the eye (no overhang)', () => {
+  const m = owl();
+  const w = buildScene(m, 'stale');
+  assert.ok(!buildScene(m, 'fresh').parts.some((p) => p.name.startsWith('lid-')));
+  const fresh = owlShapeOf({ s: sIn });
+  for (const nm of ['left', 'right']) {
+    const lid = part(w.parts, `lid-${nm}`);
+    const iris = part(w.parts, `eye-iris-${nm}`);
+    assert.equal(lid.params.bcy, iris.params.bcy, 'the lid blinks with the eye');
+    assert.equal(lid.params.rw, iris.params.rw, 'and rolls with it');
+    const spec = owlDecalSpecOf(lid.params);
+    const d = new OwlDecal(fresh, spec);
+    const c = owlDecalCentre(fresh, spec);
+    const pivotY = owlMapY(fresh, OWL_YB);
+    const ex = iris.params.cx!;
+    const ey = iris.params.cy!;
+    let maxOut = 0;
+    let minAbove = Infinity;
+    let heightErr = 0;
+    for (let v = 0; v < d.vertexCount; v++) {
+      const x = (d.positions[v * 3]! + c[0]) / sIn;
+      const y = (d.positions[v * 3 + 1]! + c[1] + pivotY) / sIn;
+      const z = (d.positions[v * 3 + 2]! + c[2]) / sIn;
+      // inside the eye ellipse (in the front view) and above the cut line
+      maxOut = Math.max(maxOut, ((x - ex) / spec.clipRx) ** 2 + ((y - ey) / spec.clipRy) ** 2);
+      minAbove = Math.min(minAbove, y - (ey + spec.cy - ey + spec.clipLow));
+      // follows the face plane: height above the surface is the face height plus the lid offset (0.012 to 0.016)
+      heightErr = Math.max(heightErr, Math.abs(fieldDistance(x, y, z) - (owlFaceHeight(x, y) + spec.base + spec.lift * 0.5)));
+    }
+    assert.ok(maxOut <= 1.2, `the lid stays within 10% of the eye outline (${maxOut})`); // laid out in the tangent plane, then projected
+    assert.ok(minAbove >= -0.02, `no vertex below the lower edge (${minAbove})`);
+    assert.ok(heightErr <= 0.012, `the lid follows the face curvature (${heightErr})`);
+  }
+});
+
+test('contour tufts: ONE low layered tuft per side (a main and a rear plume of close tones sharing the root area), not four horns', () => {
+  const m = owl();
+  const sc = buildScene(m, 'fresh');
+  const lum = (hex: string): number => {
+    const n = parseInt(hex.slice(1), 16);
+    return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  };
+  const plumes = sc.parts.filter((p) => p.kind === 'plume');
+  assert.equal(plumes.length, 4);
+  for (const side of ['left', 'right']) {
+    const a = part(sc.parts, `ear-tuft-${side}-0`);
+    const b = part(sc.parts, `ear-tuft-${side}-1`);
+    assert.ok(Math.abs(lum(a.color) - lum(b.color)) <= 0.05, 'close tones');
+    assert.ok(Math.abs(a.points![0]![0] - b.points![0]![0]) <= 0.12 * sIn, 'the roots overlap');
+    const topA = Math.max(...a.points!.map((q) => q[1]!)) + sc.headGroup.pivot[1] + a.radiusProfile![a.radiusProfile!.length - 1]!.radius;
+    const topB = Math.max(...b.points!.map((q) => q[1]!)) + sc.headGroup.pivot[1] + b.radiusProfile![b.radiusProfile!.length - 1]!.radius;
+    assert.ok(topB < topA, 'the rear plume is lower, peeking out beside the main one');
+    assert.ok((topA - HB) / HB <= 0.06, `low: ${(topA - HB) / HB}H above the crown`);
+  }
+});
+
+test('contour wings and tail: wing edges and roots are tangent to the body (no flange), the tail is a tapering ridged wedge', () => {
+  const sc = buildScene(structModel(), 'fresh');
+  const mantle = part(sc.parts, 'wing-right-0');
+  const sp = owlLoftSpecOf(mantle.params);
+  assert.ok(sp.edgePow >= 1.4 && sp.thickPow >= 0.85, 'a profile that is tangent to the surface at the edge and grows out of the root');
+  const w = new OwlWing(owlShapeOf(mantle.params), 1, 1, sp);
+  const R = sp.rows;
+  const C = sp.cols;
+  // the wing normal at the edge columns agrees with the body normal (xz) within 35 degrees; the first rows stand less than 0.02 H proud
+  let worst = 0;
+  let rootProud = 0;
+  for (let r = 1; r < R - 1; r++) {
+    for (const c of [0, C - 1]) {
+      const v = r * C + c;
+      const x = w.positions[v * 3]!;
+      const z = w.positions[v * 3 + 2]!;
+      const y = w.positions[v * 3 + 1]!;
+      const [hx, hz] = owlHalf(SH, y / sIn);
+      const nb = [x / sIn / hx ** 2, (z / sIn - owlChestZ(y / sIn)) / hz ** 2];
+      const nl = Math.hypot(nb[0]!, nb[1]!) || 1;
+      const wl = Math.hypot(w.normals[v * 3]!, w.normals[v * 3 + 2]!) || 1;
+      if (wl < 0.3) continue; // dominated by the vertical component at the ends
+      const dot = (w.normals[v * 3]! * nb[0]! + w.normals[v * 3 + 2]! * nb[1]!) / (nl * wl);
+      worst = Math.max(worst, (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI);
+    }
+  }
+  for (let r = 1; r <= 2; r++) {
+    for (let c = 0; c < C; c++) {
+      const v = r * C + c;
+      const y = w.positions[v * 3 + 1]!;
+      const [hx, hz] = owlHalf(SH, y / sIn);
+      const rr = Math.hypot(w.positions[v * 3]! / sIn / hx, (w.positions[v * 3 + 2]! / sIn - owlChestZ(y / sIn)) / hz);
+      rootProud = Math.max(rootProud, (Math.max(0, rr - 1) * Math.min(hx, hz) * sIn) / HB);
+    }
+  }
+  console.log(`# wing edge normal vs body normal ${worst.toFixed(1)}deg, root proud ${rootProud.toFixed(3)}H`);
+  assert.ok(worst <= 35, `edge angle ${worst}`);
+  assert.ok(rootProud <= 0.02, `root ${rootProud}`);
+  // tail wedge: widest near the root, narrow at the tip, with a ridge down the middle
+  const tail = part(sc.parts, 'tail');
+  const ts = owlLoftSpecOf(tail.params);
+  assert.equal(ts.lens, 3);
+  const t = new OwlWing(owlShapeOf(tail.params), 1, 1, ts);
+  const rowWidth = (r: number): number => Math.hypot(...[0, 1, 2].map((i) => t.positions[r * ts.cols * 3 + i]! - t.positions[(r * ts.cols + ts.cols - 1) * 3 + i]!));
+  const rowRidge = (r: number): number => {
+    const mid = (ts.cols - 1) / 2;
+    return Math.hypot(...[0, 1, 2].map((i) => t.positions[(r * ts.cols + mid) * 3 + i]! - (t.positions[r * ts.cols * 3 + i]! + t.positions[(r * ts.cols + ts.cols - 1) * 3 + i]!) / 2));
+  };
+  const widths = Array.from({ length: ts.rows }, (_, r) => rowWidth(r));
+  const tipRatio = widths[Math.round(0.88 * (ts.rows - 1))]! / Math.max(...widths);
+  console.log(`# tail wedge tip width / widest ${tipRatio.toFixed(3)}, ridge at 30% ${(rowRidge(Math.round(0.3 * (ts.rows - 1))) / sIn).toFixed(3)} units`);
+  assert.ok(tipRatio <= 0.45, `tapers: ${tipRatio}`);
+  assert.ok(widths.indexOf(Math.max(...widths)) <= ts.rows * 0.5, 'widest in the first half');
+  assert.ok(rowRidge(Math.round(0.3 * (ts.rows - 1))) / sIn >= 0.02, 'a ridge down the middle, not a flat plate');
 });

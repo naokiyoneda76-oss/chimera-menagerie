@@ -1704,7 +1704,7 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
   const Z0 = v3(0, 0, 0);
   const ONE = v3(1, 1, 1);
   const skin = col(body.primary); // the surface (body and head) colour
-  const tint = col(lightPartTone(head.primary));
+  const tint = col(mixHex(lightPartTone(head.primary), body.primary, 0.3)); // the face tone: the light head tone, a third of the way to the surface colour
 
   // The body: one swept surface in the body colour. The mesh scale k is the belly half width, so ripples, the contact shadow and the tap ripple keep
   // their meaning; the surface data are in units of 1 / k and the renderer tessellates it (owl-body.ts).
@@ -1715,9 +1715,9 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
   // same spine (not in the head group), in low-contrast tones derived from the body colour with a little of the appendage colour.
   const wingDark = col(mixHex(mixHex(body.primary, headShade(body.primary), 0.4), body.accent, 0.3));
   const wingMid = col(mixHex(body.primary, body.accent, 0.35));
-  const MANTLE = { top: 1.26, bottom: 0.2, rows: 26, cols: 13, half: 0.6, axis0: 0.2, axis1: -1.5, thick: 0.13, lift: 0, round: 0.8, reach: 1.45, reachPow: 3.2 } as const;
-  const COVER = { top: 1.27, bottom: 0.78, rows: 16, cols: 13, half: 0.5, axis0: 0.4, axis1: -0.55, thick: 0.065, lift: 0.045, round: 0.4 } as const;
-  const TAIL = { top: 0.62, bottom: 0.2, rows: 16, cols: 11, half: 0.85, axis0: -Math.PI / 2, axis1: -Math.PI / 2, thick: 0.05, sink: 0.02, lens: 2, reach: 1.45, reachPow: 1.8 } as const;
+  const MANTLE = { top: 1.26, bottom: 0.26, rows: 26, cols: 13, half: 0.6, axis0: 0.2, axis1: -1.3, thick: 0.15, lift: 0, round: 0.8, edgePow: 1.5, rootLen: 0.3, thickPow: 0.9, reach: 0.35, reachPow: 3.2 } as const;
+  const COVER = { top: 1.27, bottom: 0.78, rows: 16, cols: 13, half: 0.5, axis0: 0.4, axis1: -0.55, thick: 0.1, lift: 0.03, round: 0.4, edgePow: 1.5, rootLen: 0.3, thickPow: 0.9 } as const;
+  const TAIL = { top: 0.66, bottom: 0.2, rows: 22, cols: 13, half: 0.4, axis0: -Math.PI / 2, axis1: -Math.PI / 2, thick: 0.18, sink: 0.03, lens: 3, edgePow: 1.2, thickPow: 0.8, reach: 1.4, reachPow: 1.7 } as const;
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     add({ kind: 'wing', name: `wing-${nm}-0`, position: Z0, scale: v3(k, k, k), rotation: Z0, color: wingDark, params: { ...owlShapeParams(sh), side, ...owlLoftParams(MANTLE) } });
@@ -1773,17 +1773,19 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
     layer(`eye-highlight-${nm}`, EYE_HIGHLIGHT_COLOR, E.pupilR * 0.42, 0.0125, 0.002, [E.irisR * 0.28, wilted ? -0.35 * E.irisR : E.irisR * 0.3], 3, 16);
     layer(`eye-highlight-small-${nm}`, EYE_HIGHLIGHT_COLOR, E.pupilR * 0.2, 0.0125, 0.002, [-E.irisR * 0.22, wilted ? -0.5 * E.irisR : -E.irisR * 0.28], 2, 12);
     if (wilted) {
-      // The lid's lower edge is `close` of the squashed eye height below its top; its upper edge clears the iris.
-      const eyeHy = E.r * wy;
-      const low = eyeHy * (1 - 2 * close);
-      const top = E.r * 1.12 * wy + 0.05;
-      decal(`lid-${nm}`, tint, E.y, { ...at, cy: E.y + (low + top) / 2, rx: E.r * 1.12 * 1.15, ry: (top - low) / 2, base: 0.02, lift: 0.004 }, eyeBlink);
+      // The lid is the part of the (squashed) eye outline above its lower edge, which is `close` of the eye height below the top: the decal outline IS that clipped
+      // ellipse (a little larger than the iris), laid on the face plane at the eye, so it follows the eye and the face curvature and has no overhanging edge.
+      const ry = E.r * 1.06 * wy;
+      const low = ry * (1 - 2 * close);
+      const yc = (low + ry) / 2; // the centre of the lid region above the eye centre
+      decal(`lid-${nm}`, tint, E.y, { ...at, cy: E.y + yc, rx: E.r * 1.06, ry: E.r * 1.06, clipRx: E.r * 1.06, clipRy: ry, clipDy: yc, clipLow: low - yc, base: 0.012, lift: 0.004, rings: 6, segs: 36 }, eyeBlink);
     }
   }
 
-  // Ear plumes: a plume and a shorter inner plume per side, closed flat ribbons that sink into the head and end in round tips (OwlPlume): no cap spheres. Their tones
+  // Ear tufts: ONE low tuft per side, a main plume and a shorter plume behind it (closed flat ribbons that sink into the head and end in round tips, OwlPlume), in
+  // two close tones so the pair reads as one layered tuft; no cap spheres. Their tones
   // blend the head colour into the surface colour so the root has no hard edge.
-  const plumeTone = [col(mixHex(body.primary, headShade(head.primary), 0.55)), col(mixHex(body.primary, head.primary, 0.5))];
+  const plumeTone = [col(mixHex(body.primary, headShade(head.primary), 0.4)), col(mixHex(body.primary, headShade(head.primary), 0.3))];
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     [0, 1].forEach((plume) => {

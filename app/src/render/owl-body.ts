@@ -157,17 +157,17 @@ export const owlShapeParams = (sh: OwlShape): Record<string, number> => ({ s: sh
 // Mid-spine weight: 0 at the base, 1 over the belly, 0 again at the head.
 export const owlMidWeight = (y: number): number => smooth(0.3, 0.8, y) * (1 - smooth(1.1, 1.6, y));
 export const owlBellyWeight = (y: number): number => 1 - smooth(OWL_BELLY_FROM, OWL_BELLY_TO, y);
-// Structure round (perched raptor): the #84 egg is reshaped into a perched profile. Radius factor over the unit height y: the base tapers to a waist above the
-// feet (about half the chest width at y 0.35), the chest swells (+15% at y 1.05), the head is narrower than the chest (about 0.80) with cheeks at y 1.85, and
-// a slight neck dip (about 4%) sits between them. A smooth product of bells and smoothsteps, no ring or joint; every consumer (surface, decals, lofts) reads it
+// Structure round (perched raptor), refined in the contour round: the #84 egg is reshaped into a perched profile. Radius factor over the unit height y: the base
+// tapers to a waist above the feet (about half the chest width at y 0.35), the chest swells only slightly (+7% at y 1.1: no horizontal shelf), the shoulders slope
+// into a head about 0.84 of the chest width with faint cheeks at y 1.85, and a slight neck dip (about 1.4%) sits between them. A smooth product of bells and smoothsteps, no ring or joint; every consumer (surface, decals, lofts) reads it
 // through owlHalf. The chest also sits forward of the head line (owlChestZ), so the side view leans like a perched bird.
 export const OWL_PROFILE = {
   baseTaper: 0.2, baseFrom: 0.15, baseTo: 0.95, // radius x (1 - taper) at the feet, none from baseTo up
-  chest: 0.14, chestY: 1.2, chestSigma: 0.32,
-  headShrink: 0.15, headFrom: 1.35, headTo: 1.8, // the head is narrower than the chest
-  cheek: 0.12, cheekY: 1.85, cheekSigma: 0.16,
-  neck: 0.16, neckY: 1.5, neckSigma: 0.1, // the dip between chest and head
-  chestForward: 0.16, chestForwardY: 0.95, chestForwardSigma: 0.42, // ring centres sit this far forward (unit space), none from OWL_YB up
+  chest: 0.07, chestY: 1.1, chestSigma: 0.34,
+  headShrink: 0.09, headFrom: 1.35, headTo: 1.8, // the head is narrower than the chest
+  cheek: 0.03, cheekY: 1.85, cheekSigma: 0.16,
+  neck: 0.05, neckY: 1.5, neckSigma: 0.12, // the dip between chest and head
+  chestForward: 0.09, chestForwardY: 0.95, chestForwardSigma: 0.42, // ring centres sit this far forward (unit space), none from OWL_YB up
 } as const;
 const bell = (y: number, c: number, sg: number): number => Math.exp(-0.5 * ((y - c) / sg) ** 2);
 export const owlProfileFactor = (y: number): number => {
@@ -558,11 +558,11 @@ export function owlSpline(ctrl: readonly (readonly number[])[], samples: number)
   return out;
 }
 // (x, y, z, radius) control points of the right tuft (left mirrors x). Outer plume, then inner plume.
-// Structure round: short, close to upright feather plumes (the outer leans about 14 degrees outward; the #84 tufts ran out at 45), broad, ending in rounded closed tips
-// (OwlPlume): the outer plume with a tip radius of 0.2 and the shorter inner one, in front of it, 0.1. No cap spheres.
+// Contour round: ONE low feather tuft per side, two overlapping closed plumes of nearly the same tone (OwlPlume): the main plume leans about 12 degrees outward and ends
+// in a round tip of radius 0.19; a shorter plume sits behind it and peeks out beyond it, so the pair reads as one layered tuft. No cap spheres.
 export const OWL_TUFT_CONTROL: readonly (readonly (readonly [number, number, number, number])[])[] = [
-  [[0.4, 2.34, -0.04, 0.27], [0.44, 2.48, -0.02, 0.26], [0.47, 2.62, 0.0, 0.2]],
-  [[0.46, 2.4, 0.14, 0.13], [0.5, 2.5, 0.17, 0.12], [0.52, 2.58, 0.18, 0.1]],
+  [[0.4, 2.33, -0.02, 0.27], [0.43, 2.45, -0.01, 0.25], [0.45, 2.55, 0.0, 0.19]],
+  [[0.5, 2.3, -0.14, 0.22], [0.53, 2.4, -0.14, 0.2], [0.55, 2.47, -0.14, 0.15]],
 ];
 export const OWL_TUFT_FLAT = 0.4; // z squash of a tuft
 export const OWL_TUFT_SAMPLES = 16;
@@ -578,8 +578,8 @@ export const OWL_BEAK_84 = { x: 0, y: 1.78, radius: 0.14, length: 0.42, drop: 0.
 export const OWL_EYE_84 = { x: 0.34, y: 2.03, r: 0.3, irisR: 0.145, pupilR: 0.14 } as const;
 // Structure round: ONE face plane carries both eyes. Its outline is the smooth heart (soft union of two ellipses `x` apart, semi axes rx, ry) centred at (0, y);
 // its height eases from `lift` on the plateau (inside 40% of the radius) to 0 at the outline (smootherstep), so there is no cut-out border, no rim and no
-// scallops. The rim lies `base` above the surface. Everything on the face (eye layers, lid) follows owlFaceHeight, so nothing hovers over the slope.
-export const OWL_FACE = { x: 0.3, y: 2.0, rx: 0.42, ry: 0.42, soft: 0.12, base: 0.006, lift: 0.03, from: 0.4 } as const;
+// scallops. The rim lies `base` (0.02, above the chord error of the tessellated body, so the rim cannot z-fight into a jagged line) above the surface. Everything on the face (eye layers, lid) follows owlFaceHeight, so nothing hovers over the slope.
+export const OWL_FACE = { x: 0.3, y: 2.0, rx: 0.42, ry: 0.42, soft: 0.12, base: 0.02, lift: 0.03, from: 0.4 } as const;
 const sstepK = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * t * (t * (6 * t - 15) + 10);
@@ -669,15 +669,19 @@ export interface OwlDecalSpec {
   soft: number; // smoothing of that union (unit space)
   plateau: number; // 1 = a raised plane whose height eases to 0 at the outline (smootherstep over the outer 60%): no rim, no edge step
   fadeFrom: number; // vertex colour fades to the edge colour from this share of the radius to the outline; 2 = no fade
+  clipRx: number; // > 0: the outline is the part of the ellipse (clipRx, clipRy) centred `clipDy` below the decal centre that lies above the line `clipLow` (a lid: it follows the eye outline exactly)
+  clipRy: number;
+  clipDy: number;
+  clipLow: number;
   faceFollow: number; // 1: the height is owlFaceHeight at each vertex (plus base and lift as an offset above the face plane)
   dish: number; // 0 = a convex felt patch (highest in the middle); 1 = a dish (floor at `base`, a raised rim of `lift` at 80% of the radius, back to `base` at the outline)
 }
-export const OWL_DECAL_DEFAULT: OwlDecalSpec = { cx: 0, cy: 0, rx: 0.1, ry: 0.1, rot: 0, lobes: 0, lobeDepth: 0, base: 0.004, lift: 0.02, shiftX: 0, shiftY: 0, rings: 6, segs: 36, skin: 0, heart: 0, soft: 0.12, plateau: 0, fadeFrom: 2, faceFollow: 0, dish: 0 };
+export const OWL_DECAL_DEFAULT: OwlDecalSpec = { cx: 0, cy: 0, rx: 0.1, ry: 0.1, rot: 0, lobes: 0, lobeDepth: 0, base: 0.004, lift: 0.02, shiftX: 0, shiftY: 0, rings: 6, segs: 36, skin: 0, heart: 0, soft: 0.12, plateau: 0, fadeFrom: 2, clipRx: 0, clipRy: 0, clipDy: 0, clipLow: 0, faceFollow: 0, dish: 0 };
 export const owlDecalSpecOf = (p: Record<string, number>): OwlDecalSpec => {
   const d = OWL_DECAL_DEFAULT;
   return {
     cx: p.cx ?? d.cx, cy: p.cy ?? d.cy, rx: p.rx ?? d.rx, ry: p.ry ?? d.ry, rot: p.rot ?? d.rot, lobes: p.lobes ?? d.lobes, lobeDepth: p.lobeDepth ?? d.lobeDepth,
-    base: p.base ?? d.base, lift: p.lift ?? d.lift, shiftX: p.shiftX ?? d.shiftX, shiftY: p.shiftY ?? d.shiftY, rings: p.rings ?? d.rings, segs: p.segs ?? d.segs, skin: p.skin ?? d.skin, heart: p.heart ?? d.heart, soft: p.soft ?? d.soft, plateau: p.plateau ?? d.plateau, fadeFrom: p.fadeFrom ?? d.fadeFrom, faceFollow: p.faceFollow ?? d.faceFollow, dish: p.dish ?? d.dish,
+    base: p.base ?? d.base, lift: p.lift ?? d.lift, shiftX: p.shiftX ?? d.shiftX, shiftY: p.shiftY ?? d.shiftY, rings: p.rings ?? d.rings, segs: p.segs ?? d.segs, skin: p.skin ?? d.skin, heart: p.heart ?? d.heart, soft: p.soft ?? d.soft, plateau: p.plateau ?? d.plateau, fadeFrom: p.fadeFrom ?? d.fadeFrom, clipRx: p.clipRx ?? d.clipRx, clipRy: p.clipRy ?? d.clipRy, clipDy: p.clipDy ?? d.clipDy, clipLow: p.clipLow ?? d.clipLow, faceFollow: p.faceFollow ?? d.faceFollow, dish: p.dish ?? d.dish,
   };
 };
 
@@ -752,6 +756,17 @@ export class OwlDecal {
     };
     const sstep = sstepK;
     const heartR = (t: number): number => owlHeartRadius(t, d.rx, d.ry, d.heart, d.soft);
+    // Clipped-ellipse outline (a lid): exit distance of the ray from the decal centre, the nearer of the ellipse and the cut line.
+    const clipR = (t: number): number => {
+      const cu = Math.cos(t);
+      const cv = Math.sin(t);
+      const a = (cu / d.clipRx) ** 2 + (cv / d.clipRy) ** 2;
+      const b = (2 * cv * d.clipDy) / d.clipRy ** 2;
+      const c = (d.clipDy / d.clipRy) ** 2 - 1;
+      let r = (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
+      if (cv < -1e-9) r = Math.min(r, d.clipLow / cv);
+      return r;
+    };
     const profile = (rho: number): number => {
       if (d.plateau > 0) return 1 - sstep(0.4, 1, rho);
       const puff = Math.pow(Math.max(0, 1 - rho * rho * rho), 0.45);
@@ -766,6 +781,7 @@ export class OwlDecal {
         const t = (s / d.segs) * Math.PI * 2;
         const v = 1 + (r - 1) * d.segs + s;
         if (d.heart > 0) place(v, Math.cos(t) * heartR(t) * rho, Math.sin(t) * heartR(t) * rho, h);
+        else if (d.clipRx > 0) place(v, Math.cos(t) * clipR(t) * rho, Math.sin(t) * clipR(t) * rho, h);
         else {
           const g = 1 + d.lobeDepth * Math.cos(d.lobes * t);
           place(v, Math.cos(t) * g * d.rx * rho, Math.sin(t) * g * d.ry * rho, h);
@@ -858,22 +874,27 @@ export interface OwlLoftSpec {
   lift: number; // height of the edge above the body surface (a tier resting on the one below)
   round: number; // taper exponent toward the bottom of a wing (lens 0): small = blunt, large = pointed
   lens: number; // 1 = symmetric lens (patches), 2 = rounded-end plate (a tail), 0 = wing teardrop
+  edgePow: number; // exponent of the across-width height profile (1 - u^2)^edgePow: 0.65 = blunt edge, 1.5 = edge tangent to the body (a root that blends in)
+  rootLen: number; // share of the length over which the outline opens from the root point (0.16 = quick, 0.3 = a long slender root that blends in)
+  thickPow: number; // exponent of the height against the outline width d(s): small = thick quickly, 1 = grows linearly out of the root
   reach: number; // extra height at the bottom end (unit space, grows as s^reachPow): a wing tip running out past the body into the tail
   reachPow: number;
 }
-export const OWL_WING: OwlLoftSpec = { top: 1.28, bottom: 0.4, rows: 18, cols: 13, half: 0.82, axis0: -0.1, axis1: -0.95, thick: 0.22, sink: 0.012, lift: 0, round: 0.7, lens: 0, reach: 0, reachPow: 2 };
+export const OWL_WING: OwlLoftSpec = { top: 1.28, bottom: 0.4, rows: 18, cols: 13, half: 0.82, axis0: -0.1, axis1: -0.95, thick: 0.22, sink: 0.012, lift: 0, round: 0.7, lens: 0, edgePow: 0.65, rootLen: 0.16, thickPow: 0.55, reach: 0, reachPow: 2 };
 export const owlLoftSpecOf = (p: Record<string, number>): OwlLoftSpec => {
   const d = OWL_WING;
   return {
     top: p.top ?? d.top, bottom: p.bottom ?? d.bottom, rows: p.rows ?? d.rows, cols: p.cols ?? d.cols, half: p.half ?? d.half, axis0: p.axis0 ?? d.axis0, axis1: p.axis1 ?? d.axis1,
-    thick: p.thick ?? d.thick, sink: p.sink ?? d.sink, lift: p.lift ?? d.lift, round: p.round ?? d.round, lens: p.lens ?? d.lens, reach: p.reach ?? d.reach, reachPow: p.reachPow ?? d.reachPow,
+    thick: p.thick ?? d.thick, sink: p.sink ?? d.sink, lift: p.lift ?? d.lift, round: p.round ?? d.round, lens: p.lens ?? d.lens, edgePow: p.edgePow ?? d.edgePow, rootLen: p.rootLen ?? d.rootLen, thickPow: p.thickPow ?? d.thickPow, reach: p.reach ?? d.reach, reachPow: p.reachPow ?? d.reachPow,
   };
 };
 export const owlLoftParams = (sp: Partial<OwlLoftSpec>): Record<string, number> => ({ ...owlLoftSpecOf({}), ...sp } as unknown as Record<string, number>);
 const loftShape = (s: number, sp: OwlLoftSpec): number =>
-  sp.lens === 2
+  sp.lens === 3
+    ? Math.sqrt(smooth(0, 0.1, s)) * (1 - 0.93 * Math.pow(s, 1.1)) * Math.sqrt(1 - smooth(0.9, 1, s)) // a feather wedge: widest at the root, tapering to a narrow rounded tip
+    : sp.lens === 2
     ? Math.sqrt(smooth(0, 0.2, s)) * Math.sqrt(1 - smooth(0.78, 1, s)) // rounded at both ends, widest in the middle and toward the end
-    : sp.lens !== 0 ? Math.pow(Math.sin(Math.PI * s), 0.6) : Math.pow(1 - s, sp.round) * Math.sqrt(smooth(0, 0.16, s)); // d(s): 0 at both ends
+    : sp.lens !== 0 ? Math.pow(Math.sin(Math.PI * s), 0.6) : Math.pow(1 - s, sp.round) * Math.sqrt(smooth(0, sp.rootLen, s)); // d(s): 0 at both ends
 
 export class OwlWing {
   readonly positions: Float32Array;
@@ -911,12 +932,12 @@ export class OwlWing {
       this.rowIndex.push(i);
       const d = loftShape(s, W);
       const axis = W.axis0 + (W.axis1 - W.axis0) * Math.pow(s, 1.15);
-      const T = W.thick * shape.s * Math.pow(d, 0.55) * (W.lens !== 0 ? 1 : 1 - 0.4 * s);
+      const T = W.thick * shape.s * Math.pow(d, W.thickPow) * (W.lens === 1 || W.lens === 2 ? 1 : 1 - 0.4 * s);
       const reach = W.reach * shape.s * Math.pow(s, W.reachPow);
       for (let c = 0; c < C; c++) {
         const u = (2 * c) / (C - 1) - 1;
         const psi = axis + u * W.half * d;
-        const h = (-W.sink + W.lift) * shape.s + reach + T * Math.pow(Math.max(0, 1 - u * u), 0.65);
+        const h = (-W.sink + W.lift) * shape.s + reach + T * Math.pow(Math.max(0, 1 - u * u), W.edgePow);
         const a = sp.rx[i]!;
         const b = sp.rz[i]!;
         const ex = Math.cos(psi);
