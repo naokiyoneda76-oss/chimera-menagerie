@@ -27,7 +27,7 @@ test('bear proportions: the head is clearly narrower than the shoulder mass, the
   let head = 0;
   for (let y = 1.2; y < 1.9; y += 0.02) shoulder = Math.max(shoulder, bearNeutralHalf(y)[0]);
   for (let y = 2.1; y < 2.8; y += 0.02) head = Math.max(head, bearNeutralHalf(y)[0]);
-  assert.ok(head / shoulder > 0.5 && head / shoulder < 0.68, `head ${head} shoulder ${shoulder}`);
+  assert.ok(head / shoulder > 0.5 && head / shoulder < 0.72, `head ${head} shoulder ${shoulder}`);
   assert.ok(bearNeutralHalf(0.6)[0] < 0.6 * shoulder, 'tapered belly');
   const sp = new BearSpine(NEUTRAL);
   const backAt = (y: number): number => sp.zc[sp.indexAt(y)]! - sp.rz[sp.indexAt(y)]!;

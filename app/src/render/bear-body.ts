@@ -13,16 +13,16 @@ export type V3 = [number, number, number];
 // gives the dense profile (the knots are not evenly spaced in y, so the curve, not a function of y, is sampled).
 export const BEAR_PROFILE_KNOTS: readonly (readonly [number, number, number, number])[] = [
   [0.44, 0.0, 0.1, 0.1], // belly pole (hidden between the legs)
-  [0.47, 0.22, 0.25, -0.3],
-  [0.56, 0.5, 0.55, -0.62],
-  [0.78, 0.84, 0.86, -0.94], // tapered belly: narrow low, full at the ribs
-  [1.05, 1.06, 0.98, -1.06],
-  [1.35, 1.18, 1.0, -1.14],
-  [1.62, 1.22, 0.96, -1.18], // widest: the shoulder mass
-  [1.85, 1.0, 0.9, -1.12], // top of the shoulders, hump behind
-  [1.98, 0.88, 0.86, -0.88], // the neck is as thick as the head is wide
-  [2.12, 0.78, 0.86, -0.58],
-  [2.28, 0.76, 0.88, -0.46], // cheek ruff, the head's widest
+  [0.47, 0.2, 0.22, -0.26],
+  [0.56, 0.42, 0.46, -0.5],
+  [0.78, 0.7, 0.72, -0.8], // slim, tapered belly (round 2: no barrel)
+  [1.05, 0.86, 0.82, -0.96],
+  [1.35, 0.97, 0.88, -1.06],
+  [1.62, 1.1, 0.9, -1.12], // widest: the shoulder mass, above the belly
+  [1.85, 0.98, 0.88, -1.14], // top of the shoulders, hump behind
+  [2.0, 0.72, 0.84, -0.86], // the neck is clearly narrower than the shoulders
+  [2.14, 0.68, 0.86, -0.58],
+  [2.28, 0.73, 0.88, -0.46], // cheek ruff, the head's widest
   [2.45, 0.66, 0.84, -0.4],
   [2.62, 0.5, 0.72, -0.36],
   [2.74, 0.3, 0.54, -0.3],
@@ -31,7 +31,7 @@ export const BEAR_PROFILE_KNOTS: readonly (readonly [number, number, number, num
 ];
 export const BEAR_PROFILE_SAMPLES = 480;
 // Snout lobe: a bump of the front of the head that blends into the surface (no separate muzzle ellipsoid under the skin).
-export const BEAR_SNOUT = { y0: 1.8, y1: 2.46, peak: 0.38, sigma: 0.4 } as const; // sigma: angular width (rad) of the lobe about the centre line
+export const BEAR_SNOUT = { y0: 1.8, y1: 2.46, peak: 0.38, sigma: 0.55 } as const; // sigma: angular width (rad) of the lobe about the centre line
 export const BEAR_TOP = 2.9; // highest point: the ear tops (see BEAR_EAR)
 export const BEAR_NEUTRAL_HEIGHT = 2.8978; // world height of the L57 bear at bulk 1 / neutral posture (its framing.height), so the stage framing is unchanged
 export const BEAR_SCALE = BEAR_NEUTRAL_HEIGHT / BEAR_TOP; // world units per unit
@@ -551,10 +551,10 @@ export function bearFront(sh: BearShape, x: number, y: number): { p: V3; n: V3 }
 export const BEAR_EAR = { x: 0.47, y: 2.66, z: -0.1, r: [0.2, 0.19, 0.1] as V3, tilt: 0.3 } as const; // right ear; the left mirrors x and the tilt
 export const BEAR_INNER_EAR = { x: 0.45, y: 2.65, r: 0.115, lift: 0.012, thick: 0.02 } as const; // felt patch on the ear front
 // Muzzle: a lighter patch that follows the snout lobe, a shallow cap lying on it (not an ellipsoid under the skin).
-export const BEAR_MUZZLE = { y: 2.1, r: [0.36, 0.3, 0.2] as V3, lift: 0.02 } as const;
+export const BEAR_MUZZLE = { y: 2.08, r: [0.44, 0.32, 0.2] as V3, lift: 0.02 } as const;
 // Nose (downsized) on the snout top, mouth crease (philtrum and two smile curves) a short step below it.
 export const BEAR_NOSE = { y: 2.26, r: [0.13, 0.085, 0.1] as V3, stand: 0.055 } as const;
-export const BEAR_MOUTH = { top: 2.2, y: 2.0, halfWidth: 0.2, curl: 0.06, radius: 0.016 } as const;
-export const BEAR_EYE = { x: 0.3, y: 2.46, r: 0.128, irisR: 0.1, pupilR: 0.052, look: 0.08 } as const;
-export const BEAR_BROW = { radius: 0.018, lift: 0.015 } as const;
+export const BEAR_MOUTH = { top: 2.2, y: 2.0, halfWidth: 0.2, curl: 0.04, radius: 0.016 } as const;
+export const BEAR_EYE = { x: 0.3, y: 2.46, r: 0.128, irisR: 0.1, pupilR: 0.052, look: 0 } as const;
+export const BEAR_SOCKET = { radiusMult: 1.32, depth: 0.03, dark: 0.16 } as const; // fur-tone recess ring around each eye (a darker shade of the body colour)
 export const BEAR_TAIL = { z: 0.14, r: 0.17 } as const; // nub radius; z: how far the centre sits behind the back surface

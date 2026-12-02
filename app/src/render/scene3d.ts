@@ -5,7 +5,7 @@ import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../crea
 import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
 import {
-  BEAR_BROW, BEAR_EAR, BEAR_EYE, BEAR_INNER_EAR, BEAR_MOUTH, BEAR_MUZZLE, BEAR_NOSE, BEAR_SCALE, BEAR_TAIL, BEAR_WEATHER_RESPONSE, BEAR_YB, bearFront, bearHalf, bearShapeOf,
+  BEAR_SOCKET, BEAR_EAR, BEAR_EYE, BEAR_INNER_EAR, BEAR_MOUTH, BEAR_MUZZLE, BEAR_NOSE, BEAR_SCALE, BEAR_TAIL, BEAR_WEATHER_RESPONSE, BEAR_YB, bearFront, bearHalf, bearShapeOf,
   bearShapeParams, bearSpineFacts, bearTailCentre, type BearShape, type V3,
 } from './bear-body.ts';
 import { bearLimbs, bearMeshNormals } from './bear-limbs.ts';
@@ -1430,7 +1430,7 @@ export function liftOctopusBody(rest: ArrayLike<number>, out: { [i: number]: num
 
 // ---- Brown bear (Ursus): one sculpted continuous core with the head embedded in it (design v2.32, polish round 1) ----
 // Belly, shoulder mass, hump, neck, head and snout are one surface (bear-body.ts): no neck part, no head ellipsoid, no separate muzzle ellipsoid. The ears,
-// the muzzle patch, the nose, the mouth crease, the eyes, the brows and the cheek tufts are accessories placed ON that surface; the four legs are swept
+// the muzzle patch, the nose, the mouth crease, the eyes and their sockets are accessories placed ON that surface; the four legs are swept
 // meshes (bear-limbs.ts). All head accessories are children of the head group and their positions are relative to the rest pivot (the ring at BEAR_YB), so
 // the head turns as one piece with the forward droop while the surface below that ring bends (bear-body.ts).
 export const BEAR_NOSE_LIGHTNESS = 0.3; // nose = darkest shade: head primary lightness x0.3 (cap 0.14)
@@ -1444,12 +1444,11 @@ export function isBear(model: CreatureModel): boolean {
 
 // Eye layers: [name, radius factor of BEAR_EYE.r, depth semi axis, offset along the surface normal] (unit space), each front ahead of the one below.
 const BEAR_EYE_LAYERS = [
-  ['eye', 1, 0.056, 0],
-  ['eye-iris', 0.8, 0.034, 0.03],
-  ['eye-pupil', 0.41, 0.022, 0.048],
+  ['eye', 1, 0.056, -0.014], // seated: the ball sits a little into the surface
+  ['eye-iris', 0.8, 0.034, 0.018],
+  ['eye-pupil', 0.41, 0.022, 0.036],
 ] as const;
 const BEAR_EYE_Z = BEAR_EYE_LAYERS[0][2]; // eye ball depth semi axis (unit space); its centre is on the surface, so about half of it shows
-const BEAR_BROW_ARC = { from: 0.35, to: 2.75, radiusMult: 1.2, slant: 0.2 } as const; // the snug upper lid: an arc over the eyeball (angles from the outer corner, rad)
 
 // Shape of the bear for a model: matched scale, belly and shoulder radii from the weather (bulk and posture width), spine lean from the posture tilt.
 // The height does not follow the weather, and the wilt body scale is not applied to the core.
@@ -1460,8 +1459,8 @@ function bearShapeFor(model: CreatureModel): BearShape {
     lean: (model.postureTiltDeg * Math.PI) / 180,
   };
 }
-// Half width of the weathered core at its belly (unit 1.0), world units: the part scale of the surface, so the contact shadow and the tap sizes keep their meaning.
-const bearBellyHalf = (sh: BearShape): number => sh.s * bearHalf(sh, 1.0)[0];
+// Part scale of the surface (world units): the belly half width, but at least 1.1 units, so the contact shadow ellipse (1.25 x this) reaches under all four paws.
+const bearBellyHalf = (sh: BearShape): number => sh.s * Math.max(bearHalf(sh, 1.0)[0], 1.1);
 
 // Muzzle: a lighter patch that lies on the snout lobe, a triangle mesh in the head frame (world units) that follows the surface exactly and
 // fades into it at the rim (the lift falls from BEAR_MUZZLE.lift at the centre to a hair at the edge), so it reads as one fur colour change.
@@ -1541,15 +1540,6 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     });
   }
 
-  // Cheek tufts: two flattened, downward-swept ruffs on the lower cheeks (the body fur colour), half buried: a fur break in the head outline.
-  for (const side of [-1, 1]) {
-    const f = bearFront(sh, side * 0.55, 2.16);
-    add({
-      kind: 'sphere', name: `cheek-tuft-${side < 0 ? 'left' : 'right'}`, position: toHead([f.p[0] - side * 0.02, f.p[1] - 0.04, f.p[2] - 0.12]), scale: v3(1, 0.4, 0.55),
-      rotation: v3(0, 0, side * 0.7), color: col(body.primary), params: { radius: r4(0.18 * s) }, ...head3,
-    });
-  }
-
   // Muzzle patch (a lighter tone of the head colour, following the snout lobe) and the downsized dark nose on its top, tilted with the surface.
   add({ kind: 'mesh', name: 'muzzle', position: Z0, scale: ONE, rotation: Z0, color: col(lightPartTone(head.primary)), params: {}, mesh: bearMuzzleMesh(sh, toHead), ...head3 });
   const N = BEAR_NOSE;
@@ -1578,8 +1568,8 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
   }
   stroke('mouth', smile, Mo.radius);
 
-  // Eyes (cream ball, dark iris and pupil looking a little toward the centre line) on the front of the surface, facing its normal; larger than before and
-  // on one level, framed by a snug brow arc. Wilted: the eye is squashed (WILT_EYE_SCALE_Y), the iris and pupil move up on the eyeball (applyWiltEyes),
+  // Eyes (cream ball, dark iris and pupil looking a little toward the centre line) on the front of the surface, facing its normal; larger than before,
+  // seated in a quiet fur-tone socket, on one level with parallel gaze. Wilted: the eye is squashed (WILT_EYE_SCALE_Y), the iris and pupil move up on the eyeball (applyWiltEyes),
   // the highlight sits in the lower, uncovered part and a lid in the body colour covers the top share `close`. Every eye layer carries the eye centre
   // (bcy, bcz) for the idle blink.
   const Ey = BEAR_EYE;
@@ -1623,7 +1613,8 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
       const lidDz = -lidSink(lidHy, lidTz);
       const sol = lidSolve(close, eyeR * WILT_EYE_SCALE_Y, BEAR_EYE_Z * s, lidHy, lidTz, lidDz);
       const o = local(side * WILT_LID_OUT * R, sol.lift / s, lidDz / s);
-      const c = toHead([fr.p[0] + o[0], fr.p[1] + o[1], fr.p[2] + o[2]]);
+      const seat = BEAR_EYE_LAYERS[0][3]; // the lid is measured from the seated eye ball centre
+      const c = toHead([fr.p[0] + n[0] * seat + o[0], fr.p[1] + n[1] * seat + o[1], fr.p[2] + n[2] * seat + o[2]]);
       add({
         kind: 'sphere', name: `lid-${nm}`, position: c, scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: rot, color: col(body.primary),
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
@@ -1633,16 +1624,11 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
       kind: 'sphere', name: `eye-highlight-${nm}`, position: toHead(place(side * 0.235 * R, (wilted ? -0.21 : 0.32) * R * wy, 0, 0.056)), scale: v3(1, wy, 1), rotation: rot,
       color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(0.18 * R * s), ...blink }, ...head3,
     });
-    // Brow: a thin arc hugging the top of the eyeball (the upper lid line), higher at the outer corner (alert), in the body fur colour darkened.
-    const Bw = BEAR_BROW_ARC;
-    const arc: V3[] = [];
-    for (let i = 0; i <= 8; i++) {
-      const a = Bw.from + ((Bw.to - Bw.from) * i) / 8; // 0 = outer corner (side * x), pi = inner corner
-      const lx = side * Math.cos(a) * R * Bw.radiusMult;
-      const ly = Math.sin(a) * R * Bw.radiusMult * 0.95 + Bw.slant * R * Math.cos(a) * 0.35; // the outer end is a little higher than the inner one
-      arc.push(toHead(place(lx, ly, 0, BEAR_BROW.radius * 0.4)));
-    }
-    add({ kind: 'tube', name: `brow-${nm}`, position: Z0, scale: ONE, rotation: Z0, color: col(headShade(head.primary)), params: { radius: r4(BEAR_BROW.radius * s) }, points: arc, ...head3 });
+    // Eye socket: a flat, slightly larger disc under the eye in a darker shade of the body fur colour, so the eye sits in a quiet recess (no outline).
+    add({
+      kind: 'sphere', name: `socket-${nm}`, position: toHead(place(0, 0, 0, -0.006)), scale: v3(1, 1, BEAR_SOCKET.depth / (R * BEAR_SOCKET.radiusMult)), rotation: rot,
+      color: mixHex(col(body.primary), '#000000', BEAR_SOCKET.dark), params: { radius: r4(R * BEAR_SOCKET.radiusMult * s) }, ...head3,
+    });
   }
 
   // Tail (nub, same colour rule as before): on the back of the weathered, leaned body. Body-side part (no head group).

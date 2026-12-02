@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP, KOALA_MUZZLE, koalaNoseShade } from './scene3d.ts';
 import { sweepFront } from './koala-body.ts';
+import { BEAR_SCALE, bearNeutralHalf } from './bear-body.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -560,7 +561,8 @@ test('bear: one surface body (no head ellipsoid, no neck), four swept legs, ears
   near(l.position[0], -r.position[0], 1e-3);
   const w = Math.abs(r.position[0]) + (r.params.radius ?? 0);
   const bodyHalf = part(s.parts, 'body').scale[0];
-  assert.ok(w < 0.75 * bodyHalf, `ear outer edge ${w} against belly half width ${bodyHalf}`);
+  const headHalf = Math.max(...[2.1, 2.2, 2.3, 2.4, 2.5].map((y) => bearNeutralHalf(y)[0])) * BEAR_SCALE;
+  assert.ok(w < 1.0 * headHalf && w < 0.8 * bodyHalf, `ear outer edge ${w} against head half width ${headHalf} and belly half width ${bodyHalf}`);
   assert.ok((r.params.radius ?? 0) * r.scale[1] < 0.25 * s.framing.height * 0.35);
 });
 
@@ -585,7 +587,7 @@ test('bear: face parts on the surface: small dark nose on the muzzle patch, mout
   assert.ok(2 * (l.params.radius ?? 0) > 0.07 * s.framing.height, 'eyes enlarged');
   assert.ok((nose.params.radius ?? 0) < (l.params.radius ?? 0) * 1.25, 'nose downsized to the eye scale');
   for (const nm of ['left', 'right']) {
-    for (const n of [`eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`, `brow-${nm}`]) assert.ok(s.parts.some((p) => p.name === n), n);
+    for (const n of [`eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`, `socket-${nm}`]) assert.ok(s.parts.some((p) => p.name === n), n);
   }
 });
 
