@@ -1921,7 +1921,8 @@ export const BUTTERFLY_ANTENNA = {
 } as const;
 // Eyes: layered (white, iris, pupil, highlight), large and frontal. Diameters in H; dz = centre offset along the eye normal from the head surface point.
 export const BUTTERFLY_EYE = {
-  x: 0.085, y: 0.005, yawRad: (14 * Math.PI) / 180, ball: [0.15, 0.18, 0.07], iris: [0.122, 0.146, 0.04], pupil: [0.082, 0.106, 0.03], highlight: 0.03,
+  x: 0.085, y: 0.005, yawRad: (14 * Math.PI) / 180, ball: [0.15, 0.18, 0.07], iris: [0.134, 0.158, 0.04], pupil: [0.09, 0.114, 0.03], highlight: 0.03,
+  sinkDz: -0.018, // every eye layer (and the wilted lid) sits 12% of the ball diameter deeper in the face, so the eye meets the head from the side
   ballDz: 0, irisDz: 0.02, pupilDz: 0.034, highlightDz: 0.05,
 } as const;
 export function isButterfly(model: CreatureModel): boolean {
@@ -1936,10 +1937,16 @@ const bfStep = (a: number, b: number, x: number): number => {
   return t * t * (3 - 2 * t);
 };
 const BF_HEAD_Y = 1.88; // demo height of the head centre
-const BF_YBOT = 0.5; // demo height of the abdomen tip (the tip floats BUTTERFLY_LIFT_FRAC above the ground, the legs reach down)
+const BF_R1_YBOT = 0.5; // R1 abdomen tip height: the vertical scale and the wing roots keep their R1 values
+const BF_R1_LIFT_FRAC = 0.1;
+export const BUTTERFLY_BODY_BELOW_EYE_R1 = 1.88 - BF_R1_YBOT; // demo height from the eye line to the abdomen tip in R1
+const BF_YBOT = 0.73; // demo height of the abdomen tip: R2 shortens the body below the eyes by 17% (1.38 -> 1.15)
 const BF_YTOP = 2.4; // demo height of the crown
 const BF_HEAD_R = 0.66; // demo radius of the head (the size the eyes and antennae are laid out for, see BUTTERFLY_SKULL)
-export const BUTTERFLY_LIFT_FRAC = 0.1; // abdomen tip height above the ground, as a share of the head centre height
+export const BUTTERFLY_WING_FOLLOW = 0.5; // share of the head drop that the wing roots follow
+export const BUTTERFLY_WING_FLOOR = 0.035; // lowest hindwing point above the ground, as a share of the figure height
+export const BUTTERFLY_FOOT_SQUASH = 0.6; // height of the rounded foot sole relative to its width
+export const BUTTERFLY_LIFT_FRAC = 0.07; // abdomen tip height above the ground, as a share of the (R1) head centre height: short legs
 const bfLobe = (y: number, c: number, h: number, R: number): number => {
   const u = (y - c) / h;
   return Math.abs(u) >= 1 ? 0 : R * Math.sqrt(1 - u * u);
@@ -1953,11 +1960,11 @@ function bfRadius(y: number): number {
   const taper = 0.8 + 0.2 * u;
   const ring = 0.5 - 0.5 * Math.cos(2 * Math.PI * BUTTERFLY_ABDOMEN_SEGMENTS * u);
   const ringEnv = bfStep(0.06, 0.2, u) * (1 - bfStep(0.55, 0.8, u));
-  const trunk = 0.5 * Math.sqrt(1 - (1 - u) ** 1.5) * taper * (1 - 0.035 * ring * ringEnv) * (1 - bfStep(top, top + 0.4, y)); // runs on under the head and fades out inside it: no crease
+  const trunk = 0.5 * Math.sqrt(1 - (1 - u) ** 1.7) * taper * (1 - 0.035 * ring * ringEnv) * (1 - bfStep(top, top + 0.4, y)); // runs on under the head and fades out inside it: no crease
   const head = bfLobe(y, BF_HEAD_Y, BF_YTOP - BF_HEAD_Y, BF_HEAD_R);
   const P = 4;
   const union = (trunk ** P + head ** P) ** (1 / P);
-  return union * (1 - 0.085 * Math.exp(-(((y - 1.5) / 0.11) ** 2)));
+  return union * (1 - 0.045 * Math.exp(-(((y - 1.5) / 0.15) ** 2)));
 }
 const BF_TABLE = ((): { y: number[]; r: number[]; z: number[] } => {
   const N = 240;
@@ -2374,11 +2381,16 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   const S = BUTTERFLY_SKULL.semi;
   const sw = Hb * BF_UNIT_PER_H;
   const cy = NECK_ROOT_SINK * H - (BUTTERFLY_HEAD_OVERLAP - S[1]) * Hb; // head centre above the neck base (rest)
-  const yHead = o.pivotY + cy;
-  const lift = BUTTERFLY_LIFT_FRAC * yHead;
-  const sy = (yHead - lift) / (BF_HEAD_Y - BF_Y0);
+  const yNom = o.pivotY + cy; // head centre height of the shared posture (the R1 head height)
+  const sy = ((1 - BF_R1_LIFT_FRAC) * yNom) / (BF_HEAD_Y - BF_R1_YBOT); // vertical scale: unchanged from R1, so the head and the wings keep their size
+  const lift = BUTTERFLY_LIFT_FRAC * yNom;
+  const yHead = lift + (BF_HEAD_Y - BF_Y0) * sy; // the shorter lower body lowers the head
+  const pivotY = o.pivotY - (yNom - yHead);
+  // The wings follow the lowered head by BUTTERFLY_WING_FOLLOW of the drop, so they neither tower over the head nor reach the ground.
+  let wingUp = 0; // geometry-only lift of both wings (the hindwing never reaches the ground)
+  const wingAnchor = (hy: number): number => BF_R1_LIFT_FRAC * yNom + (hy - BF_R1_YBOT) * sy - BUTTERFLY_WING_FOLLOW * (yNom - yHead) + wingUp;
   const fullness = butterflyFullness(model.bulk) * o.bs[0];
-  const sp = butterflySpine({ sw, sy, lift, pivotY: o.pivotY, leanRad: o.leanRad, droopRad: o.droopRad, fullness });
+  const sp = butterflySpine({ sw, sy, lift, pivotY, leanRad: o.leanRad, droopRad: o.droopRad, fullness });
   const pivot = sp.pivot;
   const k = o.bodyScale[0];
 
@@ -2408,7 +2420,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     const w = ((lo + hi) / 2) * DIV - j;
     return (cum[j]! + (cum[j + 1]! - cum[j]!) * w) / total;
   };
-  const tPivot = fracAtY(BF_Y0 + (o.pivotY - lift) / sy);
+  const tPivot = fracAtY(BF_Y0 + (pivotY - lift) / sy);
   const tHead = fracAtY(BF_HEAD_Y);
   add({
     kind: 'spine', name: 'body', position: bv3(0, 0, 0), scale: bv3(k, k, k), rotation: bv3(0, 0, 0), color: col(body.primary), color2: col(head.primary),
@@ -2457,7 +2469,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     const nm = side < 0 ? 'left' : 'right';
     const nrm = [side * Math.sin(E.yawRad), Math.cos(E.yawRad)] as const;
     const rot = bv3(o.droopRad, side * E.yawRad, 0);
-    const at = (dz: number, up: number): Vec3 => loc(side * E.x + nrm[0] * dz, E.y + up, zs + nrm[1] * dz);
+    const at = (dz: number, up: number): Vec3 => loc(side * E.x + nrm[0] * (dz + E.sinkDz), E.y + up, zs + nrm[1] * (dz + E.sinkDz));
     const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
       add({
         kind: 'sphere', name, position: at(dz, 0), scale: bv3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: rot, color,
@@ -2487,14 +2499,22 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
 
   // --- Wing span fit (geometry only, never the camera or the stage): the widest reach of the wings over the whole flap range (the flap turns them
   // about the hinge column by up to BUTTERFLY_FLAP_MAX) stays within BUTTERFLY_SPAN_FILL of the half stage, so nothing is clipped at the frame.
-  const hingeScene = lift + (BUTTERFLY_WING_PLATES.fore.hy - BF_Y0) * sy;
+  // The lowest point of the hindwing (rest) stays at least BUTTERFLY_WING_FLOOR x the figure height above the ground: otherwise both wings are lifted.
+  {
+    const hy = BUTTERFLY_WING_PLATES.hind.hy;
+    const fr: ButterflyWingFrame = { sw, anchorY: wingAnchor(hy), shift: leanShiftAt(sp, wingAnchor(hy)), side: 1 };
+    let low = Infinity;
+    for (let i = 0; i <= 40; i++) for (let j = 0; j <= 8; j++) low = Math.min(low, butterflyWingPoint('hind', butterflyRibbonA(i, 40), butterflyRibbonB(j, 8), fr)[1]);
+    wingUp = Math.max(0, BUTTERFLY_WING_FLOOR * o.nominalTop - low);
+  }
+  const hingeScene = wingAnchor(BUTTERFLY_WING_PLATES.fore.hy);
   const hingeSh = leanShiftAt(sp, hingeScene);
   const hingeX = sw * BUTTERFLY_HINGE[0] + hingeSh[0];
   const hingeZ = sw * BUTTERFLY_HINGE[1] + hingeSh[2];
   let reach = 0; // widest |x| of the wing points relative to the hinge column, over both sides, the flap range and every row
   for (const side of [1, -1] as const) {
     for (const kind of ['fore', 'hind'] as const) {
-      const anchorY = lift + (BUTTERFLY_WING_PLATES[kind].hy - BF_Y0) * sy;
+      const anchorY = wingAnchor(BUTTERFLY_WING_PLATES[kind].hy);
       const fr: ButterflyWingFrame = { sw, anchorY, shift: leanShiftAt(sp, anchorY), side };
       for (let i = 0; i <= 40; i++) {
         for (let j = 0; j <= 8; j++) {
@@ -2518,13 +2538,13 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   const dotColor = col(head.accent);
   for (const side of [-1, 1] as const) {
     const nm = side < 0 ? 'left' : 'right';
-    const hingeAnchor = lift + (BUTTERFLY_WING_PLATES.fore.hy - BF_Y0) * sy;
+    const hingeAnchor = wingAnchor(BUTTERFLY_WING_PLATES.fore.hy);
     const hingeShift = leanShiftAt(sp, hingeAnchor);
     const pivotW: Vec3 = bv3(side * sw * BUTTERFLY_HINGE[0] + hingeShift[0], hingeAnchor + hingeShift[1], sw * BUTTERFLY_HINGE[1] + hingeShift[2]);
     const flap = { side, pivot: pivotW };
     for (const kind of ['fore', 'hind'] as const) {
       const W = BUTTERFLY_WING_PLATES[kind];
-      const anchorY = lift + (W.hy - BF_Y0) * sy;
+      const anchorY = wingAnchor(W.hy);
       const frame: ButterflyWingFrame = { sw, anchorY, shift: leanShiftAt(sp, anchorY), side, fit };
       const pts: Vec3[] = [];
       for (let i = 0; i <= BUTTERFLY_WING_COLS; i++) {
@@ -2539,20 +2559,21 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     }
   }
 
-  // --- Legs: two short, thin, dark legs under the floating abdomen tip (the head shade, derived). Nothing else touches the ground.
+  // --- Legs: two short, sturdy, dark legs (the head shade, derived) under the floating abdomen tip, each ending in a rounded sole. Nothing else
+  // touches the ground.
   const legColor = col(headShade(head.primary));
-  const footR = 0.03 * H;
-  const cap = footR * LEG_FOOT_SQUASH;
+  const footR = 0.036 * H;
+  const cap = footR * BUTTERFLY_FOOT_SQUASH;
   const top = lift + 0.2 * sw;
   const tip = sp.ctrl[0]!;
   for (const [i, side] of [-1, 1].entries()) {
-    const x = tip[0] + side * 0.1 * sw;
+    const x = tip[0] + side * 0.13 * sw;
     add({
       kind: 'cylinder', name: `leg-${i}`, position: bv3(x, (top + cap) / 2, tip[2] + 0.02 * sw), scale: bv3(1, 1, 1), rotation: bv3(0, 0, 0), color: legColor,
-      params: { radiusTop: r4(0.02 * H), radiusBottom: r4(0.018 * H), height: r4(top - cap) },
+      params: { radiusTop: r4(0.026 * H), radiusBottom: r4(0.024 * H), height: r4(top - cap) },
     });
     add({
-      kind: 'sphere', name: `foot-${i}`, position: bv3(x, cap, tip[2] + 0.02 * sw), scale: bv3(1, LEG_FOOT_SQUASH, 1), rotation: bv3(0, 0, 0), color: legColor,
+      kind: 'sphere', name: `foot-${i}`, position: bv3(x, cap, tip[2] + 0.02 * sw), scale: bv3(1.1, BUTTERFLY_FOOT_SQUASH, 1.25), rotation: bv3(0, 0, 0), color: legColor,
       params: { radius: r4(footR) },
     });
   }

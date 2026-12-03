@@ -113,6 +113,25 @@ test('only Insecta gets the spine and the ribbon wings; other families have neit
   }
 });
 
+// Radius of the spine at a fraction f of the height from the abdomen tip (0) to the eye centre line (1), in scene units.
+const lowerRadius = (s: ReturnType<typeof buildScene>, f: number): number => {
+  const sp = spineOf(s);
+  const k = sp.scale[0];
+  const R = 24;
+  const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 160, R);
+  const eye = part(s.parts, 'eye-right');
+  const eyeY = eye.position[1] + s.headGroup.pivot[1];
+  const tipY = world(sp)[0]![1];
+  const y = tipY + (eyeY - tipY) * f;
+  let best = Infinity, r = 0;
+  for (let i = 0; i <= 160; i++) {
+    let cy = 0, mn = Infinity, mx = -Infinity;
+    for (let q = 0; q < R; q++) { cy += (mesh.positions[(i * R + q) * 3 + 1]! * k) / R; const x = mesh.positions[(i * R + q) * 3]! * k; mn = Math.min(mn, x); mx = Math.max(mx, x); }
+    if (Math.abs(cy - y) < best) { best = Math.abs(cy - y); r = (mx - mn) / 2; }
+  }
+  return r;
+};
+
 test('spine rest profile: one swept tube from the ground, slim segmented abdomen, rounder thorax, head with a soft neck, closed ends', () => {
   const s = buildScene(upright(), 'fresh');
   const sp = spineOf(s);
@@ -127,10 +146,10 @@ test('spine rest profile: one swept tube from the ground, slim segmented abdomen
   assert.ok(pts[0]![1] > 0.03 * H0 && pts[0]![1] < 0.15 * H0, `the abdomen tip floats a little above the ground (${pts[0]![1]} of ${H0})`);
   assert.ok(pts.every((q, i) => i === 0 || q[1] > pts[i - 1]![1]), 'rises monotonically');
   const rAt = (lo: number, hi: number): number => Math.max(...prof.filter((q) => q.t >= lo && q.t <= hi).map((q) => q.radius * k));
-  const abdomen = rAt(0.1, 0.22);
-  const trunk = rAt(0.35, 0.5);
   const head = rAt(0.7, 0.9);
-  assert.ok(abdomen < 0.5 * head, `slim abdomen ${abdomen} vs head ${head}`);
+  const abdomen = lowerRadius(s, 0.25);
+  const trunk = lowerRadius(s, 0.5);
+  assert.ok(abdomen < 0.55 * head, `short, rounded abdomen ${abdomen} vs head ${head}`);
   assert.ok(trunk < 0.8 * head && trunk > abdomen, 'a compact trunk between the abdomen and the head, not a bulb');
   // one continuous taper: below the head the radius never falls back by more than the faint abdomen rings (4%), so there is no waist and no step
   let widest = 0;
@@ -158,7 +177,7 @@ test('spine: description is plain JSON, deterministic, with the head group pivot
       assert.deepEqual(JSON.parse(JSON.stringify(a)), a);
       assert.deepEqual(buildScene(m, h), a);
       assert.equal(a.headGroup.tilt, 0);
-      assert.deepEqual(a.headGroup.pivot, world(spineOf(a))[4]!.map((x) => Math.round(x * 1e4) / 1e4), 'pivot is the neck base knot');
+      world(spineOf(a))[4]!.forEach((x, i) => near(a.headGroup.pivot[i]!, x, 1.5e-4, 'pivot is the neck base knot'));
     }
     assert.equal(buildScene(m, 'fresh').framing.height, buildScene(m, 'stale').framing.height, 'framing is health independent');
   }
@@ -875,7 +894,10 @@ test('fore and hind wings do not cut through each other outside the root, antenn
     for (const side of ['left', 'right']) {
       const ant = part(s.parts, `antenna-${side}`).points as Vec3[];
       const tip: [number, number] = [ant[ant.length - 1]![0] + pivot[0], ant[ant.length - 1]![1] + pivot[1]];
-      for (const kind of ['fore', 'hind']) assert.ok(!frontTris(wingMesh(s, `${kind}wing-${side}`)).some((t) => inTri(tip, t)), `${side} antenna tip is in front of the ${kind}wing`);
+      // the club (radius 0.023 H) and a margin of 0.01 H stay clear of both wing silhouettes in the front view
+      const around: [number, number][] = [[0, 0], ...Array.from({ length: 12 }, (_, q): [number, number] => [tip[0] + 0.033 * H * Math.cos((q * Math.PI) / 6), tip[1] + 0.033 * H * Math.sin((q * Math.PI) / 6)])];
+      around[0] = tip;
+      for (const kind of ['fore', 'hind']) assert.ok(!frontTris(wingMesh(s, `${kind}wing-${side}`)).some((t) => around.some((p) => inTri(p, t))), `${side} antenna tip is in front of the ${kind}wing`);
       // the antenna starts on the head surface
       const root: Vec3 = [ant[0]![0] + pivot[0], ant[0]![1] + pivot[1], ant[0]![2] + pivot[2]];
       assert.ok(Math.abs(clearanceTo(sr, root)) < 0.08 * H, `${side} antenna root sits on the head (${(clearanceTo(sr, root) / H).toFixed(3)} H)`);
@@ -885,6 +907,87 @@ test('fore and hind wings do not cut through each other outside the root, antenn
       const leg = part(s.parts, `leg-${i}`);
       const top: Vec3 = [leg.position[0], leg.position[1] + leg.params.height! / 2, leg.position[2]];
       assert.ok(clearanceTo(sr, top) < 0, `leg-${i} is attached to the abdomen`);
+    }
+  }
+});
+
+// ---- R2: shorter, rounder lower body; eyes set into the face; sturdy legs with soles ----
+// R1 reference values (commit 3f500f9, same models): eye-centre-to-abdomen-tip distance and the radius at 0.25 / 0.4 / 0.5 of that height, in head radii.
+const R1_LOWER = {
+  neutral: { bulk: 1, posture: 'neutral' as const, eyeToTip: 1.989, r: [0.413, 0.526, 0.61] },
+  hunched: { bulk: 1.3, posture: 'hunched' as const, eyeToTip: 2.251, r: [0.475, 0.605, 0.702] },
+  upright: { bulk: 0.8, posture: 'upright' as const, eyeToTip: 1.735, r: [0.371, 0.473, 0.549] },
+};
+test('R2 lower body: 15 to 20% shorter below the eyes than R1, the radius in the lower half grows by at most 10%, no pear', () => {
+  for (const [name, ref] of Object.entries(R1_LOWER)) {
+    const m = { ...butterfly(61, 20), bulk: ref.bulk, posture: ref.posture, postureTiltDeg: 0 };
+    const s = buildScene(m, 'fresh');
+    const sp = spineOf(s);
+    const eye = part(s.parts, 'eye-right');
+    const eyeToTip = eye.position[1] + s.headGroup.pivot[1] - world(sp)[0]![1];
+    const shortened = 1 - eyeToTip / ref.eyeToTip;
+    assert.ok(shortened >= 0.15 && shortened <= 0.2, `${name}: body below the eyes ${(100 * shortened).toFixed(1)}% shorter`);
+    const head = Math.max(...sp.radiusProfile!.map((q) => q.radius * sp.scale[0]));
+    [0.25, 0.4, 0.5].forEach((f, i) => {
+      const ratio = lowerRadius(s, f) / head / ref.r[i]!;
+      assert.ok(ratio >= 0.98 && ratio <= 1.1, `${name}: radius at ${f} of the height is ${ratio.toFixed(3)} x R1`);
+    });
+    assert.ok(lowerRadius(s, 0.5) < 0.8 * head, `${name}: no pear (trunk radius ${lowerRadius(s, 0.5) / head} of the head radius)`);
+  }
+});
+
+test('R2 eyes: every layer sits 10 to 16% of the ball diameter inside the face, the white rim is narrow, the Fresh face has no brow and the wilted lid keeps its closure', () => {
+  for (const h of HEALTHS) {
+    const s = buildScene(upright(), h);
+    const sr = spineRingsOf(s);
+    const pv = s.headGroup.pivot;
+    for (const nm of ['left', 'right']) {
+      const ball = part(s.parts, `eye-${nm}`);
+      const iris = part(s.parts, `eye-iris-${nm}`);
+      const c: Vec3 = [ball.position[0] + pv[0], ball.position[1] + pv[1], ball.position[2] + pv[2]];
+      const j = sr.c.reduce((b, q, i) => (Math.abs(q[1] - c[1]) < Math.abs(sr.c[b]![1] - c[1]) ? i : b), 0);
+      const depth = (sr.r[j]! - Math.hypot(c[0] - sr.c[j]![0], c[2] - sr.c[j]![2])) / (2 * ball.params.radius! * ball.scale[0]);
+      assert.ok(depth >= 0.1 && depth <= 0.16, `${h} ${nm}: eye centre ${depth.toFixed(3)} diameters inside the surface`);
+      const rim = (ball.params.radius! * ball.scale[0] - iris.params.radius! * iris.scale[0]) / (2 * ball.params.radius! * ball.scale[0]);
+      assert.ok(rim > 0.02 && rim <= 0.07, `${h}: white rim ${rim.toFixed(3)} of the diameter`);
+    }
+    assert.ok(!s.parts.some((q) => q.name.startsWith('lidbrow')));
+  }
+});
+
+test('R2 legs: short sturdy legs with rounded soles, feet on the ground, clear of every wing through the flap and of the wing roots', () => {
+  for (const m of variants()) {
+    const s = buildScene(m, 'fresh');
+    const H = s.framing.height;
+    const legs = [0, 1].map((i) => part(s.parts, `leg-${i}`));
+    const feet = [0, 1].map((i) => part(s.parts, `foot-${i}`));
+    const tipY = world(spineOf(s))[0]![1];
+    for (const [i, leg] of legs.entries()) {
+      const foot = feet[i]!;
+      assert.ok(2 * leg.params.radiusTop! >= 0.03 * H && 2 * leg.params.radiusTop! <= 0.06 * H, `leg diameter ${(2 * leg.params.radiusTop! / H).toFixed(3)} H`);
+      assert.ok(foot.params.radius! * foot.scale[0] >= leg.params.radiusTop! * 1.2, 'the sole is wider than the leg');
+      assert.ok(foot.scale[1] > 0.5 && foot.scale[1] < 0.8, 'a rounded sole, not a disc');
+      assert.ok(foot.position[1] - foot.params.radius! * foot.scale[1] <= 1e-3, 'feet on the ground');
+      assert.ok(tipY - 2 * foot.params.radius! * foot.scale[1] < 0.06 * H, 'the visible shaft is short (the tip floats less than 0.06 H above the soles)');
+    }
+    // legs and wings never touch (the shoulder wing roots are far above the legs)
+    for (const p of ribbons(s)) {
+      const mesh = wingMesh(s, p.name);
+      const pv = p.flap!.pivot;
+      for (const flap of [-BUTTERFLY_FLAP_MAX, 0, BUTTERFLY_FLAP_MAX]) {
+        const th = -p.flap!.side * flap;
+        for (let i = 0; i < mesh.vertices; i += 3) {
+          const v = vert(mesh, i);
+          const dx = v[0] - pv[0], dz = v[2] - pv[2];
+          const q: Vec3 = [pv[0] + Math.cos(th) * dx + Math.sin(th) * dz, v[1], pv[2] - Math.sin(th) * dx + Math.cos(th) * dz];
+          for (const f of [...legs, ...feet]) {
+            const along = f.kind === 'cylinder' ? Math.max(0, Math.abs(q[1] - f.position[1]) - f.params.height! / 2) : q[1] - f.position[1]; // distance to the leg's axis segment, or to the foot centre
+            const r = f.kind === 'cylinder' ? Math.max(f.params.radiusTop!, f.params.radiusBottom!) : f.params.radius! * Math.max(f.scale[0], f.scale[2]);
+            const d = Math.hypot(q[0] - f.position[0], along, q[2] - f.position[2]) - r;
+            assert.ok(d >= 0.02 * H, `${f.name} is ${(d / H).toFixed(3)} H from ${p.name}`);
+          }
+        }
+      }
     }
   }
 });
