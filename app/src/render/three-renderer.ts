@@ -3,6 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  DataTexture,
   CatmullRomCurve3,
   CircleGeometry,
   Color,
@@ -25,6 +26,9 @@ import {
   RingGeometry,
   Scene,
   SphereGeometry,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  RGBAFormat,
   SRGBColorSpace,
   TorusGeometry,
   TubeGeometry,
@@ -34,7 +38,7 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflySpineMesh, butterflyWingMasks, composeButterflyPose, liftButterflySpine,
+  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflyRibbonUV, butterflySpineMesh, butterflyWingTexture, BUTTERFLY_WING_TEXTURE_SIZE, composeButterflyPose, liftButterflySpine,
   clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type ButterflyWingKind, type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
@@ -155,28 +159,32 @@ function spineGeometry(part: ScenePart): BufferGeometry {
 }
 
 // Butterfly wing: ribbon grid with a front and a back face (see butterflyRibbonMesh).
+// Butterfly wing pattern texture: palette tones (ground, cell, dot) painted flat from butterflyWingTexture; the bytes are cached per colour set.
+function wingTexture(part: ScenePart): DataTexture {
+  const kind: ButterflyWingKind = part.params.kindIndex === 1 ? 'hind' : 'fore';
+  const size = BUTTERFLY_WING_TEXTURE_SIZE;
+  const t = new DataTexture(butterflyWingTexture(kind, size, part.color, part.color2 ?? part.color, part.color3 ?? part.color), size, size, RGBAFormat);
+  t.colorSpace = SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.magFilter = LinearFilter;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
 function ribbonGeometry(part: ScenePart): BufferGeometry {
   const p = part.params;
   const kind: ButterflyWingKind = p.kindIndex === 1 ? 'hind' : 'fore';
   const mesh = butterflyRibbonMesh(part.points ?? [], p.cols ?? 24, p.rows ?? 12, kind, p.unit ?? 1);
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
-  // The wing pattern is surface shading: ground, cell and dot tones mixed per vertex from the pattern masks (both faces alike).
-  const cols = p.cols ?? 24;
-  const rows = p.rows ?? 12;
-  const masks = butterflyWingMasks(kind, cols, rows);
-  const ground = new Color(part.color);
-  const cell = new Color(part.color2 ?? part.color);
-  const dot = new Color(part.color3 ?? part.color);
-  const per = (cols + 1) * (rows + 1);
-  const colors = new Float32Array(per * 2 * 3);
-  const mix = new Color();
-  for (let v = 0; v < per; v++) {
-    mix.copy(ground).lerp(cell, masks[v * 3]!).lerp(dot, masks[v * 3 + 1]!).multiplyScalar(masks[v * 3 + 2]!);
-    mix.toArray(colors, v * 3);
-    mix.toArray(colors, (per + v) * 3);
-  }
-  g.setAttribute('color', new BufferAttribute(colors, 3));
+  // The wing pattern is a flat painting (see wingTexture): both faces share the plate's texture coordinates.
+  const uv = butterflyRibbonUV(kind, p.cols ?? 24, p.rows ?? 12);
+  const both = new Float32Array(uv.length * 2);
+  both.set(uv, 0);
+  both.set(uv, uv.length);
+  g.setAttribute('uv', new BufferAttribute(both, 2));
   g.setIndex(new BufferAttribute(mesh.indices, 1));
   g.computeVertexNormals();
   return g;
@@ -332,8 +340,9 @@ function buildCreature(
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.kind === 'spine' || part.kind === 'ribbon' ? '#ffffff' : part.color), // the butterfly spine and wings carry their colours per vertex
-      vertexColors: part.kind === 'spine' || part.kind === 'ribbon',
+      color: new Color(part.kind === 'spine' || part.kind === 'ribbon' ? '#ffffff' : part.color), // the butterfly spine carries its colours per vertex, the wings in a texture
+      vertexColors: part.kind === 'spine',
+      map: part.kind === 'ribbon' ? wingTexture(part) : null,
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,
@@ -343,6 +352,7 @@ function buildCreature(
     });
     geometries.push(geometry);
     materials.push(material);
+    if (material.map !== null) geometries.push(material.map); // the wing texture is disposed with the geometries
     const mesh = new Mesh(geometry, material);
     mesh.name = part.name;
     mesh.position.set(...part.position);
