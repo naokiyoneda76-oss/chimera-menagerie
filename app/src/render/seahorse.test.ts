@@ -8,7 +8,7 @@ import {
   SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_RENDER_ARC_DIVISIONS, seahorseFromSource, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
   advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
   spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
-  SEAHORSE_CORONET_BLADE, SEAHORSE_TAIL_BANDS, SEAHORSE_FIN_INDEX, lightPartTone,
+  SEAHORSE_CORONET_BLADE, SEAHORSE_TAIL_BANDS, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
 } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -310,7 +310,7 @@ test('wilted seahorse: lids over the eyes, squashed eyes, gaze and colours throu
       const lid = part(w.parts, `lid-${side}`);
       const eye = part(w.parts, `eye-${side}`);
       assert.equal(lid.group, 'head');
-      near(lid.params.radius! / eye.params.radius!, WILT_LID_RADIUS_MULT, 0.01);
+      assert.equal(lid.kind, 'tube', 'round 2: the lid is a roll along the upper rim of the eye'); void WILT_LID_RADIUS_MULT; void eye;
       near(eye.scale[1], WILT_EYE_SCALE_Y, 1e-9);
       assert.equal(lid.color, part(w.parts, 'body').color, 'the lid is the skin colour');
     }
@@ -333,7 +333,7 @@ test('framing: height is the crown top, constant over health and bulk; colours c
   assert.equal(part(f.parts, 'body').color, body);
   assert.equal(part(f.parts, 'crest-0').color, crownShade(body));
   assert.equal(part(f.parts, 'snout-inner').color, mouthInnerColor(body));
-  assert.equal(part(f.parts, 'eye-iris-left').color, headShade(m.palettes.head.secondary));
+  assert.equal(part(f.parts, 'eye-iris-left').color, headShade(headShade(body)), 'dark iris in the skin hue');
   // No fixed demo colours of the source (gold, amber, deep orange) are used for the surface.
   for (const demo of ['#e9b43c', '#e58a26', '#cf5f1c', '#f9de94', '#ee9a30', '#c4601a']) assert.ok(!f.parts.some((p) => p.color === demo), demo);
 });
@@ -793,4 +793,188 @@ test('the new accents are seahorse-only and leave the approved spine, pivot, dro
   const b = part(s.parts, 'body');
   (b.points as Vec3[]).forEach((q, i) => assert.ok(len(sub(q, seahorseFromSource(SEAHORSE_SPINE[i]!, unitOf(s)))) < 2e-6, `knot ${i}`));
   assert.equal(s.headGroup.tilt, 0);
+});
+
+// ---- round 2: eyes, upper lid and brow read as the reference (dark iris in the skin hue, lid and brow on the face, blink and tap safe) ----
+// Inverse of the XYZ Euler rotation (world offset to the part's own frame).
+const toLocal = (r: readonly number[], v: Vec3): Vec3 => {
+  let [x, y, z] = v;
+  [y, z] = [y * Math.cos(r[0]!) + z * Math.sin(r[0]!), -y * Math.sin(r[0]!) + z * Math.cos(r[0]!)];
+  [x, z] = [x * Math.cos(r[1]!) - z * Math.sin(r[1]!), x * Math.sin(r[1]!) + z * Math.cos(r[1]!)];
+  [x, y] = [x * Math.cos(r[2]!) + y * Math.sin(r[2]!), -x * Math.sin(r[2]!) + y * Math.cos(r[2]!)];
+  return [x, y, z];
+};
+const eyeFrame = (s: ReturnType<typeof buildScene>, nm: string): ((p: readonly number[]) => Vec3) => {
+  const ball = part(s.parts, `eye-${nm}`);
+  const u = unitOf(s);
+  return (p) => toLocal(ball.rotation, sub(p, ball.position)).map((v) => v / u) as Vec3;
+};
+const hueOf = (hex: string): number => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (d === 0) return 0;
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+};
+
+test('round 2 eye colours: dark iris and ring in the skin hue, near-black pupil, a restrained white, no head-secondary (lime) part, wilt rule applied', () => {
+  const LIME_M = limeModel();
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    const s = SEA(h, LIME_M);
+    const bp = LIME.body.primary;
+    const w = (c: string): string => (h === 'fresh' ? c : wiltColor(c));
+    for (const nm of ['left', 'right']) {
+      const iris = part(s.parts, `eye-iris-${nm}`).color;
+      assert.equal(iris, w(headShade(headShade(bp))));
+      assert.equal(part(s.parts, `eye-ring-${nm}`).color, w(headShade(headShade(headShade(bp)))));
+      assert.ok(lightness(iris) < 0.5 * lightness(w(bp)) + 0.05, `${h} iris is dark (${iris})`);
+      const dh = Math.abs(hueOf(iris) - hueOf(w(bp)));
+      assert.ok(Math.min(dh, 360 - dh) < 12, `${h} iris in the skin hue (${hueOf(iris)} vs ${hueOf(w(bp))})`);
+      assert.ok(lightness(part(s.parts, `eye-pupil-${nm}`).color) < 0.15);
+      const white = part(s.parts, `eye-${nm}`).color;
+      assert.ok(lightness(white) < lightness(w('#e9e6dc')) && lightness(white) > lightness(w(bp)), `${h} white is restrained (${white})`);
+    }
+    for (const p of s.parts) for (const lime of [LIME.head.secondary, LIME.body.secondary]) assert.notEqual(p.color, w(lime), `${h} ${p.name}`);
+  }
+});
+
+test('round 2 eye shape: larger visible eye that bulges less; iris covers most of it; layers stack without gaps; catchlights on the blink line', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    for (const nm of ['left', 'right']) {
+      const ball = part(s.parts, `eye-${nm}`);
+      const a = ball.params.radius! / u;
+      const c = (ball.params.radius! * ball.scale[2]) / u;
+      const sink = -skinGap(s, world(s, ball)) / u;
+      near(a, SEAHORSE_EYE.a, 1e-3);
+      near(c, SEAHORSE_EYE.c, 1e-3);
+      const visible = a * Math.sqrt(1 - (Math.min(sink, c) / c) ** 2);
+      const bulge = c - sink;
+      // a84e3d8: eyeball 0.21 x 0.13 sunk 0.045: visible radius 0.197, bulge 0.085 (source units).
+      assert.ok(visible > 0.197 * 1.08 && visible < 0.197 * 1.3, `${h} ${nm} visible radius ${visible.toFixed(3)} (larger)`);
+      assert.ok(bulge < 0.085 * 0.85, `${h} ${nm} bulge ${bulge.toFixed(3)} (less)`);
+      const L = eyeFrame(s, nm);
+      const layer = (n: string): { r: number; d: number; z: number; y: number } => {
+        const p = part(s.parts, `${n}-${nm}`);
+        const q = L(p.position);
+        return { r: p.params.radius! / u, d: (p.params.radius! * p.scale[2]) / u, z: q[2], y: q[1] };
+      };
+      const ballZ = (rho: number): number => c * Math.sqrt(Math.max(0, 1 - (rho / a) ** 2));
+      const iris = layer('eye-iris'), ring = layer('eye-ring'), pupil = layer('eye-pupil');
+      assert.ok(iris.r / visible > 0.8, `${h} iris covers ${(iris.r / visible).toFixed(2)} of the visible eye (dark-eyed)`);
+      assert.ok(pupil.r / iris.r > 0.6, 'large pupil');
+      // Each layer's rim is on or above the surface below it, and its front is not far above the eyeball front.
+      assert.ok(iris.z >= ballZ(iris.r) - 1e-3, `${h} iris rim on the eyeball`);
+      assert.ok(ring.z >= ballZ(ring.r) - 1e-3 && ring.r > iris.r, 'dark rim just outside the iris');
+      assert.ok(pupil.z >= iris.z + iris.d * Math.sqrt(1 - (pupil.r / iris.r) ** 2) - 1e-3, 'pupil rim on the iris');
+      for (const t of [iris, ring, pupil]) assert.ok(t.z + t.d - c < 0.02, 'no layer stands far out of the eye');
+      // Catchlights on the iris line (y = the gaze lift): the renderer's blink squashes each eye part about its own centre.
+      for (const n of ['eye-highlight', 'eye-highlight-b']) near(layer(n).y, iris.y, 2e-3, `${h} ${n} on the blink line`);
+      near(iris.y, pupil.y, 5e-4); // positions are rounded to 1e-4 scene units
+    }
+  }
+});
+
+test('round 2 upper lid: a tapered roll on the upper rim in the skin colour, closure Fresh 15% / Wilted 30%, lying on the face (no brim)', () => {
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const wy = h === 'fresh' ? 1 : WILT_EYE_SCALE_Y;
+    const close = h === 'fresh' ? SEAHORSE_LID_CLOSE_FRESH : WILT_LID_CLOSE.seahorse;
+    for (const nm of ['left', 'right']) {
+      const name = h === 'fresh' ? `upper-lid-${nm}` : `lid-${nm}`;
+      const lid = part(s.parts, name);
+      assert.equal(lid.kind, 'tube');
+      assert.equal(lid.group, 'head', 'moves with the head (droop, tap lift)');
+      assert.equal(lid.color, part(s.parts, 'body').color, 'skin colour');
+      assert.ok(!s.parts.some((p) => p.name === (h === 'fresh' ? `lid-${nm}` : `upper-lid-${nm}`)), 'one lid per eye');
+      const L = eyeFrame(s, nm);
+      const pts = (lid.points as Vec3[]).map((p) => L([p[0] + s.headGroup.pivot[0], p[1] + s.headGroup.pivot[1], p[2] + s.headGroup.pivot[2]].map((v, i) => v - s.headGroup.pivot[i]!) as Vec3));
+      const prof = lid.radiusProfile!;
+      const mid = Math.floor(pts.length / 2);
+      const r = prof[mid]!.radius / u;
+      const edge = pts[mid]![1] - r;
+      near((SEAHORSE_EYE.a * wy - edge) / (2 * SEAHORSE_EYE.a * wy), close, 0.01, `${h} ${nm} closure`);
+      assert.ok(prof[0]!.radius < 0.5 * prof[mid]!.radius && prof[prof.length - 1]!.radius < 0.5 * prof[mid]!.radius, 'thin ends (no slab)');
+      // On the face: each roll centre rests on the surface it covers (the higher of the skin and the eyeball, half sunk), so the roll stands
+      // at most about half its radius above it; and nothing stands more than 0.12 above the skin (the a84e3d8 wilted lid stood 0.20 above it).
+      for (const [j, p] of (lid.points as Vec3[]).entries()) {
+        const wpt: Vec3 = [p[0] + s.headGroup.pivot[0], p[1] + s.headGroup.pivot[1], p[2] + s.headGroup.pivot[2]];
+        const g = skinGap(s, wpt) / u;
+        const q = pts[j]!;
+        const eyeTop = SEAHORSE_EYE.c * Math.sqrt(Math.max(0, 1 - (q[0] / SEAHORSE_EYE.a) ** 2 - (q[1] / (SEAHORSE_EYE.a * wy)) ** 2));
+        const above = Math.min(g, q[2] - eyeTop); // height of the roll centre above the covered surface
+        const rr = prof[j]!.radius / u;
+        assert.ok(above > -1.2 * rr && above + rr < 0.6 * rr + 0.012, `${h} ${nm} lid point ${j} rests on the face (above ${above.toFixed(3)}, r ${rr.toFixed(3)})`);
+        assert.ok(g + rr < 0.12, `${h} ${nm} lid point ${j} no brim (${(g + rr).toFixed(3)} above the skin)`);
+      }
+      // The roll spans the visible eye and covers the eye top: it runs from one corner to the other above the eye centre.
+      const xs = pts.map((p) => p[0]);
+      assert.ok(Math.max(...xs) - Math.min(...xs) > 1.6 * SEAHORSE_EYE.a * Math.sqrt(1 - (SEAHORSE_EYE.sink / SEAHORSE_EYE.c) ** 2) * 0.97 - 0.05);
+      assert.ok(pts.every((p) => p[1] > 0), 'above the eye centre');
+      assert.ok(pts[mid]![1] + r >= SEAHORSE_EYE.a * wy * Math.sqrt(1 - (SEAHORSE_EYE.sink / SEAHORSE_EYE.c) ** 2) - 0.01, `${h} covers the visible eye top`);
+    }
+  }
+  const arc = seahorseLidArc(0.15, 1);
+  near(arc.edge, SEAHORSE_EYE.a * 0.7, 1e-12);
+});
+
+test('round 2 brow: a short arched stroke on the skin above the lid, darker derived tone, clear of the eye, lid and coronet', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const piv = s.headGroup.pivot;
+    for (const nm of ['left', 'right']) {
+      const brow = part(s.parts, `brow-${nm}`);
+      assert.equal(brow.kind, 'tube');
+      assert.equal(brow.group, 'head');
+      assert.ok(lightness(brow.color) < lightness(part(s.parts, 'body').color), 'darker than the skin');
+      const W = (brow.points as Vec3[]).map((p): Vec3 => [p[0] + piv[0], p[1] + piv[1], p[2] + piv[2]]);
+      let length = 0;
+      for (let i = 1; i < W.length; i++) length += len(sub(W[i]!, W[i - 1]!));
+      assert.ok(length / u > 0.15 && length / u < 0.45, `${h} short (${(length / u).toFixed(2)})`);
+      const L = eyeFrame(s, nm);
+      const lid = part(s.parts, h === 'fresh' ? `upper-lid-${nm}` : `lid-${nm}`);
+      const lidTop = Math.max(...(lid.points as Vec3[]).map((p, j) => L([p[0] + piv[0], p[1] + piv[1], p[2] + piv[2]])[1] + lid.radiusProfile![j]!.radius / u));
+      for (const w of W) {
+        near(skinGap(s, w) / u, 0.004, 0.02, `${h} ${nm} brow on the skin`);
+        const q = L(w);
+        assert.ok(q[1] > lidTop, `${h} ${nm} above the lid (${q[1].toFixed(3)} > ${lidTop.toFixed(3)})`);
+        const e = (q[0] / SEAHORSE_EYE.a) ** 2 + (q[1] / (SEAHORSE_EYE.a * (h === 'fresh' ? 1 : WILT_EYE_SCALE_Y))) ** 2 + (q[2] / SEAHORSE_EYE.c) ** 2;
+        assert.ok(e > 1.2, 'outside the eyeball');
+        for (const st of s.parts.filter((p) => p.name.startsWith('crest-stem-'))) assert.ok(len(sub(w, world(s, st))) > st.params.radiusBottom! + 0.02 * u, `clear of ${st.name}`);
+      }
+    }
+  }
+});
+
+test('round 2 blink and tap lift: eye, lid and brow sit where the skin moves rigidly with the head, so the L70 head lift opens no gap', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const m = spineMotionOf(part(s.parts, 'body'), s.headGroup.pivot)!;
+    const piv = s.headGroup.pivot;
+    const u = unitOf(s);
+    const pts: Vec3[] = [];
+    for (const p of s.parts.filter((q) => q.group === 'head' && /^(eye-|upper-lid-|lid-|brow-)/.test(q.name))) {
+      if (p.points) for (const q of p.points) pts.push([q[0] + piv[0], q[1] + piv[1], q[2] + piv[2]]);
+      else pts.push(world(s, p));
+    }
+    // The skin under them: their lowest point minus the eye radius stays above the end of the neck ramp (deformation weight 1 = rigid).
+    const lowest = Math.min(...pts.map((p) => p[1])) - SEAHORSE_EYE.a * u;
+    assert.ok(lowest > m.rampY1, `${h} rigid region (${lowest.toFixed(3)} > ${m.rampY1})`);
+    // And numerically: lifting the head moves a skin point under the eye exactly like the head group (same rotation about the pivot).
+    const eye = world(s, part(s.parts, 'eye-right'));
+    const k = m.factor;
+    const out = new Float32Array(3);
+    const lift = (6 * Math.PI) / 180;
+    deformSeahorseSpine([eye[0] / k, eye[1] / k, eye[2] / k], out, m, 0, 0, lift);
+    const d = sub(eye, piv);
+    const rigid: Vec3 = [piv[0] + d[0], piv[1] + d[1] * Math.cos(-lift) - d[2] * Math.sin(-lift), piv[2] + d[1] * Math.sin(-lift) + d[2] * Math.cos(-lift)];
+    assert.ok(len(sub([out[0]! * k, out[1]! * k, out[2]! * k], rigid)) < 1e-6 * u + 1e-9);
+  }
+  // Blink (renderer): only eye-* meshes are squashed; lids and brows are not, so the lid stays over the closing eye.
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes("const isEye = part.name.startsWith('eye');"));
+  for (const n of ['upper-lid-left', 'lid-left', 'brow-left']) assert.ok(!n.startsWith('eye'));
 });

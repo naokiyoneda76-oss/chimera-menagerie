@@ -199,7 +199,7 @@ test('schema: radiusProfile is the only extra ScenePart field, the renderer inte
   const allowed = new Set(['kind', 'name', 'position', 'scale', 'rotation', 'color', 'opacity', 'params', 'group', 'points', 'radiusProfile']);
   for (const h of HEALTHS) for (const p of withFamily('Syngnathidae', h).parts) for (const k of Object.keys(p)) assert.ok(allowed.has(k), `${p.name} has field ${k}`);
   const withProfile = withFamily('Syngnathidae').parts.filter((p) => p.radiusProfile !== undefined).map((p) => p.name).sort();
-  assert.deepEqual(withProfile, ['body', 'snout-inner']);
+  assert.deepEqual(withProfile, ['body', 'snout-inner', 'upper-lid-left', 'upper-lid-right']); // round 2: the Fresh upper lids are tapered rolls
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('radiusProfile') && src.includes('radiusAt('), 'renderer reads radiusProfile');
   for (const gone of ['snout-tip', 'neck-band', 'neck-ring', 'neck', 'tail', 'muzzle', 'cheek']) assert.ok(!withFamily('Syngnathidae').parts.some((p) => p.name === gone), gone);
@@ -218,7 +218,8 @@ test('base tilt composes with the wilt droop for every family without breaking t
     assert.ok(Math.abs(wilted.headGroup.tilt - (f === 'Syngnathidae' ? 0 : (9 * Math.PI) / 180)) < 1e-9, `${f} droop`);
     if (f === 'Syngnathidae') assert.ok(Math.abs((wilted.wilt?.headTilt ?? 0) - (7 * Math.PI) / 180) < 1e-9, 'seahorse droop angle kept in the wilt block');
     assert.ok(wilted.headGroup.baseTilt + wilted.headGroup.tilt < Math.PI / 2);
-    assert.equal(wilted.parts.length, fresh.parts.filter((p) => !p.name.startsWith('ripple-')).length + 2, 'wilted adds exactly the two lids'); // L47
+    // L47: wilted adds exactly the two lids. The seahorse has an upper lid in both states (Fresh upper-lid-*, Wilted lid-*), so its count is equal.
+    assert.equal(wilted.parts.length, fresh.parts.filter((p) => !p.name.startsWith('ripple-')).length + (f === 'Syngnathidae' ? 0 : 2), 'wilted adds exactly the two lids');
     assert.ok(JSON.stringify(wilted).indexOf('null') === -1 || wilted.wilt !== null);
     assert.ok(fresh.parts.every((p) => p.position.every(Number.isFinite) && p.scale.every(Number.isFinite) && p.rotation.every(Number.isFinite)));
   }
@@ -285,8 +286,9 @@ test('palette: the seahorse surface is the body primary; crest and eyes are deri
   assert.equal(part(s.parts, 'body').color, bp);
   assert.equal(part(s.parts, 'snout-lip').color, bp);
   for (const n of ['crest-0', 'crest-1', 'crest-2', 'crest-3', 'crest-4']) assert.equal(part(s.parts, n).color, crownShade(bp));
-  assert.equal(part(s.parts, 'eye-iris-left').color, headShade(secondary));
+  assert.equal(part(s.parts, 'eye-iris-left').color, headShade(headShade(bp)), 'dark iris in the skin hue (round 2), not the head secondary');
   assert.ok(!s.parts.some((p) => p.name.startsWith('blush')), 'no cheek blush: head.secondary can be lime and read as a stain');
+  assert.ok(!s.parts.some((p) => p.color === secondary), 'no part in the head secondary (the Tokyo lime)');
   // The shade is a primary-derived colour: same hue, lower lightness.
   const [h0, , l0] = hsl(bp);
   const [h1, , l1] = hsl(headShade(bp));
@@ -1603,8 +1605,11 @@ test('L68 eyelid closure: butterfly 25%, seahorse and raven 30%, octopus, owl, k
   for (const [k, make] of SPECIES68) {
     const w = buildScene(make(), 'stale');
     for (const nm of ['left', 'right']) {
+      // The seahorse lid is a roll along the upper rim (round 2); its 30% closure is measured in its own eye frame in seahorse.test.ts.
+      if (k === 'seahorse') { assert.equal(part(w.parts, `lid-${nm}`).kind, 'tube'); continue; }
       near(lidClosure(w, nm), WILT_LID_CLOSE[k as keyof typeof WILT_LID_CLOSE], 0.01, `${k} ${nm} closure`);
-      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' ? part(w.parts, `lid-${nm}`).scale[1] : WILT_LID_SCALE_Y);
+      // The octopus and (round 2) the seahorse shape their own lids; the seahorse closure is measured in its full eye frame in seahorse.test.ts.
+      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' || k === 'seahorse' ? part(w.parts, `lid-${nm}`).scale[1] : WILT_LID_SCALE_Y);
       assert.ok(part(w.parts, `lid-${nm}`).position[1] > part(w.parts, `eye-${nm}`).position[1], `${k} lid above the eye centre`);
     }
   }

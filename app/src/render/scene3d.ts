@@ -302,6 +302,7 @@ export interface SeahorseSpine {
   pointAt: (index: number) => Vec3;
   frameAt: (index: number) => { P: Vec3; T: Vec3; B: Vec3; N: Vec3; r: number };
   surface: (index: number, theta: number, lift?: number) => { pos: Vec3; normal: Vec3; T: Vec3 };
+  nearest: (P: Vec3, i0: number, i1: number) => { index: number; theta: number; gap: number };
 }
 
 // Weather fullness response (visual correction): the source radii are the neutral baseline (a fullness of 1 is exactly the fresh-seahorse
@@ -362,7 +363,25 @@ export function seahorseSpine(o: SeahorseSpineInput): SeahorseSpine {
     const radial = vadd([f.B[0] * Math.cos(theta), f.B[1] * Math.cos(theta), f.B[2] * Math.cos(theta)], f.N, Math.sin(theta));
     return { pos: vadd(f.P, radial, f.r + lift), normal: vnorm(vadd(radial, f.T, -drds)), T: f.T };
   };
-  return { ctrl, pivot, radiusAt, pointAt, frameAt, surface };
+  // Nearest skin point to a world point near the head: the nearest centre-line index (coarse to fine search in [i0, i1]), then the angle of
+  // the point around the spine there. Also returns the signed gap (distance to the centre minus the radius; < 0 inside the skin).
+  const nearest = (P: Vec3, i0: number, i1: number): { index: number; theta: number; gap: number } => {
+    let lo = i0, hi = i1, best = i0;
+    for (let pass = 0; pass < 4; pass++) {
+      const step = (hi - lo) / 12;
+      let bd = Infinity;
+      for (let i = lo; i <= hi + 1e-9; i += step) {
+        const d = Math.hypot(...vsub(P, pointAt(i))) - radiusAt(i);
+        if (d < bd) { bd = d; best = i; }
+      }
+      lo = Math.max(i0, best - step);
+      hi = Math.min(i1, best + step);
+    }
+    const f = frameAt(best);
+    const d = vsub(P, f.P);
+    return { index: best, theta: Math.atan2(vdot(d, f.N), vdot(d, f.B)), gap: Math.hypot(...d) - f.r };
+  };
+  return { ctrl, pivot, radiusAt, pointAt, frameAt, surface, nearest };
 }
 
 // Scene scale of the spine from the posture (height) and the wilt squash; the weather bulk goes into the radii, not the height.
@@ -419,45 +438,70 @@ function buildSeahorse(
     points: sp.ctrl.map((p) => [Math.round((p[0] / k) * 1e6) / 1e6 + 0, Math.round((p[1] / k) * 1e6) / 1e6 + 0, Math.round((p[2] / k) * 1e6) / 1e6 + 0] as Vec3),
   });
 
-  // --- Eyes: layered (eyeball, ring, iris, pupil, two highlights), on the skin at the eye index, normal turned a little toward the front.
-  const eyeR = 0.21 * s;
+  // --- Eyes (round 2): a wide, shallow eyeball sunk into the face, so it reads larger without bulging; a dark iris in a darker shade of the
+  // skin hue covering most of the visible eye, a large pupil, a thin restrained white rim, catchlights on the lid line (they stay on it in a blink).
+  // An upper lid in the skin colour hugs the top of the eye (Fresh 15%, Wilted the species closure), and a short brow follows the face above it.
+  // All in the eye's own frame (local z = the eye normal, local y about world up), sizes in source units x s.
+  const E = SEAHORSE_EYE;
   const eyeCenters: Vec3[] = [];
   const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
   const gaze = o.wilted ? (wiltGazeDeg(o.droopDeg) * Math.PI) / 180 : 0;
+  const irisTone = col(headShade(headShade(body.primary)));
+  const ringTone = col(headShade(headShade(headShade(body.primary))));
+  const ballTone = col(mixHex(EYE_BALL_COLOR, lightPartTone(body.primary), SEAHORSE_EYE_BALL_SKIN));
+  const browTone = col(mixHex(body.primary, headShade(headShade(body.primary)), 0.65));
+  const lidClose = o.wilted ? o.close : SEAHORSE_LID_CLOSE_FRESH;
   for (const side of [-1, 1]) {
     const theta = side > 0 ? SEAHORSE_EYE_THETA : Math.PI - SEAHORSE_EYE_THETA;
-    const sf = sp.surface(SEAHORSE_EYE_INDEX, theta, -0.045 * s);
+    const sf = sp.surface(SEAHORSE_EYE_INDEX, theta, -E.sink * s);
     const n = vnorm(vadd(sf.normal, sf.T, 0.3));
     const q = quatFromTo([0, 0, 1], n);
     const rot = v3(...eulerFromQuat(q));
     const c = sf.pos;
     eyeCenters.push(c);
     const nm = side < 0 ? 'left' : 'right';
-    const at = (lx: number, ly: number, lz: number): Vec3 => v3(...hp(vadd(c, rotateByQuat(q, [lx * s, ly * s, lz * s]))));
-    const layer = (name: string, radius: number, sc: Vec3, off: Vec3, color: string): void => {
-      add({ kind: 'sphere', name, position: at(off[0], off[1], off[2]), scale: v3(sc[0], sc[1] * wy, sc[2]), rotation: rot, color, params: { radius: r4(radius * s) }, ...head3 });
+    const local = (lx: number, ly: number, lz: number): Vec3 => vadd(c, rotateByQuat(q, [lx * s, ly * s, lz * s]));
+    const at = (lx: number, ly: number, lz: number): Vec3 => v3(...hp(local(lx, ly, lz)));
+    // A layer is an ellipsoid with semi axes (r, r, depth) in the eye frame (y squashed when wilted), centred at local (x, y, z).
+    const layer = (name: string, r: number, depth: number, off: Vec3, color: string): void => {
+      add({ kind: 'sphere', name, position: at(off[0], off[1], off[2]), scale: v3(1, wy, depth / r), rotation: rot, color, params: { radius: r4(r * s) }, ...head3 });
     };
-    const iris = col(headShade(head.secondary));
-    const ringTone = col(headShade(headShade(head.secondary)));
-    const lift = Math.sin(gaze) * 0.21; // wilted: iris and pupil move up on the eyeball, along the eye's own up axis
-    layer(`eye-${nm}`, 0.21, [1, 1, 0.62], [0, 0, 0], col(EYE_BALL_COLOR));
-    layer(`eye-ring-${nm}`, 0.15, [0.97, 0.97, 0.42], [0, 0, 0.077], ringTone);
-    layer(`eye-iris-${nm}`, 0.15, [0.82, 0.82, 0.47], [0, lift, 0.083], iris);
-    layer(`eye-pupil-${nm}`, 0.083, [1, 1, 0.5], [0, lift, 0.1], col(EYE_COLOR));
+    const lift = Math.sin(gaze) * E.a; // wilted: iris and pupil move up on the eyeball by the gaze angle, along the eye's own up axis
+    layer(`eye-${nm}`, E.a, E.c, [0, 0, 0], ballTone);
+    layer(`eye-ring-${nm}`, E.ring, E.irisDepth, [0, lift, E.ringZ], ringTone);
+    layer(`eye-iris-${nm}`, E.iris, E.irisDepth, [0, lift, E.irisZ], irisTone);
+    layer(`eye-pupil-${nm}`, E.pupil, E.pupilDepth, [0, lift, E.pupilZ], col(EYE_COLOR));
     const hiTone = o.wilted ? mixHex(col(EYE_COLOR), EYE_HIGHLIGHT_COLOR, WILT_HIGHLIGHT_STRENGTH) : EYE_HIGHLIGHT_COLOR;
-    layer(`eye-highlight-${nm}`, 0.036, [1, 1, 1], [0.055, o.wilted ? -0.02 : 0.065, 0.14], hiTone);
-    layer(`eye-highlight-b-${nm}`, 0.02, [1, 1, 1], [-0.05, o.wilted ? -0.06 : -0.055, 0.135], hiTone);
-    if (o.wilted) {
-      // L68: lid height and depth from the closure target (lidSolve); lid on the eye's own axes (depth = the eye normal).
-      const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
-      const lidOut = WILT_LID_OUT * eyeR - lidSink(lidHy, WILT_LID_RADIUS_MULT * 0.13 * s);
-      const sol = lidSolve(o.close, eyeR * WILT_EYE_SCALE_Y, 0.13 * s, lidHy, 0.55 * WILT_LID_RADIUS_MULT * eyeR, lidOut);
-      add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(...hp(vadd(c, rotateByQuat(q, [0, sol.lift, lidOut])))),
-        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: rot, color: surf,
-        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
-      });
-    }
+    // Catchlights on the eye's horizontal centre line (y = the iris line): the renderer's blink squashes each eye part about its own centre,
+    // so a catchlight above the line would float when the eye closes.
+    layer(`eye-highlight-${nm}`, E.hi, E.hi * 0.5, [side * 0.055, lift, E.hiZ], hiTone);
+    layer(`eye-highlight-b-${nm}`, E.hi2, E.hi2 * 0.5, [-side * 0.07, lift, E.hiZ - 0.004], hiTone);
+    // Upper lid: a tapered roll in the skin colour along the upper rim of the eye (a tube, ends thin). Each centre point sits on the eyeball
+    // front, half sunk, or on the real skin where the skin is higher, so the lid lies on the face. Its lower edge at the middle is the closure
+    // edge. Wilted: named lid-* (the species closure, as before); Fresh: upper-lid-*.
+    const i0 = SEAHORSE_EYE_INDEX - 1.5, i1 = Math.min(SPINE_N, SEAHORSE_EYE_INDEX + 1.5);
+    const skinZ = (lx: number, ly: number): number => { // local z where the eye-frame line (lx, ly, z) crosses the skin
+      let zIn = -E.c, zOut = 0.6;
+      for (let k = 0; k < 22; k++) { const zm = (zIn + zOut) / 2; if (sp.nearest(local(lx, ly, zm), i0, i1).gap < 0) zIn = zm; else zOut = zm; }
+      return (zIn + zOut) / 2;
+    };
+    const lid = seahorseLidArc(lidClose, wy);
+    const eyeZ = (lx: number, ly: number): number => E.c * Math.sqrt(Math.max(0, 1 - (lx / E.a) ** 2 - (ly / (E.a * wy)) ** 2));
+    const lidPts = lid.points.map(([lx, ly, r]) => at(lx, ly, Math.max(eyeZ(lx, ly), skinZ(lx, ly)) - SEAHORSE_LID_SHAPE.sink * r));
+    add({
+      kind: 'tube', name: o.wilted ? `lid-${nm}` : `upper-lid-${nm}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: surf,
+      params: { radius: r4(lid.r * s) }, radiusProfile: lid.profile.map((e) => ({ t: e.t, radius: r4(e.radius * s) })), points: lidPts, ...head3,
+    });
+    // Brow: a short arched stroke on the skin above the lid. Each point is the skin point nearest to its eye-frame target.
+    const brow = SEAHORSE_BROW.map(([bx, by]) => {
+      const ly = lid.top + by;
+      const hit = sp.nearest(local(side * bx, ly, skinZ(side * bx, ly)), i0, i1);
+      return v3(...hp(sp.surface(hit.index, hit.theta, SEAHORSE_BROW_LIFT * s).pos));
+    });
+    add({
+      kind: 'tube', name: `brow-${nm}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: browTone,
+      params: { radius: r4(SEAHORSE_BROW_RADIUS * s), radiusEnd: r4(0.55 * SEAHORSE_BROW_RADIUS * s) }, points: brow, ...head3,
+    });
   }
 
   // --- Mouth: a rolled lip, a dark inner wall and a floor cap the open end of the snout tube.
@@ -557,7 +601,7 @@ function buildSeahorse(
       const theta = rnd() * Math.PI * 2;
       const rd = (r0 + (r1 - r0) * rnd()) * s;
       const sf = sp.surface(idx, theta);
-      if (eyeCenters.some((c) => Math.hypot(...vsub(c, sf.pos)) < 0.42 * s)) continue;
+      if (eyeCenters.some((c) => Math.hypot(...vsub(c, sf.pos)) < SEAHORSE_EYE_CLEAR * s)) continue; // clear of the eye, lid and brow
       if (spots.some((p) => Math.hypot(...vsub(p.pos, sf.pos)) < (p.rad + rd) * 1.15)) continue;
       spots.push({ pos: sf.pos, rad: rd });
       add({
@@ -644,6 +688,45 @@ export function deformSeahorseSpine(rest: ArrayLike<number>, out: { [i: number]:
   }
 }
 const EYE_BALL_COLOR = '#e9e6dc';
+// Eye (round 2), source units: eyeball semi axes a (across) and c (depth) and its sink below the skin; iris, ring and pupil radii, depths and
+// the local z of their centres (each sits on the layer below: its rim meets that layer's surface); catchlight radii and z.
+export const SEAHORSE_EYE = {
+  a: 0.26, c: 0.12, sink: 0.06,
+  iris: 0.19, ring: 0.205, irisDepth: 0.045, irisZ: 0.082, ringZ: 0.078,
+  pupil: 0.12, pupilDepth: 0.015, pupilZ: 0.118,
+  hi: 0.032, hi2: 0.017, hiZ: 0.128,
+} as const;
+export const SEAHORSE_EYE_BALL_SKIN = 0.55; // the white is mixed this far toward the light skin tone (restrained, not paper white)
+export const SEAHORSE_LID_CLOSE_FRESH = 0.15; // share of the eye height the Fresh upper lid covers
+export const SEAHORSE_LID_SHAPE = { roll: 0.045, across: 0.97, endTaper: 0.2, sink: 0.5 } as const; // lid roll radius; arc width / visible eye radius; end radius share; share of the roll sunk into the eye or skin
+export const SEAHORSE_EYE_CLEAR = 0.52; // spots keep this far from an eye centre (eye, lid and brow)
+// Brow: points (x across the eye, y above the lid top) in source units, tube radius (tapering to 55%) and its centre above the skin.
+export const SEAHORSE_BROW: readonly (readonly [number, number])[] = [[-0.06, 0.035], [0.05, 0.06], [0.15, 0.055], [0.23, 0.03]];
+export const SEAHORSE_BROW_RADIUS = 0.028;
+export const SEAHORSE_BROW_LIFT = 0.004;
+// Upper lid roll for a closure share `close` of the (squashed) eye height, in the eye frame (source units). The roll centre runs on an
+// elliptic arc over the visible eye, x = Rx cos(phi), y = Ry sin(phi), phi from 15 to 165 degrees; its radius r (thinner toward the ends,
+// radiusProfile) puts its lower edge at the middle at y* = a wy (1 - 2 close). `top` is the roll's top at the middle (the brow sits above it).
+export function seahorseLidArc(close: number, wy: number): { points: [number, number, number][]; profile: { t: number; radius: number }[]; r: number; edge: number; top: number; Ry: number } {
+  const E = SEAHORSE_EYE;
+  const L = SEAHORSE_LID_SHAPE;
+  const vis = E.a * Math.sqrt(1 - (E.sink / E.c) ** 2); // radius of the visible eye (where the eyeball leaves the skin plane)
+  const edge = E.a * wy * (1 - 2 * close);
+  const r = L.roll;
+  const Ry = edge + r;
+  const Rx = L.across * vis;
+  const N = 9;
+  const points: [number, number, number][] = [];
+  const profile: { t: number; radius: number }[] = [];
+  for (let i = 0; i < N; i++) {
+    const phi = ((15 + (150 * i) / (N - 1)) * Math.PI) / 180;
+    const taper = L.endTaper + (1 - L.endTaper) * Math.sin(phi);
+    points.push([Rx * Math.cos(phi), Ry * Math.sin(phi), r * taper]);
+  }
+  // Profile keyed by the point index fraction (the arc is nearly uniform in length per step).
+  points.forEach((p, i) => profile.push({ t: Math.round((i / (N - 1)) * 1e4) / 1e4, radius: p[2] }));
+  return { points, profile, r, edge, top: Ry + r, Ry };
+}
 // Coronet (crown): blade flattening (x), buried foot depth and foot width (in source units / knob sizes), and the shared base ridge radius.
 export const SEAHORSE_CORONET_BLADE = 0.6;
 export const SEAHORSE_CORONET_FOOT = 0.2;
