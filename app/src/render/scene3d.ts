@@ -703,13 +703,25 @@ export const OCTOPUS_ARM_SAMPLES = { straight: 48, curl: 64 } as const; // #84 a
 // #85: wave phases follow adjacent roots around the mantle, not the source order: arm OCTOPUS_WAVE_ORDER[n] gets phase -n x 2 pi / 8.
 export const OCTOPUS_WAVE_ORDER: readonly number[] = [2, 3, 5, 7, 6, 4, 0, 1];
 // #84 face details, (x, y) on the front of the field (u). Eyes: half width / height, iris and pupil radius, gaze shift (in eye radii).
-export const OCTOPUS_EYES: readonly { x: number; y: number; look: readonly [number, number] }[] = [{ x: -0.12, y: 2.26, look: [0.18, -0.05] }, { x: 0.43, y: 2.35, look: [0.2, -0.04] }];
-export const OCTOPUS_EYE = { rx: 0.12, ry: 0.125, depth: 0.03, irisR: 0.092, pupilR: 0.052, irisOut: 0.026, pupilOut: 0.036, highlightOut: 0.043, rimScale: 1.12 } as const;
-// App lid (health expression) in eye-size ratios of the L55 lid: semi-axes x1.2 / x1.16 / x1.18 of the eyeball, fresh lift x1.667 of its half height.
-export const OCTOPUS_LID = { semi: [0.144, 0.145, 0.0355], liftFresh: 0.2083 } as const;
-export const OCTOPUS_BROWS: readonly (readonly (readonly [number, number])[])[] = [[[-0.29, 2.42], [-0.21, 2.5], [-0.12, 2.54]], [[0.34, 2.6], [0.43, 2.64], [0.52, 2.59]]];
-export const OCTOPUS_BROW = { radius: 0.014, lift: 0.012 } as const;
-export const OCTOPUS_MOUTH = { x: 0.2, y: 2.15, rx: 0.085, ry: 0.06, tongue: { rx: 0.045, ry: 0.028, shiftY: -0.02 } } as const;
+// Face readability pass: the #84 eyes are raised 0.07 u (clear of the front arm roots) and drawn x1.12; every eye layer and the wilted lid keep
+// their #84 / app ratios to the eye. #84 heights were 2.26 / 2.35 with rx 0.12, ry 0.125, depth 0.03, iris 0.092, pupil 0.052.
+export const OCTOPUS_FACE_RAISE = 0.07; // u, eyes and brows
+export const OCTOPUS_EYE_GROWTH = 1.12;
+export const OCTOPUS_EYES: readonly { x: number; y: number; look: readonly [number, number] }[] = [{ x: -0.12, y: 2.26 + OCTOPUS_FACE_RAISE, look: [0.18, -0.05] }, { x: 0.43, y: 2.35 + OCTOPUS_FACE_RAISE, look: [0.2, -0.04] }];
+const EG = OCTOPUS_EYE_GROWTH;
+export const OCTOPUS_EYE = {
+  rx: 0.12 * EG, ry: 0.125 * EG, depth: 0.03 * EG, irisR: 0.092 * EG, pupilR: 0.052 * EG, irisOut: 0.026 * EG, pupilOut: 0.036 * EG, highlightOut: 0.043 * EG, rimScale: 1.12,
+} as const;
+// App lid (health expression). Wilted: semi-axes x1.2 / x1.16 / x1.18 of the eyeball (L55 ratios), solved to the L68 closure. Fresh: no longer the
+// big lid lifted over the top third of the eye (it read as a heavy sleepy brow); a slim upper lid as wide as the dark rim, solved with the same
+// lidSolve to cover only the top `fresh.close` of the eye, so the open eye and its rim read as one surround.
+export const OCTOPUS_LID = { semi: [0.144 * EG, 0.145 * EG, 0.0355 * EG], fresh: { close: 0.06, semiY: 0.022 * EG, semiZ: 0.02 * EG } } as const;
+export const OCTOPUS_BROWS: readonly (readonly (readonly [number, number])[])[] = [[[-0.29, 2.42], [-0.21, 2.5], [-0.12, 2.54]], [[0.34, 2.6], [0.43, 2.64], [0.52, 2.59]]]
+  .map((b) => b.map(([x, y]) => [x, y + OCTOPUS_FACE_RAISE + 0.02] as const)); // the #84 brows, kept above the raised, grown eyes
+// Brow tube radius: the wilted (worried) brow keeps the #84 0.014; the fresh brow is a fine line so it does not read as a heavy lid.
+export const OCTOPUS_BROW = { radius: 0.014, radiusFresh: 0.009, lift: 0.012 } as const;
+// Mouth: raised from the #84 2.15 so the front arm roots no longer hide it, and set a little proud of the surface (#84: 0.004 u).
+export const OCTOPUS_MOUTH = { x: 0.2, y: 2.24, rx: 0.085, ry: 0.06, out: 0.007, tongue: { rx: 0.045, ry: 0.028, shiftY: -0.02 } } as const;
 // Suckers (#84): from 0.06 u past the fifth spine sample to 0.05 u before the tip, rho = max(0.028, r / 2), step 2.55 rho + 0.012; ring and dimple.
 export const OCTOPUS_SUCKER = { start: 0.06, end: 0.05, rhoMin: 0.028, step: 2.55, gap: 0.012, ring: 0.74, tube: 0.34, dimple: 0.62, dimpleOut: 0.12, lift: 0.1, flat: 0.85 } as const;
 // Cream underside (#84 colours the band dot(radial, inner) >= 0.66..0.8 from spine sample 4 on): a thin tube in the head tint along the inner side.
@@ -1197,11 +1209,13 @@ function buildOctopus(add: AddPart, col: (hex: string) => string, model: Creatur
     layer(`eye-iris-${nm}`, [E.irisR, E.irisR, 0.012], at(E.irisOut - 0.012, sh[0], sh[1]), col(headShade(head.secondary)));
     layer(`eye-pupil-${nm}`, [E.pupilR, E.pupilR, 0.008], at(E.pupilOut - 0.008, sh[0], sh[1]), col(EYE_COLOR));
     const L = OCTOPUS_LID;
-    const lidOut = wilted ? -lidSink(L.semi[1], L.semi[2]) : 0;
-    const sol = wilted ? lidSolve(close, E.ry * wy, E.depth, L.semi[1], L.semi[2], lidOut) : { lift: L.liftFresh, depth: L.semi[2] };
+    const lidOut = wilted ? -lidSink(L.semi[1], L.semi[2]) : -lidSink(L.fresh.semiY, L.fresh.semiZ); // both lids are embedded (L67), no stuck-on plate
+    const lidX = wilted ? L.semi[0] : E.rx * E.rimScale;
+    const lidY = wilted ? L.semi[1] : L.fresh.semiY;
+    const sol = wilted ? lidSolve(close, E.ry * wy, E.depth, L.semi[1], L.semi[2], lidOut) : lidSolve(L.fresh.close, E.ry, E.depth, L.fresh.semiY, L.fresh.semiZ, lidOut);
     add({
-      kind: 'sphere', name: `lid-${nm}`, position: at(lidOut, 0, sol.lift), scale: v3(1, L.semi[1] / L.semi[0], sol.depth / L.semi[0]), rotation: rot,
-      color: skin, params: { radius: r4(L.semi[0] * s) }, ...head3,
+      kind: 'sphere', name: `lid-${nm}`, position: at(lidOut, 0, sol.lift), scale: v3(1, lidY / lidX, sol.depth / lidX), rotation: rot,
+      color: skin, params: { radius: r4(lidX * s) }, ...head3,
     });
     const hr = E.pupilR * 0.42;
     add({
@@ -1223,7 +1237,7 @@ function buildOctopus(add: AddPart, col: (hex: string) => string, model: Creatur
     });
     add({
       kind: 'tube', name: `brow-${bi === 0 ? 'left' : 'right'}`, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: rimColor,
-      params: { radius: r4(OCTOPUS_BROW.radius * s) }, points: pts, ...head3,
+      params: { radius: r4((wilted ? OCTOPUS_BROW.radius : OCTOPUS_BROW.radiusFresh) * s) }, points: pts, ...head3,
     });
   });
   {
@@ -1234,11 +1248,11 @@ function buildOctopus(add: AddPart, col: (hex: string) => string, model: Creatur
     const yaw = Math.atan2(n[0], Math.hypot(n[1], n[2]));
     const up: Vec3 = [0, Math.cos(pitch), Math.sin(pitch)];
     add({
-      kind: 'sphere', name: 'mouth', position: hp(vadd(f.pos, n, 0.004 * s)), scale: v3(1, M.ry / M.rx, 0.15), rotation: v3(pitch, yaw, 0),
+      kind: 'sphere', name: 'mouth', position: hp(vadd(f.pos, n, M.out * s)), scale: v3(1, M.ry / M.rx, 0.15), rotation: v3(pitch, yaw, 0),
       color: col(mouthInnerColor(head.primary)), params: { radius: r4(M.rx * s) }, ...head3,
     });
     add({
-      kind: 'sphere', name: 'mouth-tongue', position: hp(vadd(vadd(f.pos, n, 0.01 * s), up, M.tongue.shiftY * s)), scale: v3(1, M.tongue.ry / M.tongue.rx, 0.2),
+      kind: 'sphere', name: 'mouth-tongue', position: hp(vadd(vadd(f.pos, n, (M.out + 0.006) * s), up, M.tongue.shiftY * s)), scale: v3(1, M.tongue.ry / M.tongue.rx, 0.2),
       rotation: v3(pitch, yaw, 0), color: col(headTint(mouthInnerColor(head.primary))), params: { radius: r4(M.tongue.rx * s) }, ...head3,
     });
   }
