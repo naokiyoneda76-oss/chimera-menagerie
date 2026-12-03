@@ -13,8 +13,7 @@ export type V3 = [number, number, number];
 export const BEAR_HEIGHT_WORLD = 2.8978; // world height of the neutral bear (the L57 bear's framing height), so the stage framing is unchanged
 export const BEAR_BEND_FROM = 0.1; // below this height the surface does not bend (the soles)
 export const BEAR_BEND_FULL = 0.5; // from this height up the surface turns rigidly (the head and the face parts)
-export const BEAR_WEATHER_RESPONSE = 0.5; // share of (bulk x posture width - 1) that reaches the belly width and depth
-export const BEAR_LEAN_RESPONSE = 0.5; // share of the posture tilt that leans the body sideways (the feet stay put)
+export const BEAR_LEAN_RESPONSE = 0.5; // the old bear turned its body about its centre by the tilt (its top moved by sin(tilt) x half its height); with the feet fixed the same top shift is tan(tilt / 2) x its height
 export const BEAR_HEAD_FROM = 0.5; // the head colour fades in between these heights (one round volume, no colour seam)
 export const BEAR_HEAD_TO = 0.7;
 
@@ -193,8 +192,8 @@ export class BearSurface {
 }
 
 // ---- face parts (sizes in u): small parts at the baked landmarks ----
-export const BEAR_EYE = { r: 0.037 } as const; // eye ball radius: 0.09 of the width, seated in its recess
+export const BEAR_EYE = { r: 0.045 } as const; // eye ball radius: a little larger than the drawing's (0.036), a calm, round eye seated in its bowl
 export const BEAR_NOSE = { r: [0.052, 0.036, 0.04] as V3, stand: 0.012 } as const; // a broad pad on the muzzle
-export const BEAR_SMILE = { radius: 0.0048, lift: 0.002 } as const; // a thin shallow line on the muzzle
+export const BEAR_SMILE = { radius: 0.0036, lift: 0.0015, profile: [[0, 0.18], [0.15, 0.6], [0.5, 1], [0.85, 0.6], [1, 0.18]] as [number, number][] } as const; // a thin line on the muzzle, fading out at both ends
 // The contact shadow ellipse (1.25 x the part scale in x and z) must cover the body and the feet.
 export const BEAR_FOOTPRINT = { x: 0.4, z: 0.34 } as const;

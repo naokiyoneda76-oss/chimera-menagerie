@@ -46,12 +46,12 @@ function cap(p: P3, a: P3, b: P3, ra: number, rb: number): number {
 }
 
 // ---- the recipe ----
-export const EAR = { c: [0.216, 0.895, -0.03] as P3, r: [0.108, 0.108, 0.064] as P3, turn: 0.42, tilt: -0.2 } as const; // round discs facing forward and out
+export const EAR = { c: [0.205, 0.895, -0.03] as P3, r: [0.112, 0.112, 0.07] as P3, turn: 0.42, tilt: -0.2 } as const; // round discs facing forward and out
 export const INNER_EAR = { offset: 0.044, r: [0.066, 0.066, 0.034] as P3 } as const; // the shallow dish on the ear front
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.132, 0.104, 0.096] as P3 } as const;
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
 const FOOT = { c: [0.17, 0.054, 0.07] as P3, r: [0.115, 0.078, 0.155] as P3 } as const;
-const ARM = { a: [0.3, 0.63, 0.0] as P3, b: [0.19, 0.42, 0.35] as P3, ra: 0.095, rb: 0.08 } as const;
+const ARM = { a: [0.3, 0.63, 0.0] as P3, b: [0.19, 0.42, 0.35] as P3, ra: 0.097, rb: 0.088 } as const;
 
 // the egg: wider low, narrower at the top
 function egg(p: [number, number, number]): number {
@@ -85,14 +85,14 @@ function bearSdfBase(q: P3): number {
   let d = egg(p);
   d = smin(d, ell(p, FOOT.c, FOOT.r), 0.07); // short feet
   d = smin(d, cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb), 0.05); // short arms bent forward, rooted in the body
-  d = smin(d, earDist(p, 1), 0.04); // round ears with filleted roots
+  d = smin(d, earDist(p, 1), 0.06); // round ears with filleted roots
   d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), 0.045); // short round muzzle, one volume with the face
-  return smax(d, -dentDist(p, 1), 0.015); // the inner ear is a shallow dish, not a patch laid on top
+  return smax(d, -dentDist(p, 1), 0.03); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
 }
-const SEAT_R: P3 = [0.056, 0.056, 0.036];
+const SEAT_R: P3 = [0.064, 0.064, 0.036]; // the eye seat: a bowl about 0.058 wide at the surface and 0.024 deep
 // the complete field: the base volumes, the eye seats (one shallow recess per eye, mirrored) and the flat ground
 export function bearSdf(q: P3, seat: P3): number {
-  const d = smax(bearSdfBase(q), -ell([Math.abs(q[0]), q[1], q[2]], seat, SEAT_R), 0.016);
+  const d = smax(bearSdfBase(q), -ell([Math.abs(q[0]), q[1], q[2]], seat, SEAT_R), 0.02);
   return smax(d, -q[1], 0.01);
 }
 function projectBase(p: P3): P3 {
@@ -118,7 +118,7 @@ export function regionWeights(p: P3): [number, number, number] {
   const earD = earDist(q, 1);
   const ear = sm01(0.004, 0.04, eggD) * sm01(0.045, 0.02, earD);
   const inner = sm01(0.02, 0.006, Math.abs(dentDist(q, 1))) * sm01(0.03, 0.01, earD);
-  const muzzle = sm01(0.02, 0.0, ell(q, MUZZLE.c, MUZZLE.r)); // a defined cream patch with a soft, narrow edge
+  const muzzle = sm01(0.03, 0.0, ell(q, MUZZLE.c, MUZZLE.r)); // a cream patch with a soft edge, smoothed again over the mesh after the weights are sampled
   return [ear, inner, muzzle];
 }
 
@@ -139,9 +139,9 @@ const oct = (n: P3): [number, number] => {
 };
 
 export function bake(): Baked {
-  // each eye sits in a shallow seat cut into the surface where the eye is (the seat is found on the unseated field, 0.034 in front of the surface)
+  // each eye sits in a bowl cut into the surface where the eye is (found on the unseated field; the bowl's centre is 0.012 in front of the surface)
   const eyeP = projectBase([EYE.x, EYE.y, 0.45]);
-  const seat: P3 = [eyeP[0], eyeP[1], eyeP[2] + 0.034];
+  const seat: P3 = [eyeP[0], eyeP[1], eyeP[2] + 0.012];
   return bakeField((q) => bearSdf(q, seat));
 }
 
@@ -228,18 +228,27 @@ function bakeField(field: (p: P3) => number): Baked {
     }
   }
   const q = verts.map(project).map((p): P3 => [Math.round(p[0] * BAKE_QUANT) / BAKE_QUANT, Math.abs(p[1]) < 0.004 ? 0 : Math.round(p[1] * BAKE_QUANT) / BAKE_QUANT, Math.round(p[2] * BAKE_QUANT) / BAKE_QUANT]);
-  const weld = new Map<string, number>();
+  // Welding: points closer than 0.006 are one vertex (the first one found, in a fixed order). Two surface points that close are a pinch of the field, and
+  // keeping both would make an edge that four triangles share.
+  const WELD = 0.006;
+  const buckets = new Map<string, number[]>();
   const pv: P3[] = [];
-  const remap = q.map((p) => {
-    const key = p.join(',');
-    let id = weld.get(key);
-    if (id === undefined) {
-      id = pv.length;
-      weld.set(key, id);
-      pv.push(p);
+  const bucketOf = (p: P3): [number, number, number] => [Math.floor(p[0] / WELD), Math.floor(p[1] / WELD), Math.floor(p[2] / WELD)];
+  const vertexId = (p: P3): number => {
+    const [bx, by, bz] = bucketOf(p);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+      for (const id of buckets.get(`${bx + i},${by + j},${bz + k}`) ?? []) {
+        const o = pv[id]!;
+        if (Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < WELD) return id;
+      }
     }
+    const id = pv.length;
+    pv.push(p);
+    const key = `${bx},${by},${bz}`;
+    buckets.set(key, [...(buckets.get(key) ?? []), id]);
     return id;
-  });
+  };
+  const remap = q.map(vertexId);
   const tris: number[] = [];
   const dist = (a: number, b: number): number => Math.hypot(pv[a]![0] - pv[b]![0], pv[a]![1] - pv[b]![1], pv[a]![2] - pv[b]![2]);
   const outward = (a: number, b: number, c: number): boolean => {
@@ -274,6 +283,50 @@ function bakeField(field: (p: P3) => number): Baked {
     const tri = m1 > m2 + 1e-12 || (Math.abs(m1 - m2) <= 1e-12 && dist(a, c) <= dist(b, d)) ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]];
     for (const [x, y, z] of tri as [number, number, number][]) emit(x, y, z);
   }
+  // Local refinement: the places where the surface curls tightly (the ears and the arm tips) get one more level of edges:
+  // every edge whose midpoint is inside one of the spheres below and longer than 0.028 is split at its midpoint, which is moved onto the surface; the
+  // triangles around a split edge are re-cut (1, 2 or 3 split edges: 2, 3 or 4 triangles), so the mesh stays closed and no crack is possible.
+  const REFINE: [P3, number][] = [[[0.222, 0.92, -0.03], 0.15], [[-0.222, 0.92, -0.03], 0.15], [[0.19, 0.4, 0.36], 0.1], [[-0.19, 0.4, 0.36], 0.1]];
+  const inRegion = (p: P3): boolean => REFINE.some(([c, r]) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < r);
+  const quant = (p: P3): P3 => [Math.round(p[0] * BAKE_QUANT) / BAKE_QUANT, Math.abs(p[1]) < 0.004 ? 0 : Math.round(p[1] * BAKE_QUANT) / BAKE_QUANT, Math.round(p[2] * BAKE_QUANT) / BAKE_QUANT];
+  const split = new Map<string, number>();
+  const edgeKey = (a: number, b: number): string => (a < b ? `${a}_${b}` : `${b}_${a}`);
+  for (let t = 0; t < tris.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const [a, b] = [tris[t + k]!, tris[t + (k + 1) % 3]!];
+      const key = edgeKey(a, b);
+      if (split.has(key)) continue;
+      const [A, B] = [pv[a]!, pv[b]!];
+      const mid: P3 = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2];
+      split.set(key, process.env.NOREFINE !== "1" && dist(a, b) > 0.028 && inRegion(mid) ? -2 : -1); // -2: to split
+    }
+  }
+  for (const [key, v] of [...split.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+    if (v !== -2) continue;
+    const [a, b] = key.split('_').map(Number) as [number, number];
+    const m = project([(pv[a]![0] + pv[b]![0]) / 2, (pv[a]![1] + pv[b]![1]) / 2, (pv[a]![2] + pv[b]![2]) / 2]);
+    split.set(key, vertexId(quant(m)));
+  }
+  const refined: number[] = [];
+  for (let t = 0; t < tris.length; t += 3) {
+    const [a, b, c] = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
+    const mab = split.get(edgeKey(a, b))!;
+    const mbc = split.get(edgeKey(b, c))!;
+    const mca = split.get(edgeKey(c, a))!;
+    const has = [mab >= 0, mbc >= 0, mca >= 0];
+    const n = has.filter(Boolean).length;
+    if (n === 0) refined.push(a, b, c);
+    else if (n === 3) refined.push(a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca);
+    else if (n === 1) {
+      if (has[0]) refined.push(a, mab, c, mab, b, c);
+      else if (has[1]) refined.push(b, mbc, a, mbc, c, a);
+      else refined.push(c, mca, b, mca, a, b);
+    } else if (!has[0]) refined.push(b, mbc, mca, b, mca, a, mbc, c, mca); // split bc and ca
+    else if (!has[1]) refined.push(a, mab, mca, mab, b, c, mab, c, mca); // split ab and ca
+    else refined.push(a, mab, mbc, a, mbc, c, mab, b, mbc); // split ab and bc
+  }
+  tris.length = 0;
+  for (let i = 0; i < refined.length; i += 3) if (new Set([refined[i], refined[i + 1], refined[i + 2]]).size === 3) tris.push(refined[i]!, refined[i + 1]!, refined[i + 2]!);
   const used = new Int32Array(pv.length).fill(-1);
   const kept: number[] = [];
   for (const t of tris) if (used[t] === -1) used[t] = 0;
@@ -298,6 +351,40 @@ function bakeField(field: (p: P3) => number): Baked {
     for (let c = 0; c < 3; c++) regions[n * 3 + c] = Math.round(w[c]! * 255);
   });
   const indices = Uint16Array.from(tris.map((t) => used[t]!));
+  // The colour regions are sampled at the vertices, so their edges follow the mesh's edges and can look spiky. Two passes of averaging each vertex with its
+  // neighbours round them off (the inside of a region stays 1, the outside 0).
+  const nbr: Set<number>[] = Array.from({ length: kept.length }, () => new Set<number>());
+  for (let t = 0; t < indices.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      nbr[indices[t + k]!]!.add(indices[t + (k + 1) % 3]!);
+      nbr[indices[t + (k + 1) % 3]!]!.add(indices[t + k]!);
+    }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const next = Float64Array.from(regions);
+    for (let i = 0; i < kept.length; i++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (const j of nbr[i]!) sum += regions[j * 3 + c]!;
+        next[i * 3 + c] = 0.5 * regions[i * 3 + c]! + (0.5 * sum) / Math.max(1, nbr[i]!.size);
+      }
+    }
+    for (let i = 0; i < next.length; i++) regions[i] = Math.round(next[i]!);
+  }
+  // Vertex order: by first use in the triangle list, so a triangle mostly uses a new vertex or a recent one, and neighbouring vertices are neighbours in the
+  // stream (the index and position deltas are small).
+  const order = new Int32Array(kept.length).fill(-1);
+  let nextId = 0;
+  for (const t of indices) if (order[t] < 0) order[t] = nextId++;
+  const reorder = <T extends Int32Array | Int8Array | Uint8Array>(arr: T, per: number): T => {
+    const out = new (arr.constructor as new (n: number) => T)(arr.length);
+    for (let i = 0; i < kept.length; i++) for (let c = 0; c < per; c++) out[order[i]! * per + c] = arr[i * per + c]!;
+    return out;
+  };
+  const positionsOrdered = reorder(positions, 3);
+  const normalsOrdered = reorder(normals, 2);
+  const regionsOrdered = reorder(regions, 3);
+  const indicesOrdered = Uint16Array.from(indices, (t) => order[t]!);
   // landmarks (the +x side): found by looking at the finished field from the front, so each lies where the surface is at that height and width
   const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
   const front = (x: number, y: number): P3 => {
@@ -317,12 +404,12 @@ function bakeField(field: (p: P3) => number): Baked {
   };
   const smile: P3[] = [];
   for (let i = 0; i <= 8; i++) {
-    const x = ((i / 8) * 2 - 1) * 0.062;
-    smile.push(front(x, 0.566 + 2.2 * x * x).map(r4) as P3);
+    const x = ((i / 8) * 2 - 1) * 0.05;
+    smile.push(front(x, 0.567 + 2.4 * x * x).map(r4) as P3);
   }
   const earSurface = project([EAR.c[0] + 0.0, EAR.c[1] + 0.05, EAR.c[2] + 0.1]);
   return {
-    positions, indices, normals, regions,
+    positions: positionsOrdered, indices: indicesOrdered, normals: normalsOrdered, regions: regionsOrdered,
     landmarks: {
       eye: lm(EYE.x, EYE.y),
       nose: lm(0, 0.655),
@@ -355,10 +442,10 @@ export function encodeBaked(b: Baked): { bytes: Uint8Array; b64: string } {
       prev[a] = b.positions[i * 3 + a]!;
     }
   }
-  let pi = 0;
+  let hw = -1; // high-water mark: each index is stored as how far below (the highest index so far + 1) it is; a new vertex is 0
   for (const t of b.indices) {
-    pushVar(out, t - pi);
-    pi = t;
+    pushVar(out, hw + 1 - t);
+    if (t > hw) hw = t;
   }
   for (const v of b.normals) out.push(v & 255);
   for (let c = 0; c < 3; c++) {

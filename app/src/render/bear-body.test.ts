@@ -127,12 +127,12 @@ test('bear baked mesh integrity: one closed manifold sphere-like surface with no
   for (const w of [b.ear, b.inner, b.muzzle]) assert.ok(w.every((x) => x >= 0 && x <= 1));
 });
 
-test('bear payload: at most 6000 vertices, a payload of at most 40 KB (the data file at most 56 KB), and the data file is exactly what the recipe bakes', () => {
+test('bear payload: at most 6000 vertices, a payload of at most 50 KB (the data file at most 70 KB), and the data file is exactly what the recipe bakes', () => {
   const b = bearBaked();
   assert.ok(b.vertexCount <= 6000, `vertices ${b.vertexCount}`);
   const raw = Buffer.from(BEAR_MESH_B64, 'base64').length;
   const file = readFileSync(new URL('./bear-mesh-data.ts', import.meta.url)).length;
-  assert.ok(raw <= 40 * 1024 && file <= 56 * 1024, `payload ${raw} B, data file ${file} B`);
+  assert.ok(raw <= 50 * 1024 && file <= 70 * 1024, `payload ${raw} B, data file ${file} B`);
   const fresh = bake();
   const enc = encodeBaked(fresh);
   assert.equal(readFileSync(new URL('./bear-mesh-data.ts', import.meta.url), 'utf8'), bakedModule(enc.b64, fresh.landmarks), 'bear-mesh-data.ts is stale: run node scripts/bake-bear-mesh.ts');

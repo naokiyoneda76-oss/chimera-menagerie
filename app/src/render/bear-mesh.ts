@@ -42,10 +42,11 @@ export function bearBaked(): BearBaked {
     }
   }
   const indices = new Uint16Array(nt * 3);
-  let pi = 0;
+  let hw = -1; // high-water mark: each index is stored as how far below (the highest index so far + 1) it is; a new vertex is 0
   for (let i = 0; i < indices.length; i++) {
-    pi += next();
-    indices[i] = pi;
+    const t = hw + 1 - next();
+    indices[i] = t;
+    if (t > hw) hw = t;
   }
   const normals = new Float32Array(nv * 3);
   for (let i = 0; i < nv; i++) {

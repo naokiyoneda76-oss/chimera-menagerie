@@ -4,8 +4,9 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies, BEAR_LID_SCALE_Y, BEAR_LID_RADIUS } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
+import { BearSurface, bearShapeOf } from './bear-body.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
 const T = '2025-01-01T00:00:00Z';
@@ -606,7 +607,76 @@ test('bear: eyes are seated and paired (mirrored, level, concentric layers), the
   assert.ok(pts[Math.floor(pts.length / 2)]![1] < nose.position[1], 'the smile is below the nose');
 });
 
-test('bear: the head group turns about the ground origin, soles stay on the ground; the part scale is the shadow ellipse and carries the Wilted body scale', () => {
+// The weather path of the old bear (3f3a571): the body is scaled by (sx, sy, sx), sx = bulk x POSTURE_X and sy = bulk x POSTURE_Y; the head parts follow sy; the body
+// leans by the posture tilt. The same numbers, written out here so the test does not import the private constants.
+const PY = { upright: 1.1, neutral: 1.0, hunched: 0.85 } as const;
+const PX = { upright: 1, neutral: 1, hunched: 1.07 } as const;
+const bearWith = (bulk: number, posture: 'upright' | 'neutral' | 'hunched', tilt = 0): CreatureModel => ({ ...ursus(), bulk, posture, postureTiltDeg: tilt });
+const bearSurfaceOf = (sc: ReturnType<typeof buildScene>): BearSurface => {
+  const b = part(sc.parts, 'body');
+  const s = new BearSurface(bearShapeOf(b.params), b.scale);
+  s.update(sc.headGroup.tilt);
+  return s;
+};
+
+test('bear weather path (as the old bear): the size follows bulk x posture height, the belly follows the posture width, the lean follows the tilt; all through a continuous body', () => {
+  const bellyOf = (sc: ReturnType<typeof buildScene>): number => Math.max(...bearSurfaceOf(sc).world().filter((p) => p[1] > 0.3 * sc.framing.height && p[1] < 0.45 * sc.framing.height).map((p) => Math.abs(p[0]))) / sc.framing.height;
+  for (const bulk of [0.8, 1, 1.2]) {
+    const neutral = bellyOf(buildScene(bearWith(bulk, 'neutral'), 'fresh'));
+    for (const posture of ['upright', 'neutral', 'hunched'] as const) {
+      const sc = buildScene(bearWith(bulk, posture), 'fresh');
+      // the framing height is what the old bear's was: 2.8978 x bulk x posture height (3f3a571: sy = bulk x POSTURE_Y)
+      near(sc.framing.height, 2.8978 * bulk * PY[posture], 2e-3 * sc.framing.height, `framing ${bulk} ${posture}`);
+      // the belly's width over the height follows the posture's width to height, POSTURE_X / POSTURE_Y (neutral is 1)
+      near(bellyOf(sc) / neutral, PX[posture] / PY[posture], 0.07 * PX[posture] / PY[posture], `belly ${bulk} ${posture}`);
+      // the feet stay on the ground
+      assert.equal(Math.min(...bearSurfaceOf(sc).world().map((p) => p[1])), 0);
+    }
+  }
+  assert.notDeepEqual(buildScene(bearWith(1, 'upright'), 'fresh').parts, buildScene(bearWith(1, 'hunched'), 'fresh').parts);
+  assert.notDeepEqual(buildScene(bearWith(0.8, 'neutral'), 'fresh').parts, buildScene(bearWith(1.2, 'neutral'), 'fresh').parts);
+  // the size: the feet's span follows bulk
+  const span = (sc: ReturnType<typeof buildScene>): number => Math.max(...bearSurfaceOf(sc).world().filter((p) => p[1] < 1e-6).map((p) => Math.abs(p[0])));
+  near(span(buildScene(bearWith(1.2, 'neutral'), 'fresh')) / span(buildScene(bearWith(0.8, 'neutral'), 'fresh')), 1.5, 0.01);
+  // the lean: the top of the body moves sideways by the old bear's amount, sin(tilt) x half the height, and the feet do not
+  const flat = buildScene(bearWith(1, 'neutral', 0), 'fresh');
+  for (const tilt of [-12, 12]) {
+    const tilted = buildScene(bearWith(1, 'neutral', tilt), 'fresh');
+    const [f, g] = [bearSurfaceOf(flat).world(), bearSurfaceOf(tilted).world()];
+    const topIdx = f.reduce((a, p, i) => (p[1] > f[a]![1] ? i : a), 0);
+    const shift = g[topIdx]![0] - f[topIdx]![0];
+    near(Math.abs(shift), Math.sin((Math.abs(tilt) * Math.PI) / 180) * 0.5 * flat.framing.height, 0.1 * 0.5 * flat.framing.height, `lean ${tilt}`);
+    assert.equal(Math.sign(shift), -Math.sign(tilt), 'the same direction as the old body rotation about z');
+    assert.ok(f.every((p, i) => p[1] > 0.004 * flat.framing.height || Math.abs(g[i]![0] - p[0]) < 1e-9), 'the feet do not move');
+  }
+});
+
+test('bear: the eyes, the nose and the smile stay on the surface for every weather and in Wilted (the eyes seated, the nose and the smile on the muzzle)', () => {
+  for (const [bulk, posture, tilt] of [[0.8, 'hunched', 12], [1, 'neutral', 0], [1.2, 'upright', -12], [1.1, 'hunched', -7]] as const) {
+    for (const health of ['fresh', 'stale'] as HealthState[]) {
+      const sc = buildScene(bearWith(bulk, posture, tilt), health);
+      const surf = bearSurfaceOf(sc);
+      const w = surf.world();
+      const th = sc.headGroup.tilt;
+      const bent = (p: Vec3): Vec3 => [p[0], p[1] * Math.cos(th) - p[2] * Math.sin(th), p[1] * Math.sin(th) + p[2] * Math.cos(th)]; // the head group turns about the ground origin
+      const nearest = (p: Vec3): number => Math.min(...w.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])));
+      const R = part(sc.parts, 'eye-left').params.radius!;
+      for (const name of ['eye-left', 'eye-right', 'eye-iris-left', 'eye-pupil-right']) {
+        const p = part(sc.parts, name);
+        assert.ok(nearest(bent(p.position)) < 1.6 * (part(sc.parts, 'eye-left').params.radius ?? 0), `${bulk} ${posture} ${health} ${name}: ${nearest(bent(p.position))} from the surface`);
+      }
+      const ctr = part(sc.parts, 'nose');
+      assert.ok(nearest(bent(ctr.position)) < 0.06 * sc.framing.height, `nose ${nearest(bent(ctr.position))}`);
+      for (const q of part(sc.parts, 'muzzle').points!) assert.ok(nearest(bent(q as Vec3)) < 0.03 * sc.framing.height, `smile ${nearest(bent(q as Vec3))}`);
+      // the eyes are level and the same distance from the middle line (the lean moves both the same way)
+      const [l, r] = [part(sc.parts, 'eye-left'), part(sc.parts, 'eye-right')];
+      near(l.position[1], r.position[1], 1e-3 * sc.framing.height);
+      assert.ok(R > 0 && r.position[0] > l.position[0]);
+    }
+  }
+});
+
+test('bear: the part scale is the shadow ellipse and carries the Wilted body scale; the head group turns about the ground origin', () => {
   const f = BEAR('fresh');
   const w = BEAR('stale');
   assert.deepEqual(f.headGroup.pivot, [0, 0, 0]);
@@ -615,7 +685,7 @@ test('bear: the head group turns about the ground origin, soles stay on the grou
   assert.ok(bf.scale[0] > 0 && bf.scale[2] > 0 && bf.scale[1] === 1);
   near(bw.scale[0] / bf.scale[0], 1.02, 2e-3);
   near(bw.scale[1], 0.95, 1e-9);
-  near(f.framing.height, 2.8978, 1e-3, 'the neutral framing is the old bear height');
+  assert.equal(f.framing.height, w.framing.height, 'the framing does not follow health');
 });
 
 test('bear: wilt composes (colours, droop angle, eye scale and lids), deterministic, framing health-independent', () => {
@@ -1568,7 +1638,7 @@ test('L68 eyelid closure: butterfly 25%, seahorse and raven 30%, octopus, owl, k
     const w = buildScene(make(), 'stale');
     for (const nm of ['left', 'right']) {
       near(lidClosure(w, nm), WILT_LID_CLOSE[k as keyof typeof WILT_LID_CLOSE], 0.01, `${k} ${nm} closure`);
-      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' ? part(w.parts, `lid-${nm}`).scale[1] : WILT_LID_SCALE_Y);
+      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' ? part(w.parts, `lid-${nm}`).scale[1] : k === 'bear' ? BEAR_LID_SCALE_Y : WILT_LID_SCALE_Y); // the bear's lid is a rounder cap over the eye's curve (BEAR_LID_SCALE_Y), the others the shared flat lens
       assert.ok(part(w.parts, `lid-${nm}`).position[1] > part(w.parts, `eye-${nm}`).position[1], `${k} lid above the eye centre`);
     }
   }

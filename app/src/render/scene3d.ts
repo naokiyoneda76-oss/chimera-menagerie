@@ -2,7 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
-import { BEAR_EYE, BEAR_FOOTPRINT, BEAR_NOSE, BEAR_SMILE, BEAR_WEATHER_RESPONSE, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_EYE, BEAR_FOOTPRINT, BEAR_NOSE, BEAR_SMILE, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1435,19 +1435,22 @@ export function isBear(model: CreatureModel): boolean {
 // Eye layers: [name, radius factor of BEAR_EYE.r, depth semi axis factor, offset along the eye's facing direction in BEAR_EYE.r]. All layers share one
 // centre line, each front a little ahead of the one below, and the ball is sunk into the recess of the surface, so the eye is seated, not a decal.
 const BEAR_EYE_LAYERS = [
-  ['eye', 1, 0.5, -0.4],
-  ['eye-iris', 0.8, 0.3, -0.12],
-  ['eye-pupil', 0.5, 0.2, -0.02],
+  ['eye', 1, 0.5, -0.45], // flush with the skin at the rim of the bowl
+  ['eye-iris', 0.82, 0.3, -0.2],
+  ['eye-pupil', 0.52, 0.2, -0.08],
 ] as const;
-const BEAR_LID_RADIUS = 1.1; // the Wilted lid wraps the eye: it is only a little wider than the ball, and concentric with it
+export const BEAR_LID_RADIUS = 1.1; // the Wilted lid wraps the eye: it is only a little wider than the ball, and concentric with it
+export const BEAR_LID_SCALE_Y = 0.85; // ... and nearly as tall as it is wide, so it is a lid over the curve of the eye (the shared lid is a flat lens, WILT_LID_SCALE_Y)
 const BEAR_GAZE = 0.08; // the iris and pupil sit this far (in eye radii) toward the nose: a parallel, slightly inward gaze
 const hexNumber = (hex: string): number => parseInt(hex.slice(1, 7), 16);
 
-// Shape of the bear for a model: world scale, belly width and depth from the weather (bulk and posture width), sideways lean from the posture tilt.
+// Shape of the bear for a model, by the same weather path as the old bear (3f3a571: the body is scaled by (sx, sy, sx) with sx = bulk x POSTURE_X and
+// sy = bulk x POSTURE_Y, the head parts follow sy, and the body leans by the posture tilt): the world scale follows bulk x posture height, the belly's width
+// and depth follow the width to height ratio of the posture (hunched: wider and lower, upright: narrower and taller), the lean follows the posture tilt.
 function bearShapeFor(model: CreatureModel, squash: Vec3): BearShape {
   return {
-    s: bearScale(),
-    fullness: 1 + BEAR_WEATHER_RESPONSE * (model.bulk * POSTURE_X[model.posture] - 1),
+    s: bearScale() * model.bulk * POSTURE_Y[model.posture],
+    fullness: POSTURE_X[model.posture] / POSTURE_Y[model.posture],
     lean: (model.postureTiltDeg * Math.PI) / 180,
     squash: [squash[0], squash[1], squash[2]],
   };
@@ -1463,7 +1466,7 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
   // The surface: its part scale is the contact shadow ellipse (1.25 x scale in x and z covers the feet) and the tap width, times the Wilted body scale (the
   // surface itself carries that scale in its vertices, so the renderer's per-axis division by the part scale gives the world positions back).
   add({
-    kind: 'surface', name: 'body', position: Z0, scale: v3(r4(BEAR_FOOTPRINT.x * s * sh.squash[0]), r4(sh.squash[1]), r4(BEAR_FOOTPRINT.z * s * sh.squash[2])), rotation: Z0, color: col(body.primary),
+    kind: 'surface', name: 'body', position: Z0, scale: v3(r4(BEAR_FOOTPRINT.x * s * Math.max(1, sh.fullness) * sh.squash[0]), r4(sh.squash[1]), r4(BEAR_FOOTPRINT.z * s * Math.max(1, sh.fullness) * sh.squash[2])), rotation: Z0, color: col(body.primary),
     params: {
       ...bearShapeParams(sh),
       headRgb: hexNumber(col(head.primary)), earRgb: hexNumber(col(head.secondary)), innerRgb: hexNumber(col(lightPartTone(head.secondary))),
@@ -1478,9 +1481,10 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     kind: 'sphere', name: 'nose', position: toHead(along(nq, BEAR_NOSE.stand - BEAR_NOSE.r[2])), scale: v3(1, BEAR_NOSE.r[1] / BEAR_NOSE.r[0], BEAR_NOSE.r[2] / BEAR_NOSE.r[0]),
     rotation: v3(npitch, 0, 0), color: col(bearNoseShade(head.primary)), params: { radius: r4(BEAR_NOSE.r[0] * s) }, ...head3,
   });
+  const smile = bearSmile(sh).map((q) => toHead([q[0], q[1], q[2] + BEAR_SMILE.lift]));
   add({
     kind: 'tube', name: 'muzzle', position: Z0, scale: v3(1, 1, 1), rotation: Z0, color: col(bearNoseShade(head.primary)), params: { radius: r4(BEAR_SMILE.radius * s) },
-    points: bearSmile(sh).map((q) => toHead([q[0], q[1], q[2] + BEAR_SMILE.lift])), ...head3,
+    points: smile, radiusProfile: BEAR_SMILE.profile.map(([t, k]) => ({ t, radius: r4(BEAR_SMILE.radius * s * k) })), ...head3, // thin, fading out at both ends
   });
 
   // Eyes (cream ball, dark iris and pupil, highlight), seated in the recess and facing forward with a slight outward turn. Wilted: the eye is squashed
@@ -1489,7 +1493,7 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
   // centre line, so the blink is a squash about it.
   const R = BEAR_EYE.r;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  const iris = col(headShade(head.secondary));
+  const iris = col(headShade(headShade(head.secondary))); // a calm, deep iris of the same hue
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const fr0 = bearLandmark(sh, 'eye', side);
@@ -1521,18 +1525,21 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
       const eyeTz = BEAR_EYE_LAYERS[0][2] * R * s;
       // L68: lid height and depth from the closure target (lidSolve), world units. Concentric: the lid centre is on the ball's centre line, in line with the
       // ball centre in depth, so its front is only about a tenth of an eye radius ahead of the ball's at the lid edge.
-      const lidHy = BEAR_LID_RADIUS * eyeR * WILT_LID_SCALE_Y;
-      const lidDz = 0;
-      const sol = lidSolve(close, eyeR * WILT_EYE_SCALE_Y, eyeTz, lidHy, 0.5 * BEAR_LID_RADIUS * eyeR, lidDz);
+      const lidHy = BEAR_LID_RADIUS * eyeR * BEAR_LID_SCALE_Y;
+      const lidDz = 0.12 * eyeR; // the lid centre a little in front of the ball centre: a thinner shell that follows the ball's curve
+      // lidSolve thickens a lid that is too thin to reach the eyeball's front at the edge, up to the thinnest that meets it at the lid's own edge angle; with
+      // the centre 0.12 eye radii in front of the ball centre that is about 0.44 eye radii, so the lid's front is only about 0.06 of an eye radius ahead of the
+      // ball's front.
+      const sol = lidSolve(close, eyeR * WILT_EYE_SCALE_Y, eyeTz, lidHy, 0.3 * BEAR_LID_RADIUS * eyeR, lidDz);
       const o = local(0, sol.lift / s, lidDz / s);
       const c0 = place(0, 0, BEAR_EYE_LAYERS[0][3] * R);
       add({
         kind: 'sphere', name: `lid-${nm}`, position: toHead([c0[0] + o[0], c0[1] + o[1], c0[2] + o[2]]),
-        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (BEAR_LID_RADIUS * eyeR)), rotation: rot, color: col(head.primary), params: { radius: r4(BEAR_LID_RADIUS * eyeR) }, ...head3,
+        scale: v3(1, BEAR_LID_SCALE_Y, sol.depth / (BEAR_LID_RADIUS * eyeR)), rotation: rot, color: col(head.primary), params: { radius: r4(BEAR_LID_RADIUS * eyeR) }, ...head3,
       });
     }
     const hl = local(side * 0.3 * R, (wilted ? -0.25 : 0.32) * R * wy, 0);
-    const hp = place(0, 0, 0.16 * R);
+    const hp = place(0, 0, 0.12 * R);
     add({
       kind: 'sphere', name: `eye-highlight-${nm}`, position: toHead([hp[0] + hl[0], hp[1] + hl[1], hp[2] + hl[2]]), scale: v3(1, wy, 0.6), rotation: rot,
       color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(0.2 * R * s) }, ...head3,
