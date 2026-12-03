@@ -72,7 +72,7 @@ export interface ArmControl {
 export function koalaArmControl(input: KoalaBodyInput, side: -1 | 1): ArmControl {
   const scale = koalaUnit(input.heightUnit);
   const toWorld = koalaToWorld(input);
-  const neutral = koalaProfile(1);
+  const neutral = koalaWeatherProfile(1); // the neutral body as it is drawn (head trim included), so the #84 offset holds
   const weather = koalaWeatherProfile(input.midScale);
   const points: [number, number, number][] = [];
   const radii: number[] = [];
@@ -285,4 +285,3 @@ export function buildKoalaExtras(spec: SweepSpec, input: KoalaBodyInput): KoalaE
     legLeft: koalaLegMesh(input, -1), legRight: koalaLegMesh(input, 1),
   };
 }
-

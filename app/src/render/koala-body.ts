@@ -135,7 +135,13 @@ export const smoothstep = (a: number, b: number, x: number): number => {
 // half-width eases down (smoothstep) by `depth` at most, which gives a gradual shoulder and neck flow instead of a step. The factor is 1 at
 // the trunk and 1 - depth from y1 up; the poles stay closed because the half-width itself goes to 0 there.
 export const KOALA_HEAD_TRIM = { y0: 1.55, y1: 2.3, depth: 0.2 } as const;
-export const koalaHeadTrim = (y84: number): number => 1 - KOALA_HEAD_TRIM.depth * smoothstep(KOALA_HEAD_TRIM.y0, KOALA_HEAD_TRIM.y1, y84);
+// Reference build 2: on top of the head trim, a slightly narrower neck (a shallow dip at the shoulder line) and high cheeks (a soft bump at the eye
+// line), as smooth Gaussian bumps. The head then reads as its own rounded form, still one smooth surface with the torso.
+export const KOALA_NECK = { y: 1.75, width: 0.26, dip: 0.04 } as const;
+export const KOALA_CHEEK = { y: 2.2, width: 0.2, bump: 0.06 } as const;
+const bump = (y: number, c: number, w: number): number => Math.exp(-(((y - c) / w) ** 2));
+export const koalaHeadTrim = (y84: number): number =>
+  1 - KOALA_HEAD_TRIM.depth * smoothstep(KOALA_HEAD_TRIM.y0, KOALA_HEAD_TRIM.y1, y84) - KOALA_NECK.dip * bump(y84, KOALA_NECK.y, KOALA_NECK.width) + KOALA_CHEEK.bump * bump(y84, KOALA_CHEEK.y, KOALA_CHEEK.width);
 
 export function koalaWeatherProfile(midScale: number): KoalaProfile {
   const base = koalaProfile(1);
@@ -173,7 +179,7 @@ export interface SweepSpec {
 }
 
 // Ring and vertex budget. Chosen from measured approximation error (see koala-body.test.ts and the PR description), not by eye.
-export const KOALA_SWEEP_RINGS = 24; // ring intervals along the backbone (cosine spaced, denser at both poles)
+export const KOALA_SWEEP_RINGS = 30; // ring intervals along the backbone (cosine spaced, denser at both poles)
 export const KOALA_SWEEP_RADIAL = 26; // vertices around each ring
 
 // Ring heights, #84 units: n + 1 levels chosen so the polyline of rings follows the outline (y, half-width) as closely as possible.

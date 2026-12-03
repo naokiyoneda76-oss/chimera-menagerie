@@ -107,8 +107,9 @@ test('weather: mid-spine radius follows sx / sy, fades out toward the head, and 
   const wp = koalaWeatherProfile(1.2588);
   assert.ok(wp.halfWidth(1.4) > koalaProfile(1).halfWidth(1.4));
   assert.equal(wp.halfWidth(1.5), koalaWeatherProfile(1.2588).halfWidth(1.5));
-  near(wp.halfWidth(2.3), koalaProfile(1).halfWidth(2.3) * (1 - KOALA_HEAD_TRIM.depth), 1e-12, 'the head is the #84 head trimmed by the polish factor, whatever the weather');
-  assert.equal(koalaHeadTrim(1.55), 1, 'the trunk keeps the #84 width');
+  near(wp.halfWidth(2.3), koalaProfile(1).halfWidth(2.3) * koalaHeadTrim(2.3), 1e-12, 'the head is the #84 head trimmed by the polish factor, whatever the weather');
+  assert.ok(koalaHeadTrim(1.2) > 0.999 && koalaHeadTrim(1.2) <= 1.001, 'the lower trunk keeps the #84 width');
+  assert.ok(koalaHeadTrim(1.75) < koalaHeadTrim(1.5) && koalaHeadTrim(2.2) > 1 - KOALA_HEAD_TRIM.depth + 0.04, 'a slightly narrower neck below high cheeks (the cheek bump keeps the eye line wider than the plain trim)');
   assert.ok(koalaHeadTrim(2.0) < 1 && koalaHeadTrim(2.0) > koalaHeadTrim(2.3), 'smooth shoulder and neck flow, no step');
   assert.equal(wp.top, koalaProfile(1).top);
 });
@@ -196,12 +197,12 @@ test('mesh: closed, outward, finite, one vertex per ring vertex plus two poles',
   }
 });
 
-test('mesh budget: 24 rings x 26 around = 600 vertices and 1196 triangles; Uint16 indices', () => {
-  assert.equal(KOALA_SWEEP_RINGS, 24);
+test('mesh budget: 30 rings x 26 around = 756 vertices and 1508 triangles; Uint16 indices', () => {
+  assert.equal(KOALA_SWEEP_RINGS, 30);
   assert.equal(KOALA_SWEEP_RADIAL, 26);
   const mesh = new SweepMesh(sweepOf(koala()));
-  assert.equal(mesh.vertexCount, 600);
-  assert.equal(mesh.triangleCount, 1196);
+  assert.equal(mesh.vertexCount, 756);
+  assert.equal(mesh.triangleCount, 1508);
   assert.ok(mesh.indices instanceof Uint16Array);
 });
 
