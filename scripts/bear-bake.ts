@@ -63,9 +63,9 @@ export const EAR = { c: [0.19, 0.908, -0.03] as P3, r: [0.12, 0.0985, 0.07] as P
 export const INNER_EAR = { offset: 0.074, r: [0.075, 0.062, 0.03] as P3 } as const; // the shallow dish on the ear front (following the rounder ear)
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
-const FOOT = { c: [0.16, 0.042, 0.09] as P3, r: [0.115, 0.078, 0.155] as P3 } as const; // low centres: a wide, flat sole; the toes a little ahead of the belly
-const ARM = { a: [0.3, 0.56, 0.12] as P3, b: [0.165, 0.405, 0.29] as P3, ra: 0.07, rb: 0.065 } as const; // a long arm from the shoulder at the side, flowing in, forward and down; the hands rest in front of the belly, apart
-const ARM_K = { root: 0.08, hand: 0.015 } as const; // the arm's fillet with the body: long and soft from the shoulder, tight at the hand, so its inner outline reads
+const FOOT = { c: [0.16, 0.042, 0.09] as P3, r: [0.125, 0.082, 0.165] as P3 } as const; // a round foot on a wide, flat sole: a fuller foot whose side curves down to the ground; the toes a little ahead of the belly
+const ARM = { a: [0.3, 0.56, 0.12] as P3, b: [0.155, 0.405, 0.285] as P3, ra: 0.085, rb: 0.078 } as const; // a thick oval arm from the shoulder at the side, flowing in, forward and down; the hands rest in front of the belly, apart
+const ARM_K = { root: 0.05, hand: 0.02 } as const; // the arm's fillet with the body: soft at the shoulder, but not so soft that the upper arm sinks into the body; a little tighter at the hand
 // The face: a broad, shallow forehead over the eyes, joined with a wide fillet, and the muzzle's own wide fillet below them (the shallow cheek plane), so the
 // eyes sit in the head's own flesh and the face is part of the round head, not a flat front of the egg. No step, no separate piece.
 const MUZZLE_K = 0.07;
