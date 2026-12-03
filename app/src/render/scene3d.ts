@@ -1,6 +1,6 @@
 import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
-import { fnv1a, mulberry32 } from '../creature/seed.ts';
+import { mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
 import { buildKoalaExtras, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
