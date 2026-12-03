@@ -2133,7 +2133,7 @@ export const BUTTERFLY_WING_YAW = 0.5; // sweep of the wing planes back from the
 export const BUTTERFLY_HINGE: readonly [number, number] = [0.22, -0.16]; // demo x and z of the shared flap hinge (a vertical axis inside the thorax)
 export const BUTTERFLY_WING_PLATES = {
   fore: { len: 1.75, roll: 0.56, hy: 1.4, hiW: 0.3, loW: 0.2, hiPeak: 0.62, loPeak: 0.46, thick: 0.075 },
-  hind: { len: 1.18, roll: -0.62, hy: 1.17, hiW: 0.34, loW: 0.4, hiPeak: 0.5, loPeak: 0.55, thick: 0.07 },
+  hind: { len: 1.05, roll: -0.62, hy: 1.17, hiW: 0.34, loW: 0.4, hiPeak: 0.5, loPeak: 0.55, thick: 0.07 },
 } as const satisfies Record<string, { len: number; roll: number; hy: number; hiW: number; loW: number; hiPeak: number; loPeak: number; thick: number }>;
 export type ButterflyWingKind = keyof typeof BUTTERFLY_WING_PLATES;
 export const BUTTERFLY_FLAP_MAX = 0.52; // largest flap angle (rad) of the idle motion

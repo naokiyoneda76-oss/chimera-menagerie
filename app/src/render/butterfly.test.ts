@@ -5,7 +5,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import {
-  BUTTERFLY_ANTENNA, BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
+  BUTTERFLY_ANTENNA, BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_FLAP_MAX, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
   advanceMotionTime, buildScene, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
   butterflyRibbonUV, butterflyWingEdge, butterflyWingGround, butterflyWingPoint, butterflyWingTexture, composeButterflyPose, headShade, liftButterflySpine, motionRates, wiltColor,
   type ButterflyWingKind, type MotionRates, type ScenePart, type Vec3,
@@ -742,4 +742,149 @@ test('renderer wiring: the butterfly mesh builders, flap groups, idle compositio
   assert.ok(src.includes("description.breathe.axes === 'xz'"), 'other species keep the L68 breath');
   assert.ok(src.includes('reduced ? 0 : 2'), 'no idle amplitude under reduced motion');
   assert.ok(/frame = requestAnimationFrame\(tick\)/.test(src));
+});
+
+// ---- Silhouette redesign (Naha butterfly): front-view shape targets, roots, clearance, floating parts ----
+type Tri2 = [number, number][];
+const frontTris = (mesh: ReturnType<typeof butterflyRibbonMesh>): Tri2[] => {
+  const half = mesh.indices.length / 2; // the first half of the triangles is the front face
+  const out: Tri2[] = [];
+  for (let i = 0; i < half; i += 3) out.push([0, 1, 2].map((k) => [mesh.positions[mesh.indices[i + k]! * 3]!, mesh.positions[mesh.indices[i + k]! * 3 + 1]!] as [number, number]));
+  return out;
+};
+const triArea = (t: Tri2): number => Math.abs((t[1]![0] - t[0]![0]) * (t[2]![1] - t[0]![1]) - (t[2]![0] - t[0]![0]) * (t[1]![1] - t[0]![1])) / 2;
+const hullArea = (pts: [number, number][]): number => {
+  const P = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o: [number, number], a: [number, number], b: [number, number]): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: [number, number][] = [];
+  for (const p of P) { while (lo.length >= 2 && cr(lo[lo.length - 2]!, lo[lo.length - 1]!, p) <= 0) lo.pop(); lo.push(p); }
+  const up: [number, number][] = [];
+  for (const p of [...P].reverse()) { while (up.length >= 2 && cr(up[up.length - 2]!, up[up.length - 1]!, p) <= 0) up.pop(); up.push(p); }
+  const h = [...lo.slice(0, -1), ...up.slice(0, -1)];
+  let a = 0;
+  for (let i = 0; i < h.length; i++) { const p = h[i]!, q = h[(i + 1) % h.length]!; a += p[0] * q[1] - q[0] * p[1]; }
+  return Math.abs(a) / 2;
+};
+const wingMesh = (s: ReturnType<typeof buildScene>, name: string): ReturnType<typeof butterflyRibbonMesh> => {
+  const p = part(s.parts, name);
+  return butterflyRibbonMesh(p.points as Vec3[], BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS, kindOf(p), p.params.unit!);
+};
+// centre line and radius of the spine at 120 rings (scene units)
+const spineRingsOf = (s: ReturnType<typeof buildScene>): { c: Vec3[]; r: number[] } => {
+  const sp = spineOf(s);
+  const k = sp.scale[0];
+  const R = 24;
+  const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 120, R);
+  const c: Vec3[] = [];
+  const r: number[] = [];
+  for (let i = 0; i <= 120; i++) {
+    const m: Vec3 = [0, 0, 0];
+    for (let q = 0; q < R; q++) for (let a = 0; a < 3; a++) m[a] = m[a]! + (mesh.positions[(i * R + q) * 3 + a]! * k) / R;
+    c.push(m);
+    r.push(Math.hypot(mesh.positions[i * R * 3]! * k - m[0], mesh.positions[i * R * 3 + 1]! * k - m[1], mesh.positions[i * R * 3 + 2]! * k - m[2]));
+  }
+  return { c, r };
+};
+const clearanceTo = (sr: { c: Vec3[]; r: number[] }, p: Vec3): number => Math.min(...sr.c.map((q, j) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - sr.r[j]!));
+
+test('silhouette (front view): the forewing climbs up and out, the hindwing drops down and out, different outlines, a wedge of background between them', () => {
+  for (const m of [...variants(), upright()]) {
+    const s = buildScene(m, 'fresh');
+    const H = s.framing.height;
+    const res: Record<string, { area: number; axis: number; aspect: number; bottom: number; pts: [number, number][] }> = {};
+    for (const kind of ['fore', 'hind']) {
+      const mesh = wingMesh(s, `${kind}wing-right`);
+      const per = (BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1);
+      const colMean = (i: number): [number, number] => {
+        let x = 0, y = 0;
+        for (let j = 0; j <= BUTTERFLY_WING_ROWS; j++) { x += mesh.positions[(i * (BUTTERFLY_WING_ROWS + 1) + j) * 3]!; y += mesh.positions[(i * (BUTTERFLY_WING_ROWS + 1) + j) * 3 + 1]!; }
+        return [x / (BUTTERFLY_WING_ROWS + 1), y / (BUTTERFLY_WING_ROWS + 1)];
+      };
+      const root = colMean(0), tip = colMean(BUTTERFLY_WING_COLS);
+      const pts: [number, number][] = [];
+      for (let i = 0; i < per; i++) pts.push([mesh.positions[i * 3]!, mesh.positions[i * 3 + 1]!]);
+      const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+      res[kind] = {
+        area: frontTris(mesh).reduce((a, t) => a + triArea(t), 0) / (H * H), axis: deg(Math.atan2(tip[1] - root[1], tip[0] - root[0])),
+        aspect: (Math.max(...xs) - Math.min(...xs)) / (Math.max(...ys) - Math.min(...ys)), bottom: Math.min(...ys) / H, pts,
+      };
+    }
+    const f = res.fore!, h = res.hind!;
+    assert.ok(f.axis > 28 && f.axis < 50, `forewing axis ${f.axis} deg above horizontal`);
+    assert.ok(h.axis < -25 && h.axis > -50, `hindwing axis ${h.axis} deg below horizontal`);
+    assert.ok(f.axis - h.axis > 60, 'the axes are well apart: a wedge opens between the wings');
+    assert.ok(f.area / h.area > 1.5 && f.area / h.area < 2.6, `forewing : hindwing area ${(f.area / h.area).toFixed(2)}`);
+    assert.ok(Math.abs(f.aspect - h.aspect) / Math.max(f.aspect, h.aspect) > 0.1, 'different outlines (aspect)');
+    const gap = 1 - (f.area + h.area) * H * H / hullArea([...f.pts, ...h.pts]);
+    assert.ok(gap > 0.15, `background wedge between the wings: ${gap.toFixed(3)} of the convex hull`);
+    assert.ok(h.bottom > 0.02, `the hindwing stays off the ground (${h.bottom.toFixed(3)} H)`);
+  }
+});
+
+test('wing roots grow from inside the thorax (every posture and health); beyond the root zone the wings clear the spine through the whole flap', () => {
+  for (const m of variants()) {
+    for (const h of HEALTHS) {
+      const s = buildScene(m, h);
+      const sr = spineRingsOf(s);
+      const H = s.framing.height;
+      for (const p of ribbons(s)) {
+        const pv = p.flap!.pivot;
+        const unit = p.params.unit!;
+        const mesh = wingMesh(s, p.name);
+        const rows = BUTTERFLY_WING_ROWS + 1;
+        for (let j = 0; j < rows; j++) assert.ok(clearanceTo(sr, vert(mesh, j)) < 0, `${p.name} root vertex ${j} is inside the body`);
+        let worst = Infinity;
+        for (const flap of [-BUTTERFLY_FLAP_MAX, 0, BUTTERFLY_FLAP_MAX]) {
+          const th = -p.flap!.side * flap;
+          for (let i = 0; i < mesh.vertices; i++) {
+            const v = vert(mesh, i);
+            if (Math.hypot(v[0] - pv[0], v[2] - pv[2]) < 0.7 * unit) continue; // the root zone is part of the body
+            const dx = v[0] - pv[0], dz = v[2] - pv[2];
+            const q: Vec3 = [pv[0] + Math.cos(th) * dx + Math.sin(th) * dz, v[1], pv[2] - Math.sin(th) * dx + Math.cos(th) * dz];
+            worst = Math.min(worst, clearanceTo(sr, q));
+          }
+        }
+        assert.ok(worst > 0.02 * H, `${p.name} ${h}: clearance ${(worst / H).toFixed(3)} H`);
+      }
+    }
+  }
+});
+
+test('fore and hind wings do not cut through each other outside the root, antenna tips are clear of the wings, legs and antennae are attached', () => {
+  for (const m of variants()) {
+    const s = buildScene(m, 'fresh');
+    const H = s.framing.height;
+    const unit = spineOf(s).params.unit!;
+    for (const side of ['left', 'right']) {
+      const a = wingMesh(s, `forewing-${side}`), b = wingMesh(s, `hindwing-${side}`);
+      const pv = part(s.parts, `forewing-${side}`).flap!.pivot;
+      const far = (mesh: typeof a): Vec3[] => Array.from({ length: mesh.vertices }, (_, i) => vert(mesh, i)).filter((v) => Math.hypot(v[0] - pv[0], v[2] - pv[2]) > 0.7 * unit);
+      let d = Infinity;
+      const fb = far(b);
+      for (const v of far(a)) for (const w of fb) d = Math.min(d, Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]));
+      assert.ok(d > 0.004 * H, `${side}: fore / hind distance ${(d / H).toFixed(4)} H`);
+    }
+    // antenna tips against the wing silhouettes in the front view
+    const pivot = s.headGroup.pivot;
+    const inTri = (p: [number, number], t: Tri2): boolean => {
+      const sgn = (a: [number, number], b: [number, number], c: [number, number]): number => (a[0] - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (a[1] - c[1]);
+      const d1 = sgn(p, t[0]!, t[1]!), d2 = sgn(p, t[1]!, t[2]!), d3 = sgn(p, t[2]!, t[0]!);
+      return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+    };
+    const sr = spineRingsOf(s);
+    for (const side of ['left', 'right']) {
+      const ant = part(s.parts, `antenna-${side}`).points as Vec3[];
+      const tip: [number, number] = [ant[ant.length - 1]![0] + pivot[0], ant[ant.length - 1]![1] + pivot[1]];
+      for (const kind of ['fore', 'hind']) assert.ok(!frontTris(wingMesh(s, `${kind}wing-${side}`)).some((t) => inTri(tip, t)), `${side} antenna tip is in front of the ${kind}wing`);
+      // the antenna starts on the head surface
+      const root: Vec3 = [ant[0]![0] + pivot[0], ant[0]![1] + pivot[1], ant[0]![2] + pivot[2]];
+      assert.ok(Math.abs(clearanceTo(sr, root)) < 0.08 * H, `${side} antenna root sits on the head (${(clearanceTo(sr, root) / H).toFixed(3)} H)`);
+    }
+    // each leg's top is inside the abdomen and its foot is on the ground
+    for (const i of [0, 1]) {
+      const leg = part(s.parts, `leg-${i}`);
+      const top: Vec3 = [leg.position[0], leg.position[1] + leg.params.height! / 2, leg.position[2]];
+      assert.ok(clearanceTo(sr, top) < 0, `leg-${i} is attached to the abdomen`);
+    }
+  }
 });
