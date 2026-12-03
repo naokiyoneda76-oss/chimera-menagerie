@@ -734,7 +734,23 @@ export interface OwlLoftSpec {
   bend?: number; // R4: the axis bows by bend x sin(pi s) (radians, positive = toward the front): a wing that curves out over the flank and back toward the tail
   pathTop?: number; // R4: the axis path is parametrised over [pathTop, pathBottom] (default the loft's own top and bottom), so the tiers of one wing share one path
   pathBottom?: number;
+  hem?: OwlHem; // R5, lens 5 (a mantle): the lower edge, a curve across the width instead of a point
 }
+// The lower edge of a mantle (lens 5) at the across-width position u in [-1, 1]: base height at the centre, dropping by droop x u^2 toward the sides, with `lobes` shallow
+// rounded feather tips of depth `depth` (an odd count puts one tip on the centre line, so the midline is a rounded end, never a notch or a point).
+export interface OwlHem {
+  base: number;
+  droop: number;
+  lobes: number;
+  depth: number;
+  crown: number; // the top edge: the loft's top at the centre, falling by crown x (1 - sqrt(1 - u^2)) toward the sides (a circular arc: flat over the nape, no peak)
+}
+export const owlHemY = (h: OwlHem, u: number): number => h.base - h.droop * u * u - h.depth * Math.abs(Math.cos((Math.PI * h.lobes * u) / 2));
+// Shares of the loft length where the column at u starts (the top arc) and ends (the hem; 1 at its lowest point, which is the loft's bottom).
+const hemStart = (W: OwlLoftSpec, u: number): number => (W.hem === undefined ? 0 : (W.hem.crown * (1 - Math.sqrt(Math.max(0, 1 - u * u)))) / (W.top - W.bottom));
+const hemEnd = (W: OwlLoftSpec, u: number): number => (W.hem === undefined ? 1 : (W.top - owlHemY(W.hem, u)) / (W.top - W.bottom));
+// Position along the column at u: 0 on the top arc, 1 on the hem.
+const hemT = (W: OwlLoftSpec, s: number, u: number): number => (s - hemStart(W, u)) / (hemEnd(W, u) - hemStart(W, u));
 // Axis angle of a loft at unit height y (R4: on its own path, bowed by bend). Without bend and path this is the earlier axis0 + (axis1 - axis0) s^1.15, bit for bit.
 export function owlLoftAxis(W: OwlLoftSpec, y: number): number {
   const t0 = W.pathTop ?? W.top;
@@ -755,6 +771,8 @@ export const owlLoftParams = (sp: Partial<OwlLoftSpec>): Record<string, number> 
 const loftShape = (s: number, sp: OwlLoftSpec): number =>
   sp.lens === 4
     ? Math.pow(Math.sin(Math.PI * Math.pow(s, sp.round)), 0.7) // a feather: widest at about 40% of its length, pointed (round < 1) or blunt (round near 1) at the tip
+    : sp.lens === 5
+    ? 0.8 + 0.2 * smooth(0, 0.7, s) // a mantle: nearly its full width from the nape down (its top edge is the crown arc, its lower edge the hem)
     : sp.lens === 3
     ? Math.sqrt(smooth(0, sp.rootLen, s)) * (1 - 0.93 * Math.pow(s, 1.1)) * Math.sqrt(1 - smooth(0.9, 1, s)) // a feather wedge: widest at the root, tapering to a narrow rounded tip
     : sp.lens === 2
@@ -788,6 +806,13 @@ function loftHeightAt(W: OwlLoftSpec, scale: number, y: number, psi: number, asU
   const axis = owlLoftAxis(W, y);
   const a = Math.abs(wrapPi(psi - axis));
   const edge = W.half * d;
+  if (W.lens === 5) {
+    // the mantle is the top layer (nothing lies on it), so it has no fall-off band; below its hem it is absent
+    if (!(a < edge && d > 1e-6)) return 0;
+    const t = hemT(W, s, a / edge);
+    if (!(t > 0 && t < 1)) return 0;
+    return Math.max(0, owlLoftOffset(W, scale, s, a / edge, d) + owlUnderHeight(W, scale, y, psi));
+  }
   if (a < edge && d > 1e-6) return Math.max(0, owlLoftOffset(W, scale, s, a / edge, d) + owlUnderHeight(W, scale, y, psi));
   if (!asUnder) return 0;
   const band = 0.4 * edge + 0.045;
@@ -801,7 +826,11 @@ const owlUnderHeight = (W: OwlLoftSpec, scale: number, y: number, psi: number): 
   return m;
 };
 const owlLoftOffset = (W: OwlLoftSpec, scale: number, s: number, u: number, d: number): number => {
-  const T = W.thick * scale * Math.pow(d, W.thickPow) * (W.lens === 1 || W.lens === 2 ? 1 : 1 - 0.4 * s);
+  // the mantle (lens 5) grows out of the head along its top arc (0 there) and eases down to the surface over the last 35% of each column before the hem, so it lies low
+  const T =
+    W.lens === 5
+      ? W.thick * scale * smooth(0, W.rootLen, hemT(W, s, Math.abs(u))) * Math.sqrt(Math.max(0, 1 - smooth(0.65, 1, hemT(W, s, Math.abs(u)))))
+      : W.thick * scale * Math.pow(d, W.thickPow) * (W.lens === 1 || W.lens === 2 ? 1 : 1 - 0.4 * s);
   return (-W.sink + W.lift) * scale + W.reach * scale * Math.pow(s, W.reachPow) + T * Math.pow(Math.max(0, 1 - u * u), W.edgePow);
 };
 
@@ -814,7 +843,7 @@ export class OwlWing {
   readonly side: number;
   readonly spec: OwlLoftSpec;
   private readonly k: number;
-  private readonly rowIndex: number[]; // dense spine index of each row
+  private readonly ringOf: Int32Array; // dense spine index of each vertex (one per row, except the mantle whose columns end on the hem at different heights)
   private readonly ox: Float64Array; // per vertex: offset in the ring frame (world units): across (x, already mirrored) and front to back (z)
   private readonly oz: Float64Array;
 
@@ -830,34 +859,49 @@ export class OwlWing {
     this.vertexCount = R * C;
     this.positions = new Float32Array(this.vertexCount * 3);
     this.normals = new Float32Array(this.vertexCount * 3);
-    this.rowIndex = [];
+    this.ringOf = new Int32Array(this.vertexCount);
     this.ox = new Float64Array(this.vertexCount);
     this.oz = new Float64Array(this.vertexCount);
-    for (let r = 0; r < R; r++) {
+    const nearestRing = (y0: number): number => {
       let i = 0;
-      const y0 = W.top + (W.bottom - W.top) * (r / (R - 1));
       while (i + 1 < sp.n && sp.uy[i + 1]! <= y0) i++;
       if (i + 1 < sp.n && sp.uy[i + 1]! - y0 < y0 - sp.uy[i]!) i++; // the nearest dense ring (spacing about 0.005)
-      // The row sits exactly on that ring: its height, the outline and the layers under it are all evaluated at the ring height, so the surface has no row-to-row noise.
-      const y = r === 0 ? W.top : r === R - 1 ? W.bottom : sp.uy[i]!;
+      return i;
+    };
+    const place = (v: number, i: number, y: number, u: number): void => {
+      // The vertex sits on ring i: its height, the outline and the layers under it are all evaluated at the ring height (y), so the surface has no row-to-row noise.
       const s = (W.top - y) / (W.top - W.bottom);
-      this.rowIndex.push(i);
       const d = loftShape(s, W);
-      const axis = owlLoftAxis(W, y);
-      for (let c = 0; c < C; c++) {
-        const u = (2 * c) / (C - 1) - 1;
-        const psi = axis + u * W.half * d;
-        const h = owlLoftOffset(W, shape.s, s, u, d) + owlUnderHeight(W, shape.s, y, psi);
-        const a = sp.rx[i]!;
-        const b = sp.rz[i]!;
-        const ex = Math.cos(psi);
-        const ez = Math.sin(psi);
-        const nx = ex / a;
-        const nz = ez / b;
-        const nl = Math.hypot(nx, nz) || 1;
-        this.ox[r * C + c] = this.side * (a * ex + (nx / nl) * h);
-        this.oz[r * C + c] = b * ez + (nz / nl) * h;
+      const psi = owlLoftAxis(W, y) + u * W.half * d;
+      const h = owlLoftOffset(W, shape.s, s, u, d) + owlUnderHeight(W, shape.s, y, psi);
+      const a = sp.rx[i]!;
+      const b = sp.rz[i]!;
+      const ex = Math.cos(psi);
+      const ez = Math.sin(psi);
+      const nx = ex / a;
+      const nz = ez / b;
+      const nl = Math.hypot(nx, nz) || 1;
+      this.ringOf[v] = i;
+      this.ox[v] = this.side * (a * ex + (nx / nl) * h);
+      this.oz[v] = b * ez + (nz / nl) * h;
+    };
+    for (let r = 0; r < R; r++) {
+      const q = r / (R - 1);
+      if (W.lens === 5) {
+        // the mantle: each column runs from the top arc to the hem at its own u (the end rows keep their exact heights, the others sit on the nearest ring)
+        for (let c = 0; c < C; c++) {
+          const u = (2 * c) / (C - 1) - 1;
+          const s0 = hemStart(W, u);
+          const y0 = W.top + (W.bottom - W.top) * (s0 + q * (hemEnd(W, u) - s0));
+          const i = nearestRing(y0);
+          place(r * C + c, i, r === 0 || r === R - 1 ? y0 : sp.uy[i]!, u);
+        }
+        continue;
       }
+      const y0 = W.top + (W.bottom - W.top) * q;
+      const i = nearestRing(y0);
+      const y = r === 0 ? W.top : r === R - 1 ? W.bottom : sp.uy[i]!;
+      for (let c = 0; c < C; c++) place(r * C + c, i, y, (2 * c) / (C - 1) - 1);
     }
     const tri: number[] = [];
     for (let r = 0; r + 1 < R; r++) {
@@ -883,11 +927,17 @@ export class OwlWing {
     const R = this.spec.rows;
     const P = this.positions;
     const rc = sp.rollCentre();
+    let ring = -1;
+    let f = sp.frame(this.ringOf[0]!, theta);
+    let a = 0;
     for (let r = 0; r < R; r++) {
-      const f = sp.frame(this.rowIndex[r]!, theta);
-      const a = roll * sp.rw[this.rowIndex[r]!]!;
       for (let c = 0; c < C; c++) {
         const v = r * C + c;
+        if (this.ringOf[v] !== ring) {
+          ring = this.ringOf[v]!;
+          f = sp.frame(ring, theta);
+          a = roll * sp.rw[ring]!;
+        }
         const x = this.ox[v]!;
         const z = this.oz[v]!;
         const px = f.centre[0] + f.x[0] * x + f.z[0] * z;
@@ -1130,18 +1180,20 @@ export class OwlFoot {
 // and back to a point at the hip, beside the tail root. Three broad tiers lie on it, nested like the folded wing of the felt reference: the long primaries (dark) that
 // cover nearly the whole wing and taper to its tip, the secondaries (tan) that end at mid flank with a rounded edge, and the coverts (dark) that cap the shoulder. All three
 // follow the wing's own path (pathTop / pathBottom), so they read as one wing, not as copies of a feather placed around a sphere; their visible lower edges are the fold lines.
-// Over the shoulder a mantle of two broad sashes per side (tan below, dark above) flows from the nape down and out into the wing top. Every tier and sash starts its edge on
+// Over the upper back one low mantle (R5) spreads from the nape to the shoulders and lies over both wing tops. Every tier and the mantle start their edges on
 // the layers under it (OwlLoftSpec `under`, plus a shallow lift), so nothing floats and no two surfaces cross. The tiers are thin and their height falls off toward the
 // outline (edgePow 1.6), so they soften outward instead of standing up like plates. `group` selects the tone (0 dark, 1 tan, 2 deep) so each group is one mesh with one
 // colour. `spread` (0 or 1) lifts the tiers a little and flares the tips for a storm (the limb type `wings` or `sails`); the layout does not change.
 // Angles are side-local: 0 = this side (+x for the right side), pi / 2 = the front, -pi / 2 = the back centre line.
 export const OWL_WING_PATH = { top: 1.9, bottom: 0.3, axis0: -0.72, axis1: -1.15, bend: 1.0 } as const; // the shoulder at 0.72 of the height, the hip at 0.11
 const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, ...OWL_WING_PATH, rows: 40, cols: 21, half: 0.72, thick: 0.13, sink: 0.04, lift: 0, round: 0.5, lens: 0, edgePow: 1.25, rootLen: 0.3, thickPow: 0.7, reach: 0, reachPow: 2 };
-// The mantle: each side's sash lies over that side's wing; at the nape the left sashes also lie over the right ones (one stacking order across the centre line).
-export const OWL_MANTLE = [
-  { group: 1, top: 2.3, bottom: 1.45, axis0: -1.45, axis1: -0.25, half: 0.6, round: 0.6 }, // lower sash (tan): from the nape into the wing top
-  { group: 0, top: 2.4, bottom: 1.55, axis0: -1.5, axis1: -0.35, half: 0.4, round: 0.5 }, // upper sash (dark): the nape over it
-] as const;
+// The mantle (R5): ONE shallow surface over the upper back, centred on the back's centre line and built once (by the right side's mesh), so there is no seam at the
+// midline. Its top edge is a circular arc over the nape (2.42 at the centre, 0.92 of the height, falling by 0.5 toward the sides), it keeps nearly its full width (half width
+// 1.2 rad: it ends just behind each side line, on the wing tops) down to the shoulders, and only its lower edge is shaped: 5 shallow rounded feather tips (depth 0.06), the
+// centre one on the midline, the hem dropping by 0.12 toward the sides into the wings. It is thin (0.035), grows out of the head along the top arc and eases back to the
+// surface before the hem and toward the sides, so it lies low along the body. Dark tone (group 0), like the felt reference's darker back.
+export const OWL_MANTLE_HEM: OwlHem = { base: 1.66, droop: 0.12, lobes: 5, depth: 0.06, crown: 0.5 };
+export const OWL_MANTLE = { group: 0, top: 2.42, half: 1.2, thick: 0.035 } as const;
 export function owlFeatherLayouts(spread: number, side = 1): { group: number; spec: OwlLoftSpec; mantle?: boolean }[] {
   const out: { group: number; spec: OwlLoftSpec; mantle?: boolean }[] = [];
   const base = { ...OWL_WING, cols: 21, sink: 0, thick: 0.03, edgePow: 1.6, thickPow: 0.8, rootLen: 0.3, lift: 0.007 + spread * 0.02, lens: 0, reach: 0, reachPow: 2.2 };
@@ -1157,22 +1209,18 @@ export function owlFeatherLayouts(spread: number, side = 1): { group: number; sp
   lay(0, { ...wing, top: 1.88, bottom: 0.31, half: 0.66, round: 0.6, rows: 40, reach: spread * 0.14 }); // primaries: the long tier down to the tip
   lay(1, { ...wing, top: 1.88, bottom: 0.74, half: 0.68, round: 0.45, rows: 30, reach: spread * 0.1 }); // secondaries: a rounded edge at mid flank
   lay(0, { ...wing, top: 1.89, bottom: 1.2, half: 0.7, round: 0.35, rows: 22 }); // coverts: the shoulder cap
-  const wingStack = [...stack];
-  // The mantle, in this side's coordinates. The right side's sashes are also expressed for the left side (mirrored, psi -> pi - psi) so the left sashes can lie on them.
-  const mirror = (sp: OwlLoftSpec): OwlLoftSpec => ({ ...sp, axis0: Math.PI - sp.axis0, axis1: Math.PI - sp.axis1, under: sp.under?.map(mirror) });
-  const sash = (under: OwlLoftSpec[], i: number, prev: OwlLoftSpec[]): OwlLoftSpec => ({ ...base, ...OWL_MANTLE[i]!, rows: 26, under: [...under, ...prev] });
-  const right: OwlLoftSpec[] = [];
-  for (let i = 0; i < OWL_MANTLE.length; i++) right.push(sash(wingStack, i, right));
+  // The mantle: built by the right side only, in its coordinates (psi as seen from +x), over both wings (the left wing is the right one mirrored, psi -> pi - psi).
   if (side >= 0) {
-    right.forEach((m, i) => out.push({ group: OWL_MANTLE[i]!.group, spec: m, mantle: true }));
-  } else {
-    const rightAsLeft = right.map(mirror); // where the right sashes lie, seen from the left side
-    const left: OwlLoftSpec[] = [];
-    for (let i = 0; i < OWL_MANTLE.length; i++) {
-      const m = sash([...wingStack, ...rightAsLeft], i, left);
-      left.push(m);
-      out.push({ group: OWL_MANTLE[i]!.group, spec: m, mantle: true });
-    }
+    // psi -> pi - psi flips the axis path, its bow included
+    const mirror = (sp: OwlLoftSpec): OwlLoftSpec => ({ ...sp, axis0: Math.PI - sp.axis0, axis1: Math.PI - sp.axis1, ...(sp.bend === undefined ? {} : { bend: -sp.bend }), under: sp.under?.map(mirror) });
+    let bottom = Infinity;
+    for (let i = 0; i <= 400; i++) bottom = Math.min(bottom, owlHemY(OWL_MANTLE_HEM, -1 + i / 200));
+    const back = -Math.PI / 2;
+    const m: OwlLoftSpec = {
+      ...base, lens: 5, rows: 34, cols: 81, top: OWL_MANTLE.top, bottom, axis0: back, axis1: back, half: OWL_MANTLE.half, thick: OWL_MANTLE.thick, edgePow: 1.4, rootLen: 0.3,
+      hem: OWL_MANTLE_HEM, under: [...stack, ...stack.map(mirror)],
+    };
+    out.push({ group: OWL_MANTLE.group, spec: m, mantle: true });
   }
   return out;
 }
