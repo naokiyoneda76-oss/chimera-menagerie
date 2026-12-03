@@ -7,8 +7,9 @@
 //    contract (scale = half extents, centre, rotation), so breathing, wilt scale, the contact shadow and the framing keep working. The belly is under
 //    the neck, the breast is rounded, the weather colour shows as the broad lower breast and flanks.
 //  - head: a full rounded head on a short thick neck, one swept loft; a broad hooked bill with the tip turned down, a short lower mandible.
-//  - mantle: two stacked collar layers over the shoulders connect the head to the body.
-//  - wings: three layers at most, built as shells ON the torso surface, dropping close along the flanks from below the shoulder.
+//  - ruff (R3): one continuous soft feather surface from the cheeks over the shoulders onto the upper chest; it starts at zero thickness sunk in
+//    the torso (a scalloped edge, no band) and ends inside the head, so head, neck and chest read as one form.
+//  - wings: three broad layers, built as shells ON the torso surface; the top layer carries the shoulder volume and every layer thins downward.
 //  - tail: five short plates recessed behind the lower body, hanging steeply.
 //  - legs: short, thick, with rounded solid toes lying on the ground.
 export type V3 = [number, number, number];
@@ -257,16 +258,16 @@ export const RAVEN_HEAD_KNOTS: readonly (readonly number[])[] = [
   [0, 0.352, 0.032, 0.03, 0.031, 0.029], // the crown
 ];
 export const RAVEN_HEAD_PER_SEG = 6;
-export const RAVEN_HEAD_RADIAL = 28;
+export const RAVEN_HEAD_RADIAL = 40;
 export const RAVEN_HEAD_WIDTH = 0.3; // full head width at its fullest (2 x 0.15)
 // The bill path: x, y, z, half width, half height above, half height below. Medium length, broad at the base, curved, the tip hooked down.
 export const RAVEN_BILL_KNOTS: readonly (readonly number[])[] = [
-  [0, 0.198, 0.12, 0.062, 0.066, 0.05], // inside the face
-  [0, 0.2, 0.19, 0.056, 0.06, 0.044],
-  [0, 0.196, 0.25, 0.042, 0.047, 0.032],
-  [0, 0.182, 0.3, 0.027, 0.032, 0.019],
-  [0, 0.156, 0.335, 0.012, 0.016, 0.009],
-  [0, 0.124, 0.348, 0.0045, 0.005, 0.0045], // the hooked point, turned down
+  [0, 0.196, 0.12, 0.048, 0.066, 0.052], // inside the face; much narrower than tall, so from the front it reads as a wedge, not a disc
+  [0, 0.198, 0.19, 0.042, 0.058, 0.046],
+  [0, 0.194, 0.25, 0.031, 0.044, 0.034],
+  [0, 0.184, 0.3, 0.021, 0.029, 0.021],
+  [0, 0.168, 0.335, 0.011, 0.015, 0.01],
+  [0, 0.15, 0.35, 0.0045, 0.005, 0.0045], // a moderate hook: the point turns down without curling
 ];
 export const RAVEN_BILL_PER_SEG = 7;
 // Lower mandible: z, y of its centre line, half width, half height above, half height below. Short, tucked under the bill.
@@ -315,7 +316,7 @@ const plateau = (v: number): number => Math.sqrt(Math.max(0, 1 - Math.pow(Math.a
 // A shell on the torso: columns of (s, phi centre, half angle, thickness in H). Each column is a ring around a thin lens that follows the surface:
 // the lower face a hair inside the torso, the upper face rounded.
 interface Col { s: number; phi: number; dphi: number; t: number }
-const SHELL_ACROSS = 9;
+const SHELL_ACROSS = 11;
 const SHELL_IN = 0.005; // H, how far the lower face sinks into the torso
 function shellColumn(b: RavenBody, c: Col, side: number): V3[] {
   const top: V3[] = [];
@@ -332,31 +333,88 @@ function shellColumn(b: RavenBody, c: Col, side: number): V3[] {
 const colsOf = (rows: readonly (readonly number[])[], perSeg: number): Col[] =>
   catmull(rows, perSeg).map((r) => ({ s: r[0]!, phi: r[1]! * DEG, dphi: r[2]! * DEG, t: r[3]! }));
 
-// Mantle: two stacked feather layers over the shoulders and the back, connecting the head to the shoulders. Each is a shell on the torso that wraps
-// from the back round the shoulder; its lower edge is low on the back and rises toward the front, so the breast keeps the weather colour and there
-// is no ring round the body. Rows: s, phi centre (deg, 270 = the back), half angle (deg), thickness (H); one row per height, top to bottom.
-export const RAVEN_MANTLE: readonly (readonly (readonly number[])[])[] = [
-  [[0.995, 270, 150, 0.006], [0.96, 270, 140, 0.018], [0.9, 270, 118, 0.022], [0.82, 270, 92, 0.018], [0.76, 270, 64, 0.012], [0.72, 270, 30, 0.004]],
-  [[0.995, 270, 120, 0.006], [0.97, 270, 112, 0.014], [0.93, 270, 90, 0.016], [0.88, 270, 62, 0.012], [0.85, 270, 30, 0.004]],
-];
-export function ravenMantle(b: RavenBody): MeshData[] {
-  return RAVEN_MANTLE.map((rows) => {
-    const m = new MeshBuilder();
-    m.rings(colsOf(rows, 4).map((c) => shellColumn(b, c, 1)), 0.3, 0.6);
-    return m.mesh(1);
-  });
+// Ruff and cheek: one continuous feather surface from the cheeks over the shoulders onto the upper chest, built as two overlapping pieces of the
+// same head colour, so the head can droop or lift on a tap without opening a gap or pushing an edge out.
+//  - ruff (body side): rings on the torso from a scalloped edge (lowest on the back, highest at the breast) up to sTop, offset outward from zero
+//    thickness (sunk) to t, so its lower edge has no ledge;
+//  - cheek (head group): a loft from just inside the ruff at sCheek up into the head, ending well inside the head's widest ring (headY x
+//    headInset), so the head surface emerges from it below the jaw at a clear angle (no near-tangent flicker); its profile narrows monotonically.
+// The ruff reaches its full thickness within `rise` (in s) of its edge, so the visible edge is where the table puts it on every side.
+export const RAVEN_RUFF = { sTop: 0.93, sCheek: 0.88, front: 0.79, back: 0.32, scallop: 0.02, lobes: 9, t: 0.018, sink: 0.006, rise: 0.08, cheekIn: 0.012, cheekFront: 0.01, headY: 0.2, headInset: 0.9, rings: [18, 14], radial: 54 } as const;
+export const ruffEdge = (phi: number): number => {
+  const R = RAVEN_RUFF;
+  return (R.front + R.back) / 2 + ((R.front - R.back) / 2) * Math.sin(phi) - R.scallop * (0.5 + 0.5 * Math.cos(R.lobes * phi));
+};
+const smooth = (a: number, b: number, x: number): number => {
+  const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return u * u * (3 - 2 * u);
+};
+const ruffOffset = (s: number, phi: number): number => {
+  const R = RAVEN_RUFF;
+  return -R.sink + (R.t + R.sink) * smooth(0, R.rise, s - ruffEdge(phi)); // H
+};
+const RUFF_PHIS = Array.from({ length: RAVEN_RUFF.radial }, (_, j) => (2 * Math.PI * j) / RAVEN_RUFF.radial);
+export function ravenRuff(b: RavenBody): MeshData {
+  const R = RAVEN_RUFF;
+  const rings: V3[][] = [];
+  for (let k = 0; k <= R.rings[0]; k++) {
+    const u = k / R.rings[0];
+    rings.push(RUFF_PHIS.map((phi) => {
+      const s = ruffEdge(phi) + (R.sTop - ruffEdge(phi)) * u;
+      const { p, n } = torsoSurface(b, s, phi);
+      return toWorld(b, add(p, mul(n, ruffOffset(s, phi) * b.Hc)));
+    }));
+  }
+  const m = new MeshBuilder();
+  m.rings(rings, 0.2, 0.4); // the lower cap lies inside the torso, the upper one under the cheek
+  return m.mesh(1);
+}
+// The cheek, in the head frame (world units relative to the neck pivot, before the head group's tilt): it moves with the head group. Its lower ring
+// is placed on the body for the given resting tilt (0 fresh, the droop when wilted) and turned back into the head frame, so at rest it always sits
+// under the ruff; only the short tap lift moves it, and its sink covers that.
+export function ravenCheek(b: RavenBody, tilt = 0): MeshData {
+  const R = RAVEN_RUFF;
+  const pivot = ravenPivot(b);
+  const st = ravenHeadStations();
+  const fr = pathFrames(st.map((q) => q.c), [0, 0, 1]);
+  let k0 = 0;
+  for (let i = 0; i < st.length; i++) if (Math.abs(st[i]!.c[1] - R.headY) < Math.abs(st[k0]!.c[1] - R.headY)) k0 = i;
+  const [hs, hf] = [st[k0]!, fr[k0]!];
+  const headPoint = (phi: number): V3 => {
+    // the head ring's angle q = pi - phi puts x = cos(phi), z = sin(phi) (the torso's own convention)
+    const q = Math.PI - phi;
+    const sn = Math.sin(q);
+    const r = sn >= 0 ? hs.rt : hs.rb;
+    return mul(add(hs.c, mul(add(mul(hf.a, Math.cos(q) * hs.ra), mul(hf.b, sn * r)), R.headInset)), b.Hc);
+  };
+  const base = (phi: number): V3 => {
+    const { p, n } = torsoSurface(b, R.sCheek, phi);
+    // sunk under the ruff, deeper at the front, where a tap lift (the head turning back about the pivot) moves the lower edge outward
+    const sink = R.cheekIn + R.cheekFront * Math.max(0, Math.sin(phi));
+    const w = sub(toWorld(b, add(p, mul(n, (ruffOffset(R.sCheek, phi) - sink) * b.Hc))), pivot);
+    return rotX(w, -tilt); // undo the head group's resting tilt
+  };
+  const rings: V3[][] = [];
+  for (let k = 0; k <= R.rings[1]; k++) {
+    const e = smooth(0, 1, k / R.rings[1]);
+    rings.push(RUFF_PHIS.map((phi) => add(mul(base(phi), 1 - e), mul(headPoint(phi), e))));
+  }
+  const m = new MeshBuilder();
+  m.rings(rings, 0.2, 0.2); // the lower cap lies inside the torso, the upper one inside the head
+  return m.mesh(1);
 }
 
 // Wing tiers (right side; the left mirrors): s, phi centre (deg, 0 = the flank, negative = toward the back), half angle (deg), thickness (H).
-// They hang from below the shoulder along the flank, three layers at most, each pointed at the bottom; the primaries are the longest and lowest.
-export const RAVEN_WING_COVERTS: readonly (readonly number[])[] = [[0.8, -20, 14, 0.005], [0.72, -20, 30, 0.013], [0.6, -22, 38, 0.016], [0.5, -24, 30, 0.012], [0.43, -24, 14, 0.006]];
-export const RAVEN_WING_SECONDARIES: readonly (readonly number[])[] = [[0.74, -24, 12, 0.005], [0.64, -24, 28, 0.012], [0.46, -26, 36, 0.014], [0.3, -28, 28, 0.012], [0.2, -28, 14, 0.006]];
-export const RAVEN_WING_PRIMARIES: readonly (readonly number[])[] = [[0.66, -28, 12, 0.005], [0.54, -28, 26, 0.01], [0.34, -32, 32, 0.012], [0.16, -36, 24, 0.01], [0.08, -38, 12, 0.006]];
+// Three broad layers. The coverts carry the shoulder volume right under the ruff edge and thin downward; the secondaries and the primaries lie lower
+// and thinner, so the wing narrows and flattens toward its tip. Every lower end keeps a broad rounded edge.
+export const RAVEN_WING_COVERTS: readonly (readonly number[])[] = [[0.84, -26, 18, 0.006], [0.78, -26, 36, 0.02], [0.7, -27, 46, 0.038], [0.6, -29, 48, 0.04], [0.5, -31, 42, 0.028], [0.42, -32, 28, 0.013], [0.38, -32, 12, 0.005]];
+export const RAVEN_WING_SECONDARIES: readonly (readonly number[])[] = [[0.7, -30, 18, 0.005], [0.62, -31, 36, 0.015], [0.48, -33, 44, 0.02], [0.34, -35, 38, 0.017], [0.24, -36, 26, 0.01], [0.19, -36, 12, 0.004]];
+export const RAVEN_WING_PRIMARIES: readonly (readonly number[])[] = [[0.6, -34, 16, 0.005], [0.5, -35, 30, 0.01], [0.34, -38, 36, 0.013], [0.18, -41, 28, 0.011], [0.1, -43, 18, 0.007], [0.07, -43, 8, 0.003]];
 export interface RavenWings { coverts: MeshData; secondaries: MeshData; primaries: MeshData }
 export function ravenWing(b: RavenBody, side: number): RavenWings {
   const shell = (rows: readonly (readonly number[])[]): MeshData => {
     const m = new MeshBuilder();
-    m.rings(colsOf(rows, 5).map((c) => shellColumn(b, c, side)), 0.9, 0.25); // a rounded lower end, not a point
+    m.rings(colsOf(rows, 8).map((c) => shellColumn(b, c, side)), 0.9, 0.25); // a rounded lower end, not a point
     return m.mesh(1);
   };
   return { coverts: shell(RAVEN_WING_COVERTS), secondaries: shell(RAVEN_WING_SECONDARIES), primaries: shell(RAVEN_WING_PRIMARIES) };
