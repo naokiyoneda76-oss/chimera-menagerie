@@ -1,4 +1,4 @@
-// Stage 4a (massing) checks: deterministic, dependency-free silhouette measurements taken from the EXACT triangles the renderer uploads (the same classes and the same
+// Feather round checks: deterministic, dependency-free silhouette measurements taken from the EXACT triangles the renderer uploads (the same classes and the same
 // head-group transform), seen from the front, the side and the default 3/4 camera (interaction.ts initialOrbit), plus a depth-flip scan for z-fighting.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, type ScenePart } from './scene3d.ts';
-import { OwlDecal, OwlFoot, OwlPlume, OwlSurface, OwlWing, OWL_SCALE, owlBodyRange, owlDecalSpecOf, owlFootSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
+import { OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSurface, OwlWing, OWL_BEAK_84, OWL_SCALE, owlBodyRange, owlChestZ, owlEyeSpecOf, owlFootSpecOf, owlHalf, owlLidSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
 import { ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR } from './interaction.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -68,9 +68,17 @@ function triangleSoup(sc: ReturnType<typeof buildScene>): Soup {
     } else if (p.kind === 'plume') {
       const pl = new OwlPlume((p.points ?? []).map((q): V3 => [q[0], q[1], q[2]]), (p.radiusProfile ?? []).map((e) => e.radius), p.params.flat ?? 0.4);
       emit(pl.positions, pl.indices, 1);
-    } else if (p.kind === 'decal') {
-      const d = new OwlDecal(sh, owlDecalSpecOf(p.params));
-      emit(d.positions, d.indices, 1); // place() adds the part position
+    } else if (p.kind === 'feathers') {
+      const f = new OwlFeathers(sh, p.scale[0], p.params.side ?? 1, p.params.group ?? 0, p.params.spread ?? 0);
+      f.update(sc.headGroup.tilt);
+      emit(f.positions, f.indices, p.scale[0]);
+    } else if (p.kind === 'eye') {
+      const e = new OwlEyeball(owlEyeSpecOf(p.params));
+      emit(e.positions, e.indices, 1);
+    } else if (p.kind === 'lid') {
+      const l = new OwlLid(owlLidSpecOf(p.params));
+      l.update(0, true);
+      emit(l.positions, l.indices, 1);
     } else if (p.kind === 'tube') {
       // the beak: rings of radialSegments around the path, the part scale applied across (x)
       const pts = p.points!;
@@ -209,20 +217,6 @@ const bbox = (f: Frame): { u0: number; u1: number; v0: number; v1: number } => {
   }
   return { u0: f.u0 + u0 * f.px, u1: f.u0 + u1 * f.px, v0: f.v1 - v1 * f.px, v1: f.v1 - v0 * f.px };
 };
-// Target outlines, authored from the eagle-owl proportions of the design (H = crown height without tufts): the half width seen from the front, and the forward and
-// backward extent seen from the side, per height band. The tolerance is 0.035 H; the targets were fixed before the geometry was tuned and are not refitted.
-const FRONT_TARGET: [number, number][] = [[0.0, 0.12], [0.02, 0.12], [0.1, 0.115], [0.18, 0.14], [0.3, 0.205], [0.42, 0.26], [0.5, 0.26], [0.6, 0.22], [0.68, 0.19], [0.74, 0.18], [0.8, 0.185], [0.88, 0.18], [0.94, 0.165], [0.98, 0.15], [1.02, 0.1]];
-const SIDE_TARGET: [number, number, number][] = [[0.05, 0.07, -0.43], [0.1, 0.1, -0.33], [0.18, 0.13, -0.22], [0.3, 0.18, -0.15], [0.42, 0.2, -0.19], [0.5, 0.2, -0.19], [0.6, 0.18, -0.18], [0.68, 0.16, -0.16], [0.88, 0.16, -0.16], [0.94, 0.13, -0.13]];
-// extra outline points for the mask only (toes, beak, crown and tufts): the bands above are the tolerance checks, these make the polygon complete
-const SIDE_OUTLINE: [number, number, number][] = [[0.02, 0.17, -0.02], [0.1, 0.1, -0.07], [0.18, 0.13, -0.11], [0.3, 0.18, -0.15], ...SIDE_TARGET.filter(([fy]) => fy > 0.3 && fy < 0.7), [0.78, 0.24, -0.16], ...SIDE_TARGET.filter(([fy]) => fy >= 0.7), [0.98, 0.075, -0.075], [1.02, 0.045, -0.045]];
-// The tail is a slanted wedge leaving the rump: its back edge runs from (0.05 H high, -0.43 H) up to (0.26 H high, -0.19 H) and it widens from 0.02 H at the tip to
-// 0.08 H where it meets the body.
-const tailBand = (fy: number): [number, number] | null => {
-  if (fy < 0.04 || fy > 0.26) return null;
-  const back = -0.43 + ((fy - 0.05) * 0.24) / 0.21;
-  return [back, back + 0.02 + (0.06 * (fy - 0.05)) / 0.21];
-};
-const TOL = 0.035;
 const iou = (a: Uint8Array, b: Uint8Array): number => {
   let i = 0;
   let u = 0;
@@ -232,169 +226,97 @@ const iou = (a: Uint8Array, b: Uint8Array): number => {
   }
   return u === 0 ? 0 : i / u;
 };
-// The target silhouette as a mask: linear between the band values, symmetric about the centre line for the front.
-function targetMask(f: Frame, rows: [number, number, number][], extra?: (fy: number) => [number, number] | null): Uint8Array {
+// The target silhouette as a mask: linear between the band values, symmetric about the centre line.
+function targetMask(f: Frame, rows: [number, number][]): Uint8Array {
   const m = new Uint8Array(f.nx * f.ny);
   for (let y = 0; y < f.ny; y++) {
     const v = (f.v1 - (y + 0.5) * f.px) / HB;
-    const ex = extra === undefined ? null : extra(v);
-    if (ex !== null) for (let x = 0; x < f.nx; x++) { const u = f.u0 + (x + 0.5) * f.px; if (u >= ex[0] * HB && u <= ex[1] * HB) m[y * f.nx + x] = 1; }
     if (v < rows[0]![0] || v > rows[rows.length - 1]![0]) continue;
     let k = 0;
     while (k + 2 < rows.length && rows[k + 1]![0] < v) k++;
     const a = rows[k]!;
     const b = rows[k + 1]!;
-    const t = (v - a[0]) / (b[0] - a[0]);
-    const lo = (a[2] + (b[2] - a[2]) * t) * HB;
-    const hi = (a[1] + (b[1] - a[1]) * t) * HB;
+    const hw = (a[1] + (b[1] - a[1]) * ((v - a[0]) / (b[0] - a[0]))) * HB;
     for (let x = 0; x < f.nx; x++) {
       const u = f.u0 + (x + 0.5) * f.px;
-      if (u >= lo && u <= hi) m[y * f.nx + x] = 1;
+      if (Math.abs(u) <= hw) m[y * f.nx + x] = 1;
     }
   }
   return m;
 }
 
-test('massing front: slender perched torso, head at most 0.75 of the chest, a waist above the feet, wing masses widening the shoulder; bands within 0.035 H of the target', () => {
+// Target front outline of the owner's felt eagle-owl, read BY EYE from the attached front photograph (1024 px, crown at 120 px, feet at 1005 px, so H = 885 px): half
+// width over H at each height over H. These are estimates of a picture, not measurements of a file (the picture is not in the repository), with a tolerance of 0.05 H.
+// At 0.9 to 0.96 the outline includes the two ear tufts, which stand out beyond the head in the photograph (head alone: about 0.28 H wide at 0.9).
+// They are NOT the proportions of the earlier slender candidates (which were W/H 0.5): this owl is round, about 0.9 to 0.97 of its height wide, widest at 0.3 to 0.5.
+const FRONT_REF: [number, number][] = [[0.1, 0.28], [0.15, 0.33], [0.2, 0.37], [0.3, 0.44], [0.4, 0.46], [0.5, 0.47], [0.6, 0.44], [0.7, 0.39], [0.8, 0.33], [0.9, 0.36], [0.96, 0.38]];
+const TOL = 0.05;
+
+test('feather front: a round, wide egg like the felt reference; every band within 0.05 H of the photograph estimate; short feet on the ground', () => {
   const sc = sceneFresh();
   const f = raster(triangleSoup(sc), front, HB);
-  const widest = Math.max(...FRONT_TARGET.map(([fy]) => half(f, fy))) * 2;
-  const chest = half(f, 0.46) * 2;
-  const head = Math.max(half(f, 0.8), half(f, 0.88)) * 2;
-  const waist = half(f, 0.18) * 2;
-  console.log(`# front: widest ${widest.toFixed(3)}H chest ${chest.toFixed(3)}H head ${head.toFixed(3)}H head/chest ${(head / chest).toFixed(3)} waist ${waist.toFixed(3)}H`);
-  assert.ok(widest >= 0.46 && widest <= 0.56, `width ${widest}`);
-  assert.ok(head / chest <= 0.75, `head/chest ${head / chest}`);
-  assert.ok(waist >= 0.22 && waist <= 0.3, `waist ${waist}`);
-  for (const [fy, h] of FRONT_TARGET.filter(([fy]) => fy >= 0.02 && fy <= 0.94)) assert.ok(Math.abs(half(f, fy) - h) <= TOL, `band ${fy}: ${half(f, fy)} vs ${h}`);
-  const rows: [number, number, number][] = FRONT_TARGET.map(([fy, h]) => [fy, h, -h]);
-  const j = iou(f.mask, targetMask(f, rows));
-  console.log(`# front IoU ${j.toFixed(3)}`);
-  assert.ok(j >= 0.9, `IoU ${j}`);
+  const widest = Math.max(...FRONT_REF.map(([fy]) => half(f, fy))) * 2;
+  console.log(`# front: widest ${widest.toFixed(3)}H, bands ${FRONT_REF.map(([fy]) => `${fy}:${(half(f, fy) * 2).toFixed(2)}`).join(' ')}`);
+  assert.ok(widest >= 0.84 && widest <= 1.0, `width ${widest}`);
+  for (const [fy, h] of FRONT_REF) assert.ok(Math.abs(half(f, fy) - h) <= TOL, `band ${fy}: ${half(f, fy)} vs ${h}`);
+  const j = iou(f.mask, targetMask(f, FRONT_REF.map(([fy, h]) => [fy, h] as [number, number])));
+  console.log(`# front IoU vs the photograph estimate (crown to the feet): ${j.toFixed(3)}`);
+  assert.ok(j >= 0.85, `IoU ${j}`);
+  // the feet are short pads: the lowest row of the silhouette is within 0.04 H of the ground and no taller than 0.12 H
+  const feet = half(f, 0.03) * 2;
+  assert.ok(feet >= 0.42 && feet <= 0.7, `the two feet span ${feet} H`);
+  assert.ok(extent(f, 0.005 * HB) !== null, 'the feet reach the ground');
+  const row = (fy: number): boolean => extent(f, fy * HB) !== null;
+  assert.ok(row(0.01) && row(0.1), 'a continuous silhouette from the ground');
 });
 
-test('massing side: breast forward of the head line, near-upright back, a tail running past the rump, a hooked beak out of the face, toes forward of the belly', () => {
+test('feather side and 3/4: round (depth near the width), no long tail, the beak short; a fat, filled silhouette in the default orbit', () => {
   const sc = sceneFresh();
   const soup = triangleSoup(sc);
-  const f = raster(soup, side, HB);
+  const fs = raster(soup, side, HB);
+  const ft = raster(soup, threeQuarter, HB);
+  const ff = raster(soup, front, HB);
+  const depth = (Math.max(...[0.3, 0.4, 0.5].map((fy) => half(fs, fy))) * 2) / (Math.max(...[0.3, 0.4, 0.5].map((fy) => half(ff, fy))) * 2);
   const ext = (fy: number): [number, number] => {
-    const e = extent(f, fy * HB)!;
+    const e = extent(fs, fy * HB)!;
     return [e[0] / HB, e[1] / HB];
   };
-  for (const [fy, fr, bk] of SIDE_TARGET) {
-    const [lo, hi] = ext(fy);
-    assert.ok(Math.abs(hi - fr) <= TOL && Math.abs(lo - bk) <= TOL, `band ${fy}: ${lo.toFixed(3)}..${hi.toFixed(3)} vs ${bk}..${fr}`);
-  }
-  const j = iou(f.mask, targetMask(f, SIDE_OUTLINE, tailBand));
-  const overhang = ext(0.42)[1] - ext(0.88)[1];
-  let backLine = 0;
-  for (let fy = 0.3; fy <= 0.6; fy += 0.01) backLine = Math.min(backLine, ext(fy)[0]); // above the tail
-  const tailTip = Math.min(...[0.03, 0.05, 0.08, 0.12].map((fy) => ext(fy)[0]));
-  const slope = ((ext(0.85)[0] - ext(0.35)[0]) / 0.5) * 1; // back-most z per H of height
-  const lean = (Math.atan(slope) * 180) / Math.PI;
-  const beak = ext(0.78)[1];
-  const toes = ext(0.02)[1] - ext(0.2)[1];
-  console.log(`# side: IoU ${j.toFixed(3)} breast overhang ${overhang.toFixed(3)}H back lean ${lean.toFixed(1)}deg tail behind back line ${(backLine - tailTip).toFixed(3)}H beak tip ${beak.toFixed(3)}H toes ahead of the belly ${toes.toFixed(3)}H`);
-  assert.ok(j >= 0.88, `IoU ${j}`);
-  assert.ok(overhang >= 0.02, `overhang ${overhang}`);
-  assert.ok(Math.abs(lean) <= 10, `lean ${lean}`);
-  assert.ok(backLine - tailTip >= 0.2, `tail ${backLine - tailTip}`);
-  assert.ok(beak >= 0.22, `beak ${beak}`);
-  assert.ok(toes >= 0.06, `toes ${toes}`);
-});
-
-// Upper hull of an edge profile (fy, x), evaluated at fy.
-function hullAt0(edge: [number, number][], fy: number): number {
-  const hull: [number, number][] = [];
-  for (const p of edge) {
-    while (hull.length >= 2) {
-      const a = hull[hull.length - 2]!;
-      const c = hull[hull.length - 1]!;
-      if ((c[0] - a[0]) * (p[1] - a[1]) - (c[1] - a[1]) * (p[0] - a[0]) >= 0) hull.pop();
-      else break;
-    }
-    hull.push(p);
-  }
-  for (let i = 1; i < hull.length; i++) if (fy <= hull[i]![0]) return hull[i - 1]![1] + ((hull[i]![1] - hull[i - 1]![1]) * (fy - hull[i - 1]![0])) / (hull[i]![0] - hull[i - 1]![0] || 1);
-  return hull[hull.length - 1]![1];
-}
-
-test('massing 3/4 (the default orbit): a tall slender thumbnail, the wing masses are visible, and the contour has no added concavity', () => {
-  const sc = sceneFresh();
-  const soup = triangleSoup(sc);
-  const f = raster(soup, threeQuarter, HB);
-  const b = bbox(f);
+  let backBody = 0;
+  for (let fy = 0.2; fy <= 0.8; fy += 0.01) backBody = Math.min(backBody, ext(fy)[0]);
+  const tailTip = Math.min(...[0.03, 0.06, 0.1].map((fy) => ext(fy)[0]));
+  const bk = sc.parts.find((p) => p.name === 'beak')!.points!;
+  const faceFront = Math.hypot(0, 0) + (owlHalf(owlShapeOf({ s: OWL_SCALE }), OWL_BEAK_84.y)[1] + owlChestZ(OWL_BEAK_84.y)) * OWL_SCALE;
+  const beak = (bk[bk.length - 1]![2] + sc.headGroup.pivot[2] - faceFront) / HB; // the tip beyond the face, in H
+  const b = bbox(ft);
   const wide = (b.u1 - b.u0) / HB;
   const tall = (b.v1 - b.v0) / HB;
-  const fill = area(f) / (((b.u1 - b.u0) / f.px) * ((b.v1 - b.v0) / f.px));
-  // wing mass visibility: the surface triangles whose vertices are mostly wing tone, kept where they are the nearest surface
-  const body = sc.parts.findIndex((p) => p.name === 'body');
-  const surf = new OwlSurface(owlShapeOf(sc.parts[body]!.params), sc.parts[body]!.scale[0]);
-  const wingTri: number[] = [];
-  const wingId: number[] = [];
-  for (let t = 0; t < surf.indices.length; t += 3) {
-    const w = [0, 1, 2].map((c) => 1 - surf.fade[surf.indices[t + c]!]!);
-    if (w[0]! + w[1]! + w[2]! < 1.5) continue;
-    for (let c = 0; c < 3; c++) {
-      const i = surf.indices[t + c]! * 3;
-      wingTri.push(surf.positions[i]! * sc.parts[body]!.scale[0], surf.positions[i + 1]! * sc.parts[body]!.scale[0], surf.positions[i + 2]! * sc.parts[body]!.scale[0]);
-    }
-    wingId.push(body);
-  }
-  const wf = raster({ tri: Float64Array.from(wingTri), id: Int32Array.from(wingId), names: [] }, threeQuarter, HB);
-  let visible = 0;
-  for (let k = 0; k < wf.mask.length; k++) if (wf.mask[k] && f.id[k] === body && Math.abs(f.depth[k]! - wf.depth[k]!) < 1e-3) visible++;
-  const wingShare = visible / area(f);
-  // contour concavity of the right edge between the waist and the neck and over the head (the feet, the neck and the tail side are excluded), against its upper hull
-  const edge: [number, number][] = [];
-  for (let fy = 0.2; fy <= 0.95; fy += 0.01) {
-    const e = extent(f, fy * HB);
-    if (e !== null) edge.push([fy, e[1] / HB]);
-  }
-  const legZone = Math.max(...edge.filter(([fy]) => fy < 0.3).map(([fy, x]) => hullAt0(edge, fy) - x));
-  const hull: [number, number][] = [];
-  for (const p of edge) {
-    while (hull.length >= 2) {
-      const a = hull[hull.length - 2]!;
-      const c = hull[hull.length - 1]!;
-      if ((c[0] - a[0]) * (p[1] - a[1]) - (c[1] - a[1]) * (p[0] - a[0]) >= 0) hull.pop();
-      else break;
-    }
-    hull.push(p);
-  }
-  const hullAt = (fy: number): number => {
-    for (let i = 1; i < hull.length; i++) if (fy <= hull[i]![0]) return hull[i - 1]![1] + ((hull[i]![1] - hull[i - 1]![1]) * (fy - hull[i - 1]![0])) / (hull[i]![0] - hull[i - 1]![0] || 1);
-    return hull[hull.length - 1]![1];
-  };
-  const concave = Math.max(...edge.filter(([fy]) => (fy >= 0.3 && fy <= 0.55) || fy >= 0.76).map(([fy, x]) => hullAt(fy) - x));
-  console.log(`# 3/4: width ${wide.toFixed(3)}H height ${tall.toFixed(3)}H fill ${fill.toFixed(3)} wing share ${wingShare.toFixed(3)} right-edge concavity ${concave.toFixed(3)}H (thigh and leg zone below 0.3 H: ${legZone.toFixed(3)}H)`);
-  assert.ok(wide >= 0.42 && wide <= 0.7, `width ${wide}`);
-  assert.ok(tall / wide >= 1.6, `slenderness ${tall / wide}`);
-  assert.ok(fill >= 0.45 && fill <= 0.75, `fill ${fill}`);
-  assert.ok(wingShare >= 0.08, `wing share ${wingShare}`);
-  assert.ok(concave <= 0.02, `concavity ${concave}`);
-  // thumbnail: the same silhouette at 70 x 60 keeps its slender shape
+  const fill = area(ft) / (((b.u1 - b.u0) / ft.px) * ((b.v1 - b.v0) / ft.px));
+  console.log(`# side: depth/width ${depth.toFixed(3)} tail beyond the back ${(backBody - tailTip).toFixed(3)}H beak ${beak.toFixed(3)}H; 3/4: width ${wide.toFixed(3)}H height ${tall.toFixed(3)}H fill ${fill.toFixed(3)}`);
+  assert.ok(depth >= 0.8 && depth <= 1.05, `depth/width ${depth}`);
+  assert.ok(backBody - tailTip <= 0.12, 'the tail is short: it does not run far behind the body');
+  assert.ok(beak >= 0.02 && beak <= 0.09, `beak ${beak} (a short beak that does not stick out)`);
+  assert.ok(wide >= 0.8 && wide <= 1.1, `3/4 width ${wide}`);
+  assert.ok(tall / wide >= 0.95 && tall / wide <= 1.4, `3/4 slenderness ${tall / wide}`);
+  assert.ok(fill >= 0.65, `fill ${fill} (an ellipse is 0.785; the feet and the tufts take some of the bounding box)`);
+  // thumbnail at 70 x 60: still a fat egg
   const t = raster(soup, threeQuarter, HB, 70, 60);
   const tb = bbox(t);
-  assert.ok((tb.v1 - tb.v0) / (tb.u1 - tb.u0) >= 1.5, 'the thumbnail stays tall');
+  assert.ok((tb.v1 - tb.v0) / (tb.u1 - tb.u0) <= 1.4, 'the thumbnail stays a round shape');
 });
 
-test('massing robustness: the proportions hold for Fresh and Wilted and across weather (bulk, posture, lean)', () => {
+test('feather robustness: Fresh and Wilted, weather (bulk, posture, lean) keep the round silhouette', () => {
   const variants: Partial<CreatureModel>[] = [{}, { bulk: 0.85 }, { bulk: 1.2 }, { posture: 'upright' }, { posture: 'hunched' }, { postureTiltDeg: 12 }];
   for (const v of variants) {
     for (const h of ['fresh', 'stale'] as HealthState[]) {
       const sc = buildScene({ ...model(), ...v }, h);
       const f = raster(triangleSoup(sc), front, HB);
-      const widest = Math.max(...FRONT_TARGET.map(([fy]) => half(f, fy))) * 2;
-      const head = Math.max(half(f, 0.8), half(f, 0.88)) * 2;
-      const chest = Math.max(half(f, 0.4), half(f, 0.46)) * 2;
-      assert.ok(widest >= 0.4 && widest <= 0.64, `${JSON.stringify(v)} ${h}: width ${widest}`);
-      assert.ok(head / chest <= 0.8, `${JSON.stringify(v)} ${h}: head/chest ${head / chest}`);
+      const widest = Math.max(...FRONT_REF.map(([fy]) => half(f, fy))) * 2;
+      assert.ok(widest >= 0.78 && widest <= 1.12, `${JSON.stringify(v)} ${h}: width ${widest}`);
     }
   }
 });
 
-test('massing z-fighting: no pixel changes its nearest part when part depths move by 0.0005 H, from 36 camera angles (12 azimuths x 3 elevations)', () => {
+test('feather z-fighting: no pixel changes its nearest part when part depths move by 0.0005 H, from 36 camera angles (12 azimuths x 3 elevations)', () => {
   const sc = sceneFresh();
   const soup = triangleSoup(sc);
   const eps = 0.0005 * HB;
@@ -406,7 +328,7 @@ test('massing z-fighting: no pixel changes its nearest part when part depths mov
       const view: View = { az: (k * Math.PI) / 6, el: (el * Math.PI) / 180 };
       const base = raster(soup, view, HB, 140, 120);
       let local = 0;
-      for (const bit of [1, 2, 4, 8, 16, 32]) {
+      for (const bit of [1, 2, 4, 8, 16, 32, 64]) {
         const g = raster(soup, view, HB, 140, 120, (id) => ((id & bit) !== 0 ? eps : -eps));
         for (let i = 0; i < base.mask.length; i++) if (base.mask[i] && g.id[i] !== base.id[i]) local++;
       }
@@ -415,7 +337,9 @@ test('massing z-fighting: no pixel changes its nearest part when part depths mov
       worst = Math.max(worst, local);
     }
   }
-  const rate = flipped / (covered * 6);
-  console.log(`# z-fight scan: ${flipped} flips over ${covered * 6} pixel tests (${(rate * 100).toFixed(4)}%), worst view ${worst}`);
-  assert.ok(rate <= 0.0002, `flip rate ${rate}`);
+  const rate = flipped / (covered * 7);
+  console.log(`# z-fight scan: ${flipped} flips over ${covered * 7} pixel tests (${(rate * 100).toFixed(4)}%), worst view ${worst}`);
+  // The eyeballs, the tail, the beak and the tufts intersect the body or each other on purpose (solids that overlap): the flips along those intersection curves are
+  // counted too (about 0.02%); coplanar overlays (the old decals) would show as thousands.
+  assert.ok(rate <= 0.0003, `flip rate ${rate}`);
 });

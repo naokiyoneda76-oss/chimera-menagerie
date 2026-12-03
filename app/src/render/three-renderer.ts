@@ -42,7 +42,7 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
-import { OwlDecal, OwlFoot, OwlPlume, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlFootSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
+import { OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSurface, OwlWing, OWL_SCALE, owlEyeSpecOf, owlFootSpecOf, owlLidSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
 import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
@@ -134,40 +134,63 @@ class RingPath extends Curve<Vector3> {
   }
 }
 
-// Owl only (the body surface, its decals and the folded wings): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the
+// Owl only (the body surface, the folded-wing feathers, the eyeballs and the lids): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the
 // source object is kept here so the mount can find it again. Every other species never reaches this.
-type OwlSource = OwlSurface | OwlDecal | OwlWing | OwlPlume | OwlFoot;
+type OwlSource = OwlSurface | OwlWing | OwlPlume | OwlFoot | OwlFeathers | OwlEyeball | OwlLid;
 const owlSource = new WeakMap<BufferGeometry, OwlSource>();
 function owlGeometry(part: ScenePart): BufferGeometry {
   const shape = owlShapeOf(part.params);
-  const src: OwlSource =
-    part.kind === 'foot'
-      ? new OwlFoot(owlFootSpecOf(part.params))
-      : part.kind === 'plume'
-      ? new OwlPlume((part.points ?? []).map((q): [number, number, number] => [q[0], q[1], q[2]]), (part.radiusProfile ?? []).map((e) => e.radius), part.params.flat ?? 0.4)
-      : part.kind === 'surface'
-      ? new OwlSurface(shape, part.scale[0])
-      : part.kind === 'wing' || part.kind === 'loft'
-        ? new OwlWing(shape, part.scale[0], part.params.side ?? 1, owlLoftSpecOf(part.params))
-        : new OwlDecal(shape, owlDecalSpecOf(part.params));
+  let src: OwlSource;
+  switch (part.kind) {
+    case 'foot':
+      src = new OwlFoot(owlFootSpecOf(part.params));
+      break;
+    case 'plume':
+      src = new OwlPlume((part.points ?? []).map((q): [number, number, number] => [q[0], q[1], q[2]]), (part.radiusProfile ?? []).map((e) => e.radius), part.params.flat ?? 0.4);
+      break;
+    case 'surface':
+      src = new OwlSurface(shape, part.scale[0]);
+      break;
+    case 'feathers':
+      src = new OwlFeathers(shape, part.scale[0], part.params.side ?? 1, part.params.group ?? 0, part.params.spread ?? 0);
+      break;
+    case 'eye':
+      src = new OwlEyeball(owlEyeSpecOf(part.params));
+      break;
+    case 'lid':
+      src = new OwlLid(owlLidSpecOf(part.params));
+      break;
+    default:
+      src = new OwlWing(shape, part.scale[0], part.params.side ?? 1, owlLoftSpecOf(part.params)); // 'wing' and 'loft'
+  }
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(src.positions, 3));
   g.setAttribute('normal', new BufferAttribute(src.normals, 3));
   g.setIndex(new BufferAttribute(src.indices, 1));
-  if ((src instanceof OwlDecal || src instanceof OwlSurface) && part.edgeColor !== undefined) {
-    // Per-vertex colour: the part colour where the weight is 1 (the middle of a decal; the body colour of the surface), fading to the edge colour (toward a decal outline; the
-    // wing tone on the wing masses of the surface): no colour border. Working-space colours.
-    const centre = new Color(part.color);
-    const edge = new Color(part.edgeColor);
-    const rgb = new Float32Array(src.vertexCount * 3);
+  const colorize = (fn: (v: number, out: Color) => void, count: number): void => {
+    const rgb = new Float32Array(count * 3);
     const c = new Color();
-    for (let v = 0; v < src.vertexCount; v++) {
-      c.copy(edge).lerp(centre, src.fade[v]!);
+    for (let v = 0; v < count; v++) {
+      fn(v, c);
       rgb[v * 3] = c.r;
       rgb[v * 3 + 1] = c.g;
       rgb[v * 3 + 2] = c.b;
     }
     g.setAttribute('color', new BufferAttribute(rgb, 3));
+  };
+  if (src instanceof OwlSurface && part.edgeColor !== undefined) {
+    // Per-vertex colour of the surface: the body colour, the cream of the facial discs and the darker cape, by the two tone weights. Working-space colours.
+    const base = new Color(part.color);
+    const cream = new Color(part.edgeColor);
+    const cape = new Color(part.edgeColor2 ?? part.edgeColor);
+    colorize((v, c) => {
+      const w1 = src.tone[v * 2]!;
+      const w2 = src.tone[v * 2 + 1]!;
+      c.copy(base).lerp(cape, w2).lerp(cream, w1);
+    }, src.vertexCount);
+  } else if (src instanceof OwlEyeball && part.palette !== undefined) {
+    const pal = part.palette.map((h) => new Color(h));
+    colorize((v, c) => c.copy(pal[src.slot[v]!] ?? pal[0]!), src.vertexCount);
   }
   g.computeBoundingSphere();
   owlSource.set(g, src);
@@ -183,6 +206,9 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'loft':
     case 'plume':
     case 'foot':
+    case 'feathers':
+    case 'eye':
+    case 'lid':
       return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
@@ -333,7 +359,8 @@ function buildCreature(
   const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number; owlIdle: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink; owl: owlIdle is 1 minus its idle blink)
   const owlSurfaces: { surface: OwlSurface; geometry: BufferGeometry }[] = [];
   const owlWings: { wing: OwlWing; geometry: BufferGeometry }[] = [];
-  const owlDecals: { decal: OwlDecal; geometry: BufferGeometry }[] = [];
+  const owlFeatherSets: { set: OwlFeathers; geometry: BufferGeometry }[] = [];
+  const owlLids: { lid: OwlLid; geometry: BufferGeometry }[] = [];
   const owlParts: { mesh: Mesh; rest: Vector3; q: Quaternion; sy: number; sz: number; rw: number; rcy: number; bcy: number | undefined }[] = [];
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
   let sweepBody: SweepMesh | null = null;
@@ -354,8 +381,8 @@ function buildCreature(
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.edgeColor === undefined ? part.color : '#ffffff'), // owl decals with an edge colour take their colour from the vertices
-      vertexColors: part.edgeColor !== undefined,
+      color: new Color(part.edgeColor === undefined && part.palette === undefined ? part.color : '#ffffff'), // the owl surface and eyeballs take their colour from the vertices
+      vertexColors: part.edgeColor !== undefined || part.palette !== undefined,
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,
@@ -366,12 +393,6 @@ function buildCreature(
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    if (part.kind === 'decal') {
-      // Owl decals (the face plane, eye layers) lie a hair above the surface, which is tessellated: keep them in front.
-      material.polygonOffset = true;
-      material.polygonOffsetFactor = -2;
-      material.polygonOffsetUnits = -2;
-    }
     geometries.push(geometry);
     materials.push(material);
     const mesh = new Mesh(geometry, material);
@@ -389,8 +410,11 @@ function buildCreature(
     } else if (source instanceof OwlWing) {
       source.update(description.headGroup.tilt);
       owlWings.push({ wing: source, geometry });
-    } else if (source instanceof OwlDecal) owlDecals.push({ decal: source, geometry });
-    if (isOwl && part.params.rw !== undefined && part.params.skin !== 1) { // skinned decals (the face discs) roll per vertex, so their mesh stays put
+    } else if (source instanceof OwlFeathers) {
+      source.update(description.headGroup.tilt);
+      owlFeatherSets.push({ set: source, geometry });
+    } else if (source instanceof OwlLid) owlLids.push({ lid: source, geometry });
+    if (isOwl && part.params.rw !== undefined) { // the head parts (eyeballs, lids, beak, tufts) roll with the head
       owlParts.push({ mesh, rest: mesh.position.clone(), q: mesh.quaternion.clone(), sy: part.scale[1], sz: part.scale[2], rw: part.params.rw, rcy: part.params.rcy ?? 0, bcy: part.params.bcy });
     }
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
@@ -618,7 +642,7 @@ function buildCreature(
   const tiltAxis = new Vector3(0, 0, 1);
   const tiltQ = new Quaternion();
   let owlDrawn: [number, number] = [Number.NaN, Number.NaN]; // head angle and head tilt of the last buffer rewrite
-  const applyOwl = (headLift: number): void => {
+  const applyOwl = (headLift: number, eyeScaleY: number): void => {
     const o = owlIdle(owlMotion.time, owlMotion.rates.amplitude, OWL_SCALE);
     rig.position.y = o.float;
     rig.rotation.set(o.pitchX, 0, o.rollZ);
@@ -641,9 +665,18 @@ function buildCreature(
         wing.update(theta);
         refresh(geometry);
       }
-      for (const { decal, geometry } of owlDecals) {
-        decal.update(o.headRoll);
+      for (const { set, geometry } of owlFeatherSets) {
+        set.update(theta);
         refresh(geometry);
+      }
+    }
+    // The lids: the rest closure is the health (in the lid spec); the blink adds to it. The tap reaction squashes the eye by eyeScaleY (1 at rest); the idle blink is o.blink.
+    const closure = 1 - eyeScaleY * (1 - o.blink);
+    for (const { lid, geometry } of owlLids) {
+      if (lid.update(Math.max(0, Math.min(1, closure)))) {
+        geometry.attributes.position!.needsUpdate = true;
+        geometry.attributes.normal!.needsUpdate = true;
+        geometry.computeBoundingSphere();
       }
     }
     for (const part of owlParts) {
@@ -667,7 +700,7 @@ function buildCreature(
       headGroup.rotation.x = headAngle(description.headGroup.tilt, pose.headLift); // koala: the same angle; the body bends headward by it
       if (sweepBody.setBend(headGroup.rotation.x)) bendBody();
     }
-    if (isOwl) applyOwl(pose.headLift);
+    if (isOwl) applyOwl(pose.headLift, pose.eyeScaleY);
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);

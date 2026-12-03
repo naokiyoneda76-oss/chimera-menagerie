@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs';
 import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
-import { buildScene, owlBeakShade, headShade, lightPartTone, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
+import { buildScene, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
-  OWL_BEAK_84, OWL_TORSO, OWL_WING_MASS, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_EYE_84, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlDecal, OwlFoot, OwlPlume, OwlSpine, OwlSurface, OwlWing,
-  owlBodyRange, owlChestZ, owlDecalCentre, owlDecalSpecOf, owlFaceHeight, owlFootSpecOf, owlHalf, owlLoftSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
-  owlTuft, owlWingMass, type OwlShape,
+  OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface,
+  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlFeatherLayout, owlFootSpecOf, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
+  owlTuftFeather, type OwlShape,
 } from './owl-body.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -28,12 +28,11 @@ const part = (parts: ScenePart[], name: string): ScenePart => {
 const near = (a: number, b: number, tol: number, msg = ''): void => assert.ok(Math.abs(a - b) <= tol, `${msg} ${a} vs ${b} (tol ${tol})`);
 const NEUTRAL: OwlShape = owlShapeOf({ s: 1 });
 
-test('owl torso: the neutral profile passes through its control points, stays inside their range (no overshoot), and spans the crown height 2.64', () => {
+test('owl torso: the neutral profile passes through its control points, stays inside their range (no overshoot), is ONE round egg (no waist, no neck dip) about 0.86 of the height wide', () => {
   const Y = OWL_TORSO.y;
   for (let i = 0; i < Y.length; i++) {
     near(owlTorsoRx(Y[i]!), OWL_TORSO.rx[i]!, 1e-12, `rx at ${Y[i]}`);
-    const [x] = owlNeutralHalf(Y[i]!);
-    near(x, OWL_TORSO.rx[i]!, 2e-4, `table at ${Y[i]}`); // the table interpolates rx squared between its own samples
+    near(owlNeutralHalf(Y[i]!)[0], OWL_TORSO.rx[i]!, 2e-4, `table at ${Y[i]}`);
   }
   for (let i = 0; i + 1 < Y.length; i++) {
     const lo = Math.min(OWL_TORSO.rx[i]!, OWL_TORSO.rx[i + 1]!) - 1e-9;
@@ -46,12 +45,20 @@ test('owl torso: the neutral profile passes through its control points, stays in
   const [lo, hi] = owlBodyRange();
   near(lo, 0.02, 1e-9);
   near(hi, 2.64, 1e-9);
-  assert.ok(Math.max(...OWL_TORSO.rx.slice(Y.findIndex((v) => v >= 1.65))) / Math.max(...OWL_TORSO.rx) <= 0.75, 'the head is at most 0.75 of the chest');
+  // monotone to the crown above the belly and from the base up to it: a single maximum, so no waist and no neck
+  const widest = OWL_TORSO.rx.indexOf(Math.max(...OWL_TORSO.rx));
+  for (let i = 1; i <= widest; i++) assert.ok(OWL_TORSO.rx[i]! >= OWL_TORSO.rx[i - 1]!, 'widening up to the belly');
+  for (let i = widest + 1; i < OWL_TORSO.rx.length; i++) assert.ok(OWL_TORSO.rx[i]! <= OWL_TORSO.rx[i - 1]!, 'narrowing up to the crown');
+  const wH = (2 * Math.max(...OWL_TORSO.rx)) / 2.64;
+  near(wH, 0.864, 0.02, 'full body width over height (the folded wings add about 0.1 more)');
+  assert.ok(OWL_TORSO.y[widest]! / 2.64 >= 0.35 && OWL_TORSO.y[widest]! / 2.64 <= 0.55, 'widest at the belly (0.35 to 0.55 of the height)');
 });
 
 test('owl matched scale: the old tuft tip reference 3.02 maps to the framing height 3.1616 (kept); neutral weather is the torso profile, scaled', () => {
-  const t = owlTuft(0);
-  assert.ok(t.points[t.points.length - 1]![1] + t.radius[t.radius.length - 1]! < OWL_TUFT_TIP_TOP - 0.15, 'the polished tuft is shorter than the #84 tuft');
+  for (const k of [0, 1, 2]) {
+    const t = owlTuftFeather(k);
+    assert.ok(t.points[t.points.length - 1]![1] + t.radius[t.radius.length - 1]! < OWL_TUFT_TIP_TOP - 0.05, 'a tuft feather stays under the old tuft reference');
+  }
   near(OWL_SCALE * OWL_TUFT_TIP_TOP, OWL_NEUTRAL_HEIGHT, 1e-12);
   const s = buildScene(neutralOwl(), 'fresh');
   assert.equal(s.framing.height, 3.1616);
@@ -64,27 +71,34 @@ test('owl matched scale: the old tuft tip reference 3.02 maps to the framing hei
   }
 });
 
-test('owl is one continuous surface: no neck, no separate head, no face plane; one tuft per side, a beak, a tail and one foot volume per side', () => {
+test('owl is one continuous round surface (no neck, no head part, no decals); feathers, tail, feet, eyeballs, lids, tufts and beak are solids that overlap it', () => {
   const s = buildScene(owl(), 'fresh');
   const names = s.parts.map((p) => p.name);
-  for (const gone of ['head', 'neck', 'chest-feather-0']) assert.ok(!names.includes(gone), gone);
+  for (const gone of ['head', 'neck', 'face', 'chest-feather-0']) assert.ok(!names.includes(gone), gone);
   assert.equal(part(s.parts, 'body').kind, 'surface');
   assert.equal(s.parts.filter((p) => p.kind === 'surface').length, 1);
-  for (const n of ['ear-tuft-left-0', 'ear-tuft-right-0', 'beak', 'tail', 'foot-left', 'foot-right']) assert.ok(names.includes(n), n);
-  for (const gone of ['face', 'facial-disc-left', 'ear-tuft-left-1', 'wing-left-0']) assert.ok(!names.includes(gone), gone);
+  assert.ok(!s.parts.some((p) => p.kind === 'decal' || p.kind === 'wing'), 'no decals and no flat wing lofts any more');
+  for (const side of ['left', 'right']) {
+    for (const g of ['base', 'dark', 'tan']) assert.equal(part(s.parts, `wing-${side}-${g}`).kind, 'feathers');
+    for (const k of [0, 1, 2]) assert.equal(part(s.parts, `ear-tuft-${side}-${k}`).kind, 'plume');
+    assert.equal(part(s.parts, `owl-eye-${side}`).kind, 'eye');
+    for (const w of ['upper', 'lower']) assert.equal(part(s.parts, `owl-lid-${w}-${side}`).kind, 'lid');
+    assert.equal(part(s.parts, `foot-${side}`).kind, 'foot');
+  }
+  for (const n of ['beak', 'tail']) assert.ok(names.includes(n), n);
 });
-
 test('owl colours are app-derived only (palettes, wilt rule, the owl iris constant); none of the #84 demo colours', () => {
   const m = owl();
   const f = buildScene(m, 'fresh').parts;
   const w = buildScene(m, 'stale').parts;
   assert.equal(part(f, 'body').color, m.palettes.body.primary);
-  assert.notEqual(part(f, 'body').edgeColor, m.palettes.body.primary, 'the wing masses carry a second tone, derived from the body and appendage colours');
-  assert.ok(lightPartTone(m.palettes.head.primary) !== undefined);
-  assert.notEqual(part(f, 'ear-tuft-left-0').color, headShade(m.palettes.head.primary), 'the plumes blend the head tone into the surface colour');
-  assert.equal(part(f, 'eye-iris-left').color, OWL_IRIS_COLOR);
-  for (const n of ['body', 'eye-iris-left', 'beak', 'tail', 'foot-left']) assert.equal(part(w, n).color, wiltColor(part(f, n).color), n);
-  assert.equal(part(w, 'body').edgeColor, wiltColor(part(f, 'body').edgeColor!), 'the wing tone follows the wilt rule');
+  assert.notEqual(part(f, 'body').edgeColor, m.palettes.body.primary, 'the cream of the facial discs is derived from the head and body colours');
+  assert.notEqual(part(f, 'body').edgeColor2, part(f, 'body').edgeColor, 'and the cape is a second, darker tone');
+  assert.equal(part(f, 'owl-eye-left').palette![0], OWL_IRIS_COLOR);
+  for (const n of ['body', 'beak', 'tail', 'foot-left', 'wing-left-dark', 'wing-left-tan', 'wing-left-base', 'ear-tuft-left-1', 'owl-lid-upper-left']) assert.equal(part(w, n).color, wiltColor(part(f, n).color), n);
+  for (const k of [0, 1, 2, 4]) assert.equal(part(w, 'owl-eye-left').palette![k], wiltColor(part(f, 'owl-eye-left').palette![k]!), `eye slot ${k}`);
+  assert.equal(part(w, 'body').edgeColor, wiltColor(part(f, 'body').edgeColor!), 'the face tone follows the wilt rule');
+  assert.equal(part(w, 'body').edgeColor2, wiltColor(part(f, 'body').edgeColor2!), 'and so does the cape');
   const demo = ['#a4693f', '#5a3a2c', '#d29a5e', '#e2c396', '#ecd3a8', '#5b4033', '#ee7d1a', '#6d655c'];
   for (const p of [...f, ...w]) assert.ok(!demo.includes(p.color), `${p.name} ${p.color}`);
 });
@@ -153,35 +167,40 @@ function ownShape(m: CreatureModel, wilted: boolean): OwlShape {
   return { s: OWL_SCALE, my: Y * (wilted ? 0.95 : 1), fullness: 1 + 0.5 * (m.bulk * X - 1), mx: wilted ? 1.02 : 1, lean: (m.postureTiltDeg * Math.PI) / 180 };
 }
 
-test('owl wilt: belly 1.02 wide and 0.95 high, head keeps its shape, lids cover the species share, eyes are squashed', () => {
+test('owl wilt: belly 1.02 wide and 0.95 high, framing unchanged, the upper lid rests over the species share, the gaze turns up, the highlight sits low', () => {
   const m = neutralOwl();
   const f = buildScene(m, 'fresh');
   const w = buildScene(m, 'stale');
   near(part(w.parts, 'body').scale[0] / part(f.parts, 'body').scale[0], 1.02, 4e-3);
   near(owlMapY(ownShape(m, true), 1.0) / owlMapY(ownShape(m, false), 1.0), 0.95, 1e-9);
   assert.equal(f.framing.height, w.framing.height);
-  assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
   for (const nm of ['left', 'right']) {
-    const eyeF = part(f.parts, `eye-iris-${nm}`);
-    const eyeW = part(w.parts, `eye-iris-${nm}`);
-    near(eyeW.params.ry! / eyeW.params.rx!, 0.7, 1e-9);
-    assert.equal(eyeF.params.ry, eyeF.params.rx);
-    // lid lower edge: share of the squashed eye height below its top
-    const lid = part(w.parts, `lid-${nm}`);
-    // The lid IS the squashed eye outline cut at its lower edge (a clipped ellipse centred on the eye): its closure is the cut share of that outline.
-    const eyeCy = lid.params.cy! - lid.params.clipDy!;
-    near(eyeCy, eyeW.params.cy!, 1e-9, 'the lid outline is centred on the eye');
-    const lowEdge = lid.params.cy! + lid.params.clipLow!;
-    near((eyeCy + lid.params.clipRy! - lowEdge) / (2 * lid.params.clipRy!), WILT_LID_CLOSE.owl, 1e-9, 'lid closure');
-    assert.ok(lid.params.clipRx! >= eyeW.params.rx! && lid.params.clipRx! <= eyeW.params.rx! * 1.1, 'the lid width follows the eye outline');
-    assert.ok(lid.params.clipRy! >= eyeW.params.ry! && lid.params.clipRy! <= eyeW.params.ry! * 1.1, 'the lid height follows the squashed eye outline');
-    assert.equal(lid.params.faceFollow, 1, 'the lid lies on the face plane');
-    assert.ok(part(w.parts, `eye-pupil-${nm}`).params.shiftY! > 0, 'gaze moves up');
-    assert.equal(part(f.parts, `eye-pupil-${nm}`).params.shiftY, 0);
+    const up = (h: typeof f, k: string): number => part(h.parts, `owl-lid-upper-${nm}`).params[k]!;
+    near(up(f, 'rest'), 0.1, 1e-12, 'fresh: a sliver of lid over the iris top');
+    near(up(w, 'rest'), WILT_LID_CLOSE.owl, 1e-12, 'wilted: the species lid closure');
+    assert.equal(part(f.parts, `owl-eye-${nm}`).params.gaze, 0);
+    assert.ok(part(w.parts, `owl-eye-${nm}`).params.gaze! > 0.04 && part(w.parts, `owl-eye-${nm}`).params.gaze! < 0.11, 'gaze up by 3 to 6 degrees');
+    assert.equal(part(w.parts, `owl-eye-${nm}`).params.hlLow, 1);
+    // the lid edge: the wilted upper lid edge is lower than the fresh one at the middle of the eye, by the species share of the eye height
+    const lf = new OwlLid(owlLidSpecOf(part(f.parts, `owl-lid-upper-${nm}`).params));
+    const lw = new OwlLid(owlLidSpecOf(part(w.parts, `owl-lid-upper-${nm}`).params));
+    const ia = OWL_EYE.ia;
+    near(lw.edge(0, 0), ia * (1 - 2 * WILT_LID_CLOSE.owl), 1e-12);
+    assert.ok(lw.edge(0, 0) < lf.edge(0, 0));
+    // the pupil of the wilted eye is turned up
+    const yOf = (ev: OwlEyeball, k: number): number => {
+      let sy = 0;
+      let n = 0;
+      for (let v = 0; v < ev.vertexCount; v++) if (ev.slot[v] === k) {
+        sy += ev.positions[v * 3 + 1]!;
+        n++;
+      }
+      return sy / n;
+    };
+    assert.ok(yOf(new OwlEyeball(owlEyeSpecOf(part(w.parts, `owl-eye-${nm}`).params)), 1) > yOf(new OwlEyeball(owlEyeSpecOf(part(f.parts, `owl-eye-${nm}`).params)), 1), 'pupil higher when wilted');
   }
 });
 
-// ---- mesh: shape, closure, tessellation ----
 const edges = (idx: ArrayLike<number>): Map<string, number> => {
   const e = new Map<string, number>();
   for (let t = 0; t < idx.length; t += 3) for (const [a, b] of [[idx[t]!, idx[t + 1]!], [idx[t + 1]!, idx[t + 2]!], [idx[t + 2]!, idx[t]!]] as const) {
@@ -217,14 +236,14 @@ test('owl surface is a closed, consistently oriented, outward-facing mesh in res
   }
 });
 
-// Radial deviation of a point from the analytic section (ellipse x lobes x sockets) at its own height, for the neutral shape at scale 1.
+// Radial deviation of a point from the analytic section (ellipse x face discs x sockets) at its own height, for the neutral shape at scale 1.
 function radialError(x: number, y: number, z: number): number {
   const dz = owlChestZ(y);
   const rx = owlNeutralHalf(y)[0];
   const rz = owlNeutralHalf(y)[1];
-  const psi = Math.atan2(z - dz, x);
+  const psi = Math.atan2((z - dz) / rz, x / rx); // the ring angle is the parameter of the ellipse (x = a cos, z = b sin), not the polar angle
   const sec = owlSection(y, psi, rx, rz);
-  const R = sec.scale / Math.sqrt((Math.cos(psi) / rx) ** 2 + (Math.sin(psi) / rz) ** 2);
+  const R = sec.scale * Math.hypot(rx * Math.cos(psi), rz * Math.sin(psi));
   return Math.abs(Math.hypot(x, z - dz) - R);
 }
 const restError = (rings: number, sides: number): { max: number; vertices: number; triangles: number } => {
@@ -244,14 +263,14 @@ const restError = (rings: number, sides: number): { max: number; vertices: numbe
   return { max: max / OWL_TUFT_TIP_TOP, vertices: s.vertexCount, triangles: s.triangleCount };
 };
 
-test('owl tessellation: 48 rings x 48 sides = 2210 vertices, 4416 triangles; rest error to the analytic sections (wing masses, thighs, sockets) within 0.3% of the height; a coarse mesh fails', () => {
-  assert.deepEqual(OWL_TESSELLATION, { rings: 48, sides: 48 });
+test('owl tessellation: 76 rings x 128 sides = 9474 vertices, 18944 triangles; rest error to the analytic sections (face discs, sockets) within 0.3% of the height; a coarse mesh fails', () => {
+  assert.deepEqual(OWL_TESSELLATION, { rings: 76, sides: 128 });
   const r = restError(OWL_TESSELLATION.rings, OWL_TESSELLATION.sides);
-  assert.equal(r.vertices, 2210);
-  assert.equal(r.triangles, 4416);
+  assert.equal(r.vertices, 9474);
+  assert.equal(r.triangles, 18944);
   console.log(`# tessellation rest error ${(r.max * 100).toFixed(3)}% of the height`);
   assert.ok(r.max <= 0.003, `max error ${(r.max * 100).toFixed(3)}% of the height`);
-  assert.ok(restError(16, 20).max > 0.003, 'a coarse mesh misses the budget');
+  assert.ok(restError(24, 32).max > 0.003, 'a coarse mesh misses the budget');
 });
 
 test('owl surface buffers are allocated once and rewritten in place; poses move the mesh; reset returns to rest exactly', () => {
@@ -280,7 +299,7 @@ test('owl surface follows the dense reference in weather extremes, lean, droop a
       dense.update(th, ro);
       // every coarse vertex lies on a dense ring: compare with the nearest dense vertex of the same ring index set via distance to the dense point cloud
       let worst = 0;
-      for (let v = 0; v < coarse.vertexCount; v += 3) {
+      for (let v = 0; v < coarse.vertexCount; v += 17) {
         let best = Infinity;
         for (let d = 0; d < dense.vertexCount; d++) {
           const dist = Math.hypot(coarse.positions[v * 3]! - dense.positions[d * 3]!, coarse.positions[v * 3 + 1]! - dense.positions[d * 3 + 1]!, coarse.positions[v * 3 + 2]! - dense.positions[d * 3 + 2]!);
@@ -288,33 +307,9 @@ test('owl surface follows the dense reference in weather extremes, lean, droop a
         }
         worst = Math.max(worst, best);
       }
-      assert.ok(worst / (OWL_SCALE * OWL_TUFT_TIP_TOP) < 0.006, `vertex to dense cloud ${(worst * 100).toFixed(3)}`);
+      // 0.006 of the height for the mesh plus the half spacing of the reference cloud itself (200 x 240 vertices: about 0.0015 of the height)
+      assert.ok(worst / (OWL_SCALE * OWL_TUFT_TIP_TOP) < 0.0075, `vertex to dense cloud ${((worst * 100) / (OWL_SCALE * OWL_TUFT_TIP_TOP)).toFixed(3)}% of the height`);
     }
-  }
-});
-
-test('owl decals sit on the surface (lift above the body), are finite and wound outward; face discs follow the head tilt, eye layers stay rigid', () => {
-  const s = buildScene(owl(), 'fresh');
-  const sh = owlShapeOf(part(s.parts, 'body').params);
-  for (const p of s.parts.filter((q) => q.kind === 'decal')) {
-    const d = new OwlDecal(sh, owlDecalSpecOf(p.params));
-    const c = d.centre;
-    near(c[0], p.position[0], 1e-3);
-    let bad = 0;
-    for (let t = 0; t < d.indices.length; t += 3) {
-      const [a, b, cc] = [d.indices[t]!, d.indices[t + 1]!, d.indices[t + 2]!];
-      const P = d.positions;
-      const u = [0, 1, 2].map((i) => P[b * 3 + i]! - P[a * 3 + i]!);
-      const v = [0, 1, 2].map((i) => P[cc * 3 + i]! - P[a * 3 + i]!);
-      const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-      const vn = [0, 1, 2].map((i) => d.normals[a * 3 + i]! + d.normals[b * 3 + i]! + d.normals[cc * 3 + i]!);
-      if (n[0]! * vn[0]! + n[1]! * vn[1]! + n[2]! * vn[2]! < 0) bad++;
-    }
-    assert.equal(bad, 0, p.name);
-    const before = Array.from(d.positions);
-    d.update(0.2);
-    const moved = d.positions.some((v, k) => Math.abs(v - before[k]!) > 1e-6);
-    assert.equal(moved, p.params.skin === 1, `${p.name} skin`);
   }
 });
 

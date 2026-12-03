@@ -138,7 +138,7 @@ test('L69 species exception: Corvus keeps a dark blue-grey head and wings while 
 
 test('L69 species exceptions: owl iris, monarch pattern, koala nose and octopus suckers do not follow the new rules', () => {
   const owl = generateCreature(slices(0, 18, species('Bubo bubo', 2497553, 'Aves', 'Strigidae', 'Bubo')), tokyo);
-  assert.equal(buildScene(owl, 'fresh').parts.find((p) => p.name === 'eye-iris-left')?.color, '#e8890c');
+  assert.equal(buildScene(owl, 'fresh').parts.find((p) => p.name === 'owl-eye-left')?.palette?.[0], '#e8890c'); // the iris is a vertex-colour slot of the eyeball
   const bfly = generateCreature(slices(0, 18, species('Danaus plexippus', 1, 'Insecta', 'Nymphalidae', 'Danaus')), tokyo);
   assert.ok(buildScene(bfly, 'fresh').parts.some((p) => p.color === '#e8731a'));
   const koala = generateCreature(slices(0, 18, species('Phascolarctos cinereus', 2, 'Mammalia', 'Phascolarctidae', 'Phascolarctos')), tokyo);
