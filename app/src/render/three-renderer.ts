@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -189,6 +190,15 @@ function geometryFor(part: ScenePart): BufferGeometry {
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
+    case 'mesh': {
+      // The raven: a ready triangle mesh from the description.
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(Float32Array.from(part.mesh!.positions), 3));
+      g.setAttribute('normal', new BufferAttribute(Float32Array.from(part.mesh!.normals), 3));
+      g.setIndex(new BufferAttribute(Uint16Array.from(part.mesh!.indices), 1));
+      g.computeBoundingSphere();
+      return g;
+    }
   }
 }
 
