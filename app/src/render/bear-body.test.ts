@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BEAR_EYE, BEAR_EYE_AXIS, BEAR_NOSE, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_BROW, BEAR_EYE, BEAR_EYE_AXIS, BEAR_EYE_LAYERS, BEAR_GAZE, bearBrow, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 import { bearBaked, bearLandmarksRaw } from './bear-mesh.ts';
 import { BEAR_MESH_B64 } from './bear-mesh-data.ts';
 import { BAKE_QUANT, EYE_AXIS, bake, bakedModule, encodeBaked, eyeAxis } from '../../../scripts/bear-bake.ts';
@@ -128,7 +128,7 @@ test('bear baked mesh integrity: one closed manifold sphere-like surface with no
   }
   assert.equal(bad, 0, 'no triangle disagrees with its vertex normals');
   for (let v = 0; v < b.vertexCount; v++) assert.ok(Math.abs(Math.hypot(b.normals[3 * v]!, b.normals[3 * v + 1]!, b.normals[3 * v + 2]!) - 1) < 0.02, `normal ${v}`);
-  for (const w of [b.ear, b.inner, b.muzzle, b.brow]) assert.ok(w.every((x) => x >= 0 && x <= 1));
+  for (const w of [b.ear, b.inner, b.muzzle]) assert.ok(w.every((x) => x >= 0 && x <= 1));
 });
 
 test('bear payload: at most 6000 vertices, a payload of at most 50 KB (the data file at most 70 KB), and the data file is exactly what the recipe bakes', () => {
@@ -472,35 +472,38 @@ test('bear paws and feet read as parts: the paw stands off the belly beside it w
   assert.ok(w >= 0.15 && d >= 0.22, `a sole is ${w.toFixed(3)} wide and ${d.toFixed(3)} long`);
 });
 
-test('bear face marks: short soft brows on the forehead above each eye, a thin light rim round each eye, a broad nose on the wider mouth area', () => {
+test('bear eyes and brows: a small white crescent on the outer side of each eye only (the eyes look in), an iris apart from its pupil, short brows laid along the forehead with thin round ends, sunk into the skin', () => {
+  // the eye in its own frame, seen from the front (eye radii): the ball is the unit disc, the iris a disc moved toward the nose
+  const iris = BEAR_EYE_LAYERS.find((l) => l[0] === 'eye-iris')!;
+  const pupil = BEAR_EYE_LAYERS.find((l) => l[0] === 'eye-pupil')!;
+  const [ri, g] = [iris[1], BEAR_GAZE];
+  const outer = 1 - (ri - g); // the white on the outer side, from the iris edge to the ball edge
+  const inner = 1 - (ri + g); // and on the nose side
+  assert.ok(outer >= 0.2 && outer <= 0.3, `the white crescent on the outer side is ${outer.toFixed(3)} eye radii wide`);
+  assert.ok(inner <= 0.03, `on the nose side only ${inner.toFixed(3)} eye radii of white show`);
+  assert.ok(pupil[1] / ri > 0.55 && pupil[1] / ri < 0.75, 'the pupil sits inside the iris with a ring of iris round it');
+  // the white stays inside the bowl: the ball's front is behind the iris's, and only just in front of the skin level (no white standing out of the face)
+  const ball = BEAR_EYE_LAYERS.find((l) => l[0] === 'eye')!;
+  assert.ok(ball[3] + ball[2] <= 0.06 && ball[3] + ball[2] < iris[3] + iris[2], 'the ball front is at most 0.06 eye radii in front of the skin level');
+  // no light rim is painted on the skin round the eye any more (the muzzle patch keeps away from the eyes)
   const b = bearBaked();
   const P = (i: number): V3 => [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
   const eye = bearLandmark(NEUTRAL, 'eye').p;
-  const fr = bearEyeFrame({ ...NEUTRAL, s: 1 }, 1);
-  for (const side of [-1, 1]) {
-    // the brows: only on the face, above the eye, short (not a band across the forehead)
-    const brow = Array.from({ length: b.vertexCount }, (_, i) => i).filter((i) => b.brow[i]! > 0.5 && Math.sign(P(i)[0]) === side);
-    assert.ok(brow.length >= 8, `brow vertices ${brow.length}`);
-    for (const i of brow) {
-      const [x, y, z] = P(i);
-      assert.ok(Math.abs(x) > 0.07 && Math.abs(x) < 0.17 && y > eye[1] + 0.06 && y < eye[1] + 0.12 && z > 0.15, `a brow vertex at ${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)}`);
-    }
-    // the rim: light all round the eye, just outside the bowl
-    const sectors = new Set<number>();
-    for (let i = 0; i < b.vertexCount; i++) {
-      if (b.muzzle[i]! < 0.5) continue;
-      const d: V3 = [Math.abs(P(i)[0]) - fr.p[0], P(i)[1] - fr.p[1], P(i)[2] - fr.p[2]];
-      const along = d[0] * fr.n[0] + d[1] * fr.n[1] + d[2] * fr.n[2];
-      const u = d[0] * fr.right[0] + d[1] * fr.right[1] + d[2] * fr.right[2];
-      const v = d[0] * fr.up[0] + d[1] * fr.up[1] + d[2] * fr.up[2];
-      const rho = Math.hypot(u, v);
-      if (Math.abs(along) < 0.04 && rho > 0.055 && rho < 0.08) sectors.add(Math.floor(((Math.atan2(v, u) + Math.PI) / (2 * Math.PI)) * 12) % 12);
-    }
-    assert.ok(sectors.size >= 10, `the light rim reaches ${sectors.size} of 12 sectors round the eye`);
+  for (let i = 0; i < b.vertexCount; i++) {
+    const d = Math.hypot(Math.abs(P(i)[0]) - eye[0], P(i)[1] - eye[1], P(i)[2] - eye[2]);
+    if (d < 0.055 && P(i)[1] > eye[1] - 0.02) assert.ok(b.muzzle[i]! < 0.25, `a light patch at the eye (${d.toFixed(3)} from it)`);
   }
-  // the nose: about 0.16 of the width, inside the mouth area
-  const W = 2 * Math.max(...Array.from({ length: b.vertexCount }, (_, i) => Math.abs(P(i)[0])));
-  const m = bearMetrics();
-  const nose = 2 * BEAR_NOSE.r[0];
-  assert.ok(nose / W > 0.14 && nose / W < 0.18 && nose / W < 0.5 * m.muzzleWidth!, `the nose is ${(nose / W).toFixed(3)} of the width`);
+  // the brows: short arcs above and a little outside each eye, laid along the forehead: every point on the skin, the tube's axis sunk under it, the ends thin
+  for (const side of [-1, 1]) {
+    const br = bearBrow(NEUTRAL, side);
+    const len = br.slice(1).reduce((a, q, i) => a + Math.hypot(q.p[0] - br[i]!.p[0], q.p[1] - br[i]!.p[1], q.p[2] - br[i]!.p[2]), 0);
+    assert.ok(len > 0.06 && len < 0.11, `a brow is ${len.toFixed(3)} long`);
+    const mid = br[Math.floor(br.length / 2)]!;
+    assert.ok(mid.p[1] > eye[1] + 0.07 && mid.p[1] < eye[1] + 0.12 && Math.abs(mid.p[0]) > eye[0], 'above the eye and a little outside it');
+    assert.ok(mid.p[1] > br[0]!.p[1] && mid.p[1] > br[br.length - 1]!.p[1], 'an arc: its middle is higher than its ends');
+    for (const q of br) assert.ok(q.n[2] > 0.3, 'on the front of the head');
+  }
+  assert.ok(BEAR_BROW.sink >= 0.3 && BEAR_BROW.sink <= 0.6, 'the tube axis is under the skin: a shallow ridge, not a piece laid on top');
+  const ends = [BEAR_BROW.profile[0]![1], BEAR_BROW.profile[BEAR_BROW.profile.length - 1]![1]];
+  assert.ok(ends.every((k) => k <= 0.4) && BEAR_BROW.radius < 0.012, 'thin, with thin round ends');
 });

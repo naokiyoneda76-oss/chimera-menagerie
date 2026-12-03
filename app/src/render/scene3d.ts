@@ -2,7 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
-import { BEAR_EYE, BEAR_EYE_LAYERS, BEAR_FOOTPRINT, BEAR_GAZE, bearHighlight, BEAR_NOSE, BEAR_SMILE, bearEyeFrame, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_BROW, BEAR_EYE, BEAR_EYE_LAYERS, BEAR_FOOTPRINT, bearBrow, BEAR_GAZE, bearHighlight, BEAR_NOSE, BEAR_SMILE, bearEyeFrame, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1432,8 +1432,7 @@ export function isBear(model: CreatureModel): boolean {
   return model.headFamily === 'Mammalia' && model.genus === 'Ursus';
 }
 
-const BEAR_IRIS_TO_PUPIL = 0.5; // the bear's iris: half way from the ear's deep shade to the pupil colour
-const BEAR_BALL_TO_PUPIL = 0.45; // the bear's eyeball: a deeper tone of the iris, so the rim around the iris is dark, not white
+const BEAR_IRIS_TO_PUPIL = 0.4; // the bear's iris: a deep shade of the fur colour pulled toward the pupil colour (brown eyes on brown fur), lighter than the pupil
 const hexNumber = (hex: string): number => parseInt(hex.slice(1, 7), 16);
 
 // Shape of the bear for a model, by the same weather path as the old bear (3f3a571: the body is scaled by (sx, sy, sx) with sx = bulk x POSTURE_X and
@@ -1465,8 +1464,7 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     params: {
       ...bearShapeParams(sh),
       headRgb: hexNumber(col(head.primary)), earRgb: hexNumber(col(head.secondary)), innerRgb: hexNumber(col(lightPartTone(head.secondary))),
-      muzzleRgb: hexNumber(col(lightPartTone(head.primary))), // the muzzle and the thin rim round each eye
-      browRgb: hexNumber(col(headShade(head.primary))), // the brows: a deeper shade of the head colour
+      muzzleRgb: hexNumber(col(lightPartTone(head.primary))),
     },
   });
 
@@ -1483,17 +1481,25 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     points: smile, radiusProfile: BEAR_SMILE.profile.map(([t, k]) => ({ t, radius: r4(BEAR_SMILE.radius * s * k) })), ...head3, // thin, fading out at both ends
   });
 
+  // Brows: a thin tube along each baked arc on the forehead, sunk into the skin so only a shallow ridge shows, thinning to round ends, in the nose's colour.
+  for (const side of [-1, 1]) {
+    const pts = bearBrow(sh, side).map((q) => toHead(along(q, -BEAR_BROW.sink * BEAR_BROW.radius)));
+    add({
+      kind: 'tube', name: side < 0 ? 'brow-left' : 'brow-right', position: Z0, scale: v3(1, 1, 1), rotation: Z0, color: col(bearNoseShade(head.primary)),
+      params: { radius: r4(BEAR_BROW.radius * s) }, points: pts, radiusProfile: BEAR_BROW.profile.map(([t, k]) => ({ t, radius: r4(BEAR_BROW.radius * s * k) })), ...head3,
+    });
+  }
+
   // Eyes (a deep ball, a dark iris and pupil, a highlight), seated in their bowls in the surface and facing forward with a slight outward turn. Wilted: the eye is
   // squashed (WILT_EYE_SCALE_Y) and the iris and pupil move up on the eyeball (applyWiltEyes). The upper lid is not a part: it is a fold of the surface itself
   // (BearSurface.setLids, built on the same eye frame), so it has no outline of its own, and the blink and the Wilted closure are the same mechanism. Every
   // eye layer shares one centre line, so the part blink is a squash about it.
   const R = BEAR_EYE.r;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
-  // a calm, deep iris of the ear's hue pulled toward the pupil (not a saturated bead), on a ball of a still deeper tone of it (no cream ring around the iris);
-  // the white highlight keeps the eye alive
-  const irisHex = mixHex(headShade(head.secondary), EYE_COLOR, BEAR_IRIS_TO_PUPIL);
-  const iris = col(irisHex);
-  const ball = col(mixHex(irisHex, EYE_COLOR, BEAR_BALL_TO_PUPIL));
+  // the iris: a deep brown-like shade of the fur, distinct from the near-black pupil; the iris sits toward the nose (BEAR_GAZE), so the cream ball shows only
+  // as a small crescent on the outer side, inside the bowl; the white highlight keeps the eye alive
+  const iris = col(mixHex(headShade(head.primary), EYE_COLOR, BEAR_IRIS_TO_PUPIL));
+  const ball = col(EYE_BALL_COLOR); // the white of the eye: only a small crescent of it shows, on the outer side
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const fr = bearEyeFrame(sh, side);

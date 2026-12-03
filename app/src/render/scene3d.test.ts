@@ -554,9 +554,11 @@ test('bear: one surface part for head, body, arms, feet and ears (no head ellips
   const b = part(s.parts, 'body');
   assert.equal(b.kind, 'surface');
   assert.ok(!s.parts.some((p) => p.name === 'head' || p.name === 'neck' || p.kind === 'cone' || p.name.startsWith('leg-') || p.name.startsWith('foot-') || p.name.startsWith('ear') || p.name === 'tail'));
-  assert.ok(!s.parts.some((p) => p.name.startsWith('socket') || p.name.startsWith('brow') || p.name.startsWith('cheek') || p.name.startsWith('mouth')));
+  assert.ok(!s.parts.some((p) => p.name.startsWith('socket') || p.name.startsWith('cheek') || p.name.startsWith('mouth')));
+  // the brows are the only marks laid along the face: two thin tubes on the forehead (their axis under the skin, bear-body.test.ts)
+  assert.deepEqual(s.parts.filter((p) => p.name.startsWith('brow')).map((p) => [p.name, p.kind]), [['brow-left', 'tube'], ['brow-right', 'tube']]);
   for (const k of ['headRgb', 'earRgb', 'innerRgb', 'muzzleRgb', 's', 'fullness', 'lean']) assert.ok(typeof b.params[k] === 'number', k);
-  assert.ok(s.parts.filter((p) => p.kind !== 'ring').length <= 11, `${s.parts.length} parts`);
+  assert.ok(s.parts.filter((p) => p.kind !== 'ring').length <= 13, `${s.parts.length} parts`);
 });
 
 test('bear: palette is the app weather palette: body, head, ear, inner ear and muzzle colours from the existing derivations, wilted through wiltColor', () => {

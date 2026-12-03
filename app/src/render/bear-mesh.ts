@@ -10,8 +10,7 @@ export interface BearBaked {
   indices: Uint16Array; // triangles, outward winding
   ear: Float32Array; // colour regions, 0 to 1 per vertex: the ear, the dish of the inner ear and the muzzle
   inner: Float32Array;
-  muzzle: Float32Array; // the light patch: the muzzle and a thin rim round each eye
-  brow: Float32Array; // the brows
+  muzzle: Float32Array;
   vertexCount: number;
   triangleCount: number;
 }
@@ -85,7 +84,7 @@ export function bearBaked(): BearBaked {
     normals[i * 3 + 1] = y / l;
     normals[i * 3 + 2] = z / l;
   }
-  const regions = [new Float32Array(nv), new Float32Array(nv), new Float32Array(nv), new Float32Array(nv)];
+  const regions = [new Float32Array(nv), new Float32Array(nv), new Float32Array(nv)];
   for (let c = 0; c < regions.length; c++) {
     const n = next();
     let idx = 0;
@@ -95,7 +94,7 @@ export function bearBaked(): BearBaked {
       regions[c]![idx] = g % 2 === 1 ? 1 : bin.charCodeAt(at++) / 255;
     }
   }
-  BAKED = { positions, normals, indices, ear: regions[0]!, inner: regions[1]!, muzzle: regions[2]!, brow: regions[3]!, vertexCount: nv, triangleCount: nt };
+  BAKED = { positions, normals, indices, ear: regions[0]!, inner: regions[1]!, muzzle: regions[2]!, vertexCount: nv, triangleCount: nt };
   return BAKED;
 }
 
