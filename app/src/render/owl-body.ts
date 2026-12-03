@@ -847,22 +847,30 @@ export class OwlWing {
     this.update(0);
   }
 
-  // theta: head angle (forward droop). Rewrites positions and normals in place.
-  update(theta: number): void {
+  // theta: head angle (forward droop); roll: the head tilt amplitude (about z, full weight), applied with the same per-ring weight and centre as the body surface, so the
+  // feathers high on the back stay on the surface while the head tilts. Rewrites positions and normals in place.
+  update(theta: number, roll = 0): void {
     const sp = this.spine;
     sp.integrate(theta);
     const C = this.spec.cols;
     const R = this.spec.rows;
     const P = this.positions;
+    const rc = sp.rollCentre();
     for (let r = 0; r < R; r++) {
       const f = sp.frame(this.rowIndex[r]!, theta);
+      const a = roll * sp.rw[this.rowIndex[r]!]!;
       for (let c = 0; c < C; c++) {
         const v = r * C + c;
         const x = this.ox[v]!;
         const z = this.oz[v]!;
-        P[v * 3] = (f.centre[0] + f.x[0] * x + f.z[0] * z) / this.k;
-        P[v * 3 + 1] = (f.centre[1] + f.x[1] * x + f.z[1] * z) / this.k;
-        P[v * 3 + 2] = (f.centre[2] + f.x[2] * x + f.z[2] * z) / this.k;
+        const px = f.centre[0] + f.x[0] * x + f.z[0] * z;
+        const py = f.centre[1] + f.x[1] * x + f.z[1] * z;
+        const pz = f.centre[2] + f.x[2] * x + f.z[2] * z;
+        if (a === 0) {
+          P[v * 3] = px / this.k;
+          P[v * 3 + 1] = py / this.k;
+          P[v * 3 + 2] = pz / this.k;
+        } else rollAbout(P, v * 3, px, py, pz, rc, a, this.k);
       }
     }
     // Area-weighted face normals (robust at the two collapsed end rows).
@@ -1090,17 +1098,45 @@ export class OwlFoot {
   }
 }
 
-// ---- folded-wing feathers (feather round 2) ----
+// ---- folded-wing feathers (feather rounds 2 and 3) ----
 // Each wing is ONE continuous folded volume (group 2, the deep tone) that grows out of the body at the shoulder, with its root sunk into the trunk, and runs along the flank
 // toward the back and the tail, thinning to a point. A few shallow tiers of feathers lie ON that volume, each tier starting on the surface of the layer below it (OwlLoftSpec
 // `under`): two rows of short rounded coverts at the shoulder (tan over dark), the secondaries (tan) and the long pointed primaries (dark) whose tips point down and back
 // to the tail. Nothing floats: every edge lies on the layer under it plus the small `lift`, so there are no gaps under a feather, no crossing surfaces and no coplanar faces.
-// Two shallow rows of rounded feathers (the cape) run over the upper back from the head to the shoulders. `group` selects the tone (0 dark, 1 tan, 2 deep) so each group is
+// Two shallow rows of rounded feathers (the cape) curve over the upper back from the root of the neck down to the shoulders and lie over the wing roots (R3). `group` selects the tone (0 dark, 1 tan, 2 deep) so each group is
 // one mesh with one colour. `spread` (0 or 1) lifts the feathers a little for a storm (the limb type `wings` or `sails`) and flares the tips; the layout does not change.
-const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, top: 1.46, bottom: 0.34, rows: 34, cols: 17, half: 0.58, axis0: 0.55, axis1: -1.0, thick: 0.15, sink: 0.04, lift: 0, round: 0.8, lens: 0, edgePow: 1.25, rootLen: 0.32, thickPow: 0.7, reach: 0, reachPow: 2 };
-export function owlFeatherLayouts(spread: number, side = 1): { group: number; spec: OwlLoftSpec }[] {
-  const out: { group: number; spec: OwlLoftSpec }[] = [];
-  const base = { ...OWL_WING, rows: 30, cols: 21, sink: 0, thick: 0.026, edgePow: 1.3, thickPow: 0.8, rootLen: 0.2, lift: 0.007 + spread * 0.02, round: 0.8 };
+// R3: the wing volume starts higher, at the shoulder (top 1.62, about 0.62 of the height; R2 1.46), its front edge a little further back (axis 0.4; R2 0.55) so it still
+// shows at the sides in the front view, and runs as one slender surface down and back toward the tail (bottom 0.3, axis -0.95, staying off the centre of the lower back);
+// it is thinner (0.1; R2 0.15) and tapers more (round 1.0; R2 0.8).
+const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, top: 1.62, bottom: 0.3, rows: 36, cols: 17, half: 0.55, axis0: 0.4, axis1: -0.95, thick: 0.1, sink: 0.04, lift: 0, round: 1.0, lens: 0, edgePow: 1.25, rootLen: 0.35, thickPow: 0.7, reach: 0, reachPow: 2 };
+// The back cape (R3): two rows of rounded feathers laid out once in the right side's coordinates (psi as seen from +x). Feather k sits at the angle back + 0.33 k from the centre
+// line of the back; both rows drop toward the sides by 0.031 k^2 (the outermost lower feather, k = 3, 0.28 lower than the centre: about 11% of the height) so the cape is a
+// mantle that curves down from the nape to the shoulders and the wing roots, not a level band. The upper row (tan) is offset by half a feather and starts 0.22 higher than
+// R2 (centre top 2.24, about 0.85 of the height: the root of the neck); the rows overlap by 0.18. Toward the bottom each feather turns 20% further out (axis1 = 1.2 x axis0
+// from the centre line), so the outer ones point down and out toward the wing. owner: the side that builds it (the right side builds the centre feather).
+export const OWL_CAPE_DROOP = 0.031;
+export function owlCapeLayout(base: Partial<OwlLoftSpec> = {}): { owner: number; group: number; spec: OwlLoftSpec }[] {
+  const back = -Math.PI / 2;
+  const cape: { owner: number; group: number; spec: OwlLoftSpec }[] = [];
+  const row = (group: number, ks: number[], top: number, len: number, half: number): void => {
+    for (const k of ks) {
+      const dy = OWL_CAPE_DROOP * k * k;
+      const m: OwlLoftSpec = { ...OWL_WING, ...base, under: cape.map((c) => c.spec), half, lens: 4, round: 0.95, rows: 28, top: top - dy, bottom: top - dy - len, axis0: back + 0.33 * k, axis1: back + 0.33 * k * 1.2 } as OwlLoftSpec;
+      cape.push({ owner: k >= 0 ? 1 : -1, group, spec: m });
+    }
+  };
+  row(0, [0, 1, -1, 2, -2, 3, -3], 2.02, 0.42, 0.2); // lower row (dark), centre first then outward
+  row(1, [0.5, -0.5, 1.5, -1.5, 2.5, -2.5], 2.24, 0.4, 0.19); // upper row (tan) over it, offset by half a feather
+  return cape;
+}
+
+// Folded wing and back cape of one side (side-local angles: 0 = this side, negative = toward the back). Stacking order, bottom to top: the wing volume, the primaries, the
+// secondaries, the lower and the upper coverts, then the cape over the wing roots. Every feather lists all the layers listed before it as `under` and starts its edge on
+// them, so no two feathers cross and none floats. cape: true marks the back cape.
+export function owlFeatherLayouts(spread: number, side = 1): { group: number; spec: OwlLoftSpec; cape?: boolean }[] {
+  const out: { group: number; spec: OwlLoftSpec; cape?: boolean }[] = [];
+  // R3: thinner feathers (0.018; R2 0.026) so the tiers read as shallow overlaps, not stuck-on leaves or pebbles in the side view
+  const base = { ...OWL_WING, rows: 30, cols: 21, sink: 0, thick: 0.018, edgePow: 1.3, thickPow: 0.8, rootLen: 0.2, lift: 0.007 + spread * 0.02, round: 0.8 };
   const stack: OwlLoftSpec[] = [OWL_VOLUME];
   const tier = (group: number, specs: Partial<OwlLoftSpec>[]): void => {
     // each feather lies over the tiers below it and over the feather before it in its own tier (so neighbours that touch overlap like shingles, never cross)
@@ -1111,36 +1147,30 @@ export function owlFeatherLayouts(spread: number, side = 1): { group: number; sp
     }
   };
   out.push({ group: 2, spec: OWL_VOLUME });
-  // primaries: long, pointed, fanned down and back (dark)
-  const pa0 = [0.2, 0.02, -0.16, -0.34];
-  const pa1 = [-0.56, -0.8, -1.05, -1.3];
-  const pb = [0.52, 0.42, 0.33, 0.26];
-  tier(0, pa0.map((a0, i) => ({ top: 1.0, bottom: pb[i]!, half: 0.15, axis0: a0, axis1: pa1[i]!, lens: 4, round: 0.7, rows: 34, reach: spread * 0.14, reachPow: 2.2 })));
-  // secondaries: shorter, pointed less (tan)
-  const sa0 = [0.58, 0.3, 0.02, -0.26];
-  tier(1, sa0.map((a0) => ({ top: 1.22, bottom: 0.7, half: 0.15, axis0: a0, axis1: a0 - 0.34, lens: 4, round: 0.85, rows: 30, reach: spread * 0.1, reachPow: 2.2 })));
-  // coverts: two rows of short rounded feathers at the shoulder, the lower row (dark) first, the upper row (tan) over it
-  const ca0 = [0.62, 0.36, 0.1, -0.16];
-  tier(0, ca0.map((a0) => ({ top: 1.4, bottom: 0.98, half: 0.16, axis0: a0, axis1: a0 - 0.24, lens: 4, round: 0.95, rows: 28 })));
-  const cb0 = [0.5, 0.24, -0.02];
-  tier(1, cb0.map((a0) => ({ top: 1.52, bottom: 1.14, half: 0.16, axis0: a0, axis1: a0 - 0.2, lens: 4, round: 0.95, rows: 28 })));
-  // cape: two shallow rows of rounded feathers across the upper back, from the head down to the shoulders (the lower row dark, the upper row tan lying over it), continuous
-  // across the centre line like the felt reference's back; they end above the wings' roots and leave the lower back plain. The cape crosses the centre line, so it is laid
-  // out ONCE in the right side's coordinates (psi as seen from +x) in one stacking order (the centre first, then outward, lower row before upper row) and each feather is
-  // owned by one side: the right side (+x) emits the feathers at or right of the centre line, the left side emits the others, mirrored (psi -> pi - psi, also for the layers
-  // they lie on). So no feather is built twice and every overlap has one feather on top.
-  const back = -Math.PI / 2;
-  const cape: { owner: number; group: number; spec: OwlLoftSpec }[] = [];
-  const capeRow = (group: number, ks: number[], o: (k: number) => Partial<OwlLoftSpec>): void => {
-    for (const k of ks) {
-      const m: OwlLoftSpec = { ...base, under: cape.map((c) => c.spec), half: 0.2, lens: 4, round: 0.95, rows: 28, ...o(k) };
-      cape.push({ owner: k >= 0 ? 1 : -1, group, spec: m });
-    }
+  // primaries (dark): from the shoulder region (top 1.15; R2 1.0) down and back, 0.05 longer than R2, fanned toward the tail
+  const pa0 = [0.3, 0.12, -0.06, -0.24];
+  const pa1 = [-0.45, -0.65, -0.85, -1.05];
+  const pb = [0.46, 0.36, 0.27, 0.2];
+  tier(0, pa0.map((a0, i) => ({ top: 1.15, bottom: pb[i]!, half: 0.15, axis0: a0, axis1: pa1[i]!, lens: 4, round: 0.7, rows: 36, reach: spread * 0.14, reachPow: 2.2 })));
+  // secondaries (tan): top 1.36 (R2 1.22), pointing down and back
+  const sa0 = [0.56, 0.28, 0.0, -0.28];
+  tier(1, sa0.map((a0) => ({ top: 1.36, bottom: 0.78, half: 0.15, axis0: a0, axis1: a0 - 0.38, lens: 4, round: 0.85, rows: 30, reach: spread * 0.1, reachPow: 2.2 })));
+  // coverts at the shoulder: the lower row (dark) and the upper row (tan) over it, each 0.12 to 0.14 higher than R2 and turned a little further back
+  const ca0 = [0.55, 0.3, 0.05, -0.2];
+  tier(0, ca0.map((a0) => ({ top: 1.52, bottom: 1.12, half: 0.16, axis0: a0, axis1: a0 - 0.26, lens: 4, round: 0.95, rows: 28 })));
+  const cb0 = [0.45, 0.2, -0.05];
+  tier(1, cb0.map((a0) => ({ top: 1.66, bottom: 1.3, half: 0.16, axis0: a0, axis1: a0 - 0.22, lens: 4, round: 0.95, rows: 28 })));
+  // the cape: built once (see owlCapeLayout); this side emits the feathers it owns, mirrored for the left side (psi -> pi - psi), each lying over this side's wing stack and
+  // over the cape feathers listed before it
+  const memo = new Map<OwlLoftSpec, OwlLoftSpec>();
+  const local = (sp: OwlLoftSpec): OwlLoftSpec => {
+    const hit = memo.get(sp);
+    if (hit !== undefined) return hit;
+    const m: OwlLoftSpec = { ...sp, ...(side < 0 ? { axis0: Math.PI - sp.axis0, axis1: Math.PI - sp.axis1 } : {}), under: [...stack, ...(sp.under ?? []).map(local)] };
+    memo.set(sp, m);
+    return m;
   };
-  capeRow(0, [0, 1, -1, 2, -2, 3, -3], (k) => ({ top: 1.78, bottom: 1.4, axis0: back + 0.34 * k, axis1: back + 0.36 * k }));
-  capeRow(1, [0.5, -0.5, 1.5, -1.5, 2.5, -2.5], (k) => ({ top: 2.02, bottom: 1.62, axis0: back + 0.32 * k, axis1: back + 0.34 * k, half: 0.19 }));
-  const mirror = (sp: OwlLoftSpec): OwlLoftSpec => ({ ...sp, axis0: Math.PI - sp.axis0, axis1: Math.PI - sp.axis1, under: sp.under?.map(mirror) });
-  for (const c of cape) if (c.owner === (side < 0 ? -1 : 1)) out.push({ group: c.group, spec: side < 0 ? mirror(c.spec) : c.spec });
+  for (const c of owlCapeLayout(base)) if (c.owner === (side < 0 ? -1 : 1)) out.push({ group: c.group, spec: local(c.spec), cape: true });
   return out;
 }
 export const owlFeatherLayout = (group: number, spread: number, side = 1): OwlLoftSpec[] => owlFeatherLayouts(spread, side).filter((e) => e.group === group).map((e) => e.spec);
@@ -1172,10 +1202,10 @@ export class OwlFeathers {
     this.indices = idx;
     this.update(0);
   }
-  // theta: head angle (forward droop): the feathers follow the bent spine exactly as the body surface does.
-  update(theta: number): void {
+  // theta: head angle (forward droop), roll: the head tilt: the feathers follow the bent and tilted spine exactly as the body surface does.
+  update(theta: number, roll = 0): void {
     this.wings.forEach((w, i) => {
-      w.update(theta);
+      w.update(theta, roll);
       this.positions.set(w.positions, this.offsets[i]! * 3);
       this.normals.set(w.normals, this.offsets[i]! * 3);
     });

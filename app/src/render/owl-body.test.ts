@@ -7,7 +7,7 @@ import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../type
 import { buildScene, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
   OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface,
-  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
+  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, OWL_CAPE_DROOP, owlCapeLayout, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
   owlTuftFeather, type OwlShape,
 } from './owl-body.ts';
 
@@ -131,11 +131,11 @@ test('owl folded wing (feather round 2): one wing volume per side with its root 
         }
       }
     }
-    const prim = feathers.filter((e) => e.group === 0 && e.spec.lens === 4 && e.spec.top === 1.0);
+    const prim = feathers.filter((e) => e.group === 0 && !e.cape && e.spec.round === 0.7); // the primaries: the pointed dark feathers
     assert.equal(prim.length, 4);
     for (const { spec } of prim) assert.ok(spec.axis1 < spec.axis0 - 0.6 && spec.bottom < 0.6, 'long primaries sweep down and back');
     // the cape (feathers across the back): mapped to the real angle, each one exists once
-    for (const { spec } of feathers.filter((e) => Math.abs(e.spec.top - 1.78) < 1e-9 || Math.abs(e.spec.top - 2.02) < 1e-9)) {
+    for (const { spec } of feathers.filter((e) => e.cape)) {
       const real = side > 0 ? spec.axis0 : Math.PI - spec.axis0;
       capeAxes.push(Math.round(Math.atan2(Math.sin(real), Math.cos(real)) * 1000) / 1000 + spec.top * 10);
       if (side > 0) assert.ok(Math.sin(real - back) >= -1e-9, 'the right side owns the cape at or right of the centre line');
@@ -143,6 +143,59 @@ test('owl folded wing (feather round 2): one wing volume per side with its root 
   }
   assert.equal(capeAxes.length, 13, 'two rows: 7 and 6 feathers');
   assert.equal(new Set(capeAxes).size, capeAxes.length, 'no cape feather is built by both sides');
+});
+
+test('owl feather flow (R3): the cape starts 7 to 10% of the height higher at the neck and drops toward the sides into the wing roots; the rows are staggered and overlap; the wing starts at the shoulder and runs down and back; the feathers stay on the surface while the head tilts', () => {
+  const Hu = owlBodyRange()[1] - owlBodyRange()[0];
+  const cape = owlCapeLayout();
+  const lower = cape.filter((c) => c.group === 0).map((c) => c.spec);
+  const upper = cape.filter((c) => c.group === 1).map((c) => c.spec);
+  const back = -Math.PI / 2;
+  const centreTop = Math.max(...upper.map((s) => s.top));
+  const rise = (centreTop - 2.02) / Hu; // R2: the upper row's top was 2.02
+  assert.ok(rise >= 0.07 && rise <= 0.1, `upper row ${(rise * 100).toFixed(1)}% of the height higher than R2`);
+  // drop toward the sides: the tops fall monotonically with the distance from the centre line, the outermost lower feather by at least 9% of the height
+  for (const row of [lower, upper]) {
+    const byDist = [...row].sort((a, b) => Math.abs(a.axis0 - back) - Math.abs(b.axis0 - back));
+    for (let i = 1; i < byDist.length; i++) assert.ok(byDist[i]!.top <= byDist[i - 1]!.top + 1e-12, 'the row falls toward the sides (no level band)');
+  }
+  const outer = lower.reduce((a, b) => (Math.abs(b.axis0 - back) > Math.abs(a.axis0 - back) ? b : a));
+  assert.ok((Math.max(...lower.map((s) => s.top)) - outer.top) / Hu >= 0.09, 'the outer lower feather is well below the centre');
+  near(OWL_CAPE_DROOP * 9, Math.max(...lower.map((s) => s.top)) - outer.top, 1e-9);
+  // the rows are staggered (the upper row sits between the lower feathers) and overlap in height
+  const lowerAx = lower.map((s) => s.axis0 - back).sort((a, b) => a - b);
+  for (const u of upper) assert.ok(lowerAx.every((a) => Math.abs(a - (u.axis0 - back)) > 0.1), 'staggered by about half a feather');
+  const centreLower = lower.find((s) => Math.abs(s.axis0 - back) < 1e-9)!;
+  assert.ok(Math.min(...upper.filter((s) => Math.abs(s.axis0 - back) < 0.2).map((s) => s.bottom)) < centreLower.top - 0.1, 'the rows overlap by more than 0.1');
+  // the outer lower feathers reach the wing root and lie over it (the cape is stacked on this side's wing layers)
+  const L = owlFeatherLayouts(0, 1);
+  const vol = L.find((e) => e.group === 2)!.spec;
+  assert.ok(vol.top / Hu >= 0.6, `the wing starts at the shoulder (${(vol.top / Hu).toFixed(2)} of the height)`);
+  assert.ok(outer.bottom < vol.top && outer.top > vol.top, 'the outermost cape feather overlaps the wing root');
+  const capeR = L.filter((e) => e.cape);
+  for (const c of capeR) assert.ok(c.spec.under!.includes(vol), 'every cape feather lies over the wing');
+  for (const e of L.filter((x) => !x.cape && x.group !== 2)) assert.ok(e.spec.axis1 < e.spec.axis0 && e.spec.bottom < e.spec.top, 'the wing feathers point down and back');
+  // the head tilt: a cape feather moves with the surface under it (its distance to the nearest surface vertex changes by less than its own lift)
+  const sh = owlShapeOf({ s: 1 });
+  const surf = new OwlSurface(sh, 1);
+  const feathers = new OwlFeathers(sh, 1, 1, 1, 0);
+  const nearest = (P: Float32Array, S: Float32Array): number[] => {
+    const d: number[] = [];
+    for (let v = 0; v < P.length; v += 3 * 37) {
+      let m = Infinity;
+      for (let w = 0; w < S.length; w += 3) m = Math.min(m, Math.hypot(P[v]! - S[w]!, P[v + 1]! - S[w + 1]!, P[v + 2]! - S[w + 2]!));
+      d.push(m);
+    }
+    return d;
+  };
+  surf.update(0, 0);
+  feathers.update(0, 0);
+  const d0 = nearest(feathers.positions, surf.positions);
+  surf.update(0, 0.24);
+  feathers.update(0, 0.24);
+  const d1 = nearest(feathers.positions, surf.positions);
+  const moved = Math.max(...d0.map((v, i) => Math.abs(v - d1[i]!)));
+  assert.ok(moved < 0.007, `the feathers follow the tilted surface (${moved})`);
 });
 
 test('owl face discs (feather round 2): 12% larger around unchanged eyes and beak, a smooth upper outline and shallow feather ripples on the lower half only, a colour edge wider than two head vertices; the lids take the disc cream', () => {

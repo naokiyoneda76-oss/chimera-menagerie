@@ -662,11 +662,11 @@ function buildCreature(
         refresh(geometry);
       }
       for (const { wing, geometry } of owlWings) {
-        wing.update(theta);
+        wing.update(theta, o.headRoll);
         refresh(geometry);
       }
       for (const { set, geometry } of owlFeatherSets) {
-        set.update(theta);
+        set.update(theta, o.headRoll); // the feathers tilt with the head like the surface under them
         refresh(geometry);
       }
     }
