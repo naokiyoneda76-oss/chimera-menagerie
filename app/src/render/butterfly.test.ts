@@ -1093,3 +1093,62 @@ test('R3 determinism and clearances: the mouth, eyes and antennae never touch th
     }
   }
 });
+
+// ---- R4: eyes set into the face, the wilted lid on the face, a rounded chest joined smoothly to the abdomen ----
+// R3 reference (commit bbaf2d8, Naha Fresh / Wilted, neutral model): front point of each eye layer beyond the head surface, in framing heights.
+const R3_PROTRUSION = { eye: 0.0205, iris: 0.0278, pupil: 0.0389, highlight: 0.0709, lid: 0.0352 };
+const protrusion = (s: ReturnType<typeof buildScene>, name: string): number => {
+  const sp = spineOf(s);
+  const k = sp.scale[0];
+  const R = 64;
+  const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 200, R);
+  const cs: Vec3[] = [];
+  const rs: number[] = [];
+  for (let i = 0; i <= 200; i++) {
+    const c: Vec3 = [0, 0, 0];
+    for (let q = 0; q < R; q++) for (let a = 0; a < 3; a++) c[a] = c[a]! + (mesh.positions[(i * R + q) * 3 + a]! * k) / R;
+    cs.push(c);
+    rs.push(Math.hypot(mesh.positions[i * R * 3]! * k - c[0], mesh.positions[i * R * 3 + 2]! * k - c[2]));
+  }
+  const p = part(s.parts, name);
+  const pv = s.headGroup.pivot;
+  const front: Vec3 = [p.position[0] + pv[0], p.position[1] + pv[1], p.position[2] + pv[2] + p.params.radius! * p.scale[2]];
+  let b = 0;
+  for (let i = 0; i <= 200; i++) if (Math.abs(cs[i]![1] - front[1]) < Math.abs(cs[b]![1] - front[1])) b = i;
+  return (Math.hypot(front[0] - cs[b]![0], front[2] - cs[b]![2]) - rs[b]!) / s.framing.height;
+};
+test('R4 eyes: the eye layers sit in the face (much less protrusion than R3), the highlight stays visible and in front, the wilted lid lies closer to the face', () => {
+  const m = butterfly(61, 20);
+  const f = buildScene(m, 'fresh');
+  const w = buildScene(m, 'emergency');
+  const e = protrusion(f, 'eye-right'), iris = protrusion(f, 'eye-iris-right'), pupil = protrusion(f, 'eye-pupil-right'), hi = protrusion(f, 'eye-highlight-right');
+  assert.ok(e <= 0.01 && e < 0.5 * R3_PROTRUSION.eye, `ball ${e.toFixed(4)} H beyond the face`);
+  assert.ok(iris <= 0.015 && iris < 0.6 * R3_PROTRUSION.iris, `iris ${iris.toFixed(4)} H`);
+  assert.ok(pupil <= 0.02 && pupil < 0.6 * R3_PROTRUSION.pupil, `pupil ${pupil.toFixed(4)} H`);
+  assert.ok(hi <= 0.04 && hi < 0.6 * R3_PROTRUSION.highlight, `highlight ${hi.toFixed(4)} H`);
+  assert.ok(e < iris && iris < pupil && pupil < hi, 'the layers stay stacked in front of each other, the highlight on top');
+  const lid = protrusion(w, 'lid-right');
+  assert.ok(lid <= 0.025 && lid < 0.75 * R3_PROTRUSION.lid, `lid ${lid.toFixed(4)} H beyond the face (R3 ${R3_PROTRUSION.lid})`);
+  // the lid is still in front of the eyeball and covers the butterfly's 25% of the eye height (the shared closure rule, also checked in scene3d.test.ts)
+  const ball = part(w.parts, 'eye-right');
+  const lidPart = part(w.parts, 'lid-right');
+  assert.ok(lidPart.position[2] + lidPart.params.radius! * lidPart.scale[2] > ball.position[2] + ball.params.radius! * ball.scale[2], 'the lid front is ahead of the eyeball front');
+  assert.equal(part(w.parts, 'lid-right').scale[1], 0.4);
+});
+
+test('R4 chest: a rounded chest is about 15 to 30% thicker than the R3 collar, joined to the abdomen without a ring or a step, the waist and the length are kept', () => {
+  const R3_CHEST_OVER_ABDOMEN = 0.8; // R3: radius at 0.46 of the eye-to-tip height / abdomen maximum (neutral model)
+  const m = { ...butterfly(61, 20), bulk: 1, posture: 'neutral' as const, postureTiltDeg: 0 };
+  const s = buildScene(m, 'fresh');
+  const sp = spineOf(s);
+  const head = Math.max(...sp.radiusProfile!.map((q) => q.radius * sp.scale[0]));
+  const fr = Array.from({ length: 41 }, (_, i) => 0.06 + (i * 0.54) / 40); // 0.06 .. 0.60 of the eye-to-tip height
+  const rs = fr.map((f) => lowerRadius(s, f));
+  const abd = Math.max(...rs);
+  const chest = lowerRadius(s, 0.46);
+  assert.ok(chest / abd >= R3_CHEST_OVER_ABDOMEN * 1.1 && chest / abd <= R3_CHEST_OVER_ABDOMEN * 1.3, `chest / abdomen ${(chest / abd).toFixed(2)}`);
+  assert.ok(chest / abd < 0.97, 'still a waist: the chest is narrower than the abdomen (no barrel, no pear)');
+  assert.ok(abd <= 0.66 * head, 'the abdomen is not wider than before');
+  // no ring and no hard line: the second difference of the radius (0.0135 of the height apart) stays small along the whole body
+  for (let i = 3; i < rs.length - 1; i++) assert.ok(Math.abs(rs[i + 1]! - 2 * rs[i]! + rs[i - 1]!) < 0.04 * head, `smooth contour at f=${fr[i]!.toFixed(2)}`);
+});
