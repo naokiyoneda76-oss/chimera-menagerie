@@ -6,7 +6,7 @@ import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../type
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
-import { BearSurface, bearShapeOf } from './bear-body.ts';
+import { BEAR_WIDTH_RESPONSE, BearSurface, bearShapeOf } from './bear-body.ts';
 import { orbitOffset, ORBIT_POLAR_MIN, ORBIT_POLAR_MAX, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR, REACTION_HEAD_LIFT_DEG, REACTION_HOP_H } from './interaction.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -630,8 +630,12 @@ test('bear weather path (as the old bear): the size follows bulk x posture heigh
       const sc = buildScene(bearWith(bulk, posture), 'fresh');
       // the framing height is what the old bear's was: 2.8978 x bulk x posture height (3f3a571: sy = bulk x POSTURE_Y)
       near(sc.framing.height, 2.8978 * bulk * PY[posture], 2e-3 * sc.framing.height, `framing ${bulk} ${posture}`);
-      // the belly's width over the height follows the posture's width to height, POSTURE_X / POSTURE_Y (neutral is 1)
-      near(bellyOf(sc) / neutral, PX[posture] / PY[posture], 0.07 * PX[posture] / PY[posture], `belly ${bulk} ${posture}`);
+      // the belly's width over the height follows the posture's width to height, POSTURE_X / POSTURE_Y (neutral is 1); a widening (above 1, the cold hunched
+      // bear) is taken at the bear's own share BEAR_WIDTH_RESPONSE (owner-approved, R9), a narrowing in full
+      const ratio = PX[posture] / PY[posture];
+      const expected = ratio > 1 ? 1 + (ratio - 1) * BEAR_WIDTH_RESPONSE : ratio;
+      near(bellyOf(sc) / neutral, expected, 0.07 * expected, `belly ${bulk} ${posture}`);
+      if (posture === 'hunched') assert.ok(bellyOf(sc) / neutral > 1.1, 'the cold bear stays clearly rounder than the neutral one');
       // the feet stay on the ground
       assert.equal(Math.min(...bearSurfaceOf(sc).world().map((p) => p[1])), 0);
     }
@@ -1878,4 +1882,31 @@ test('L68 lighting: key #fff1dc 2.0, hemisphere #f4fbff / #a5c0ac 1.1, rim 0.5, 
   }
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('toneMappingExposure = description.lighting.exposure'), 'renderer applies the exposure');
+});
+
+// R9 regression guard: the bear's width response is local to the bear. The scene descriptions of the other species (hunched and neutral, Fresh and Wilted) are
+// exactly those of ebd9876 (the hash of their JSON, computed there).
+test('bear width response leaves every other species unchanged', () => {
+  const species: Partial<FeedSlices['species']['values']>[] = [
+    {},
+    { canonicalName: 'Bubo bubo', klass: 'Aves', family: 'Strigidae', genus: 'Bubo' },
+    { canonicalName: 'Corvus corax', klass: 'Aves', family: 'Corvidae', genus: 'Corvus' },
+    { canonicalName: 'Phascolarctos cinereus', klass: 'Mammalia', family: 'Phascolarctidae', genus: 'Phascolarctos' },
+    { canonicalName: 'Papilio xuthus', klass: 'Insecta', family: 'Papilionidae', genus: 'Papilio' },
+    { canonicalName: 'Octopus vulgaris', klass: 'Cephalopoda', family: 'Octopodidae', genus: 'Octopus' },
+    { klass: 'Mammalia', family: 'Felidae', genus: 'Felis' },
+  ];
+  const fnv = (s: string): string => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16);
+  };
+  const out: string[] = [];
+  for (const o of species) {
+    for (const posture of ['hunched', 'neutral'] as const) for (const h of ['fresh', 'stale'] as HealthState[]) out.push(JSON.stringify(buildScene({ ...withSpecies(o), posture }, h)));
+  }
+  assert.equal(fnv(out.join('|')), '86e0c383');
 });

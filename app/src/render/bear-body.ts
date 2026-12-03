@@ -69,8 +69,13 @@ export const bearTopWorld = (sh: BearShape): number => sh.s * bearTopRaw();
 // fuller bear is a wider egg, not a belly flaring out under a narrow chest; the depth eases out a little lower, so the muzzle does not grow forward.
 export const BEAR_BELLY_BAND = { from: [0.04, 0.26], widthOut: [0.42, 0.7], depthOut: [0.4, 0.58] } as const;
 const bellyWeight = (y: number, out: readonly [number, number]): number => (1 - smooth(out[0], out[1], y)) * smooth(BEAR_BELLY_BAND.from[0], BEAR_BELLY_BAND.from[1], y);
+// The bear's own response of the width to a fuller belly (owner-approved, R9): of the weather's widening (the posture's width to height above 1, the cold,
+// hunched bear) the bear takes this share, so the cold bear is clearly rounder than the neutral one but stays an upright egg; the depth keeps the full
+// response, a narrower posture (below 1) keeps its full narrowing, and a fullness of 1 (neutral) is exactly the shape without any response.
+export const BEAR_WIDTH_RESPONSE = 0.6;
+export const bearWidthFullness = (fullness: number): number => (fullness > 1 ? 1 + (fullness - 1) * BEAR_WIDTH_RESPONSE : fullness);
 function weather(sh: BearShape, p: V3): V3 {
-  const fx = 1 + (sh.fullness - 1) * bellyWeight(p[1], BEAR_BELLY_BAND.widthOut);
+  const fx = 1 + (bearWidthFullness(sh.fullness) - 1) * bellyWeight(p[1], BEAR_BELLY_BAND.widthOut);
   const fz = 1 + (sh.fullness - 1) * bellyWeight(p[1], BEAR_BELLY_BAND.depthOut);
   return [p[0] * fx, p[1], p[2] * fz];
 }
@@ -181,12 +186,13 @@ export class BearSurface {
       this.cur.set(p, i * 3);
       // the weather and the lean are smooth maps of the surface: the baked normal follows by the inverse transpose of their (local) Jacobian, including how
       // the width and the depth change with the height (so the slopes above and below the fuller belly shade as slopes)
-      const k = shape.fullness - 1;
-      const fx = 1 + k * bellyWeight(raw[1], BEAR_BELLY_BAND.widthOut);
-      const fz = 1 + k * bellyWeight(raw[1], BEAR_BELLY_BAND.depthOut);
+      const kx = bearWidthFullness(shape.fullness) - 1;
+      const kz = shape.fullness - 1;
+      const fx = 1 + kx * bellyWeight(raw[1], BEAR_BELLY_BAND.widthOut);
+      const fz = 1 + kz * bellyWeight(raw[1], BEAR_BELLY_BAND.depthOut);
       const e = 1e-4;
-      const dfx = (k * (bellyWeight(raw[1] + e, BEAR_BELLY_BAND.widthOut) - bellyWeight(raw[1] - e, BEAR_BELLY_BAND.widthOut))) / (2 * e);
-      const dfz = (k * (bellyWeight(raw[1] + e, BEAR_BELLY_BAND.depthOut) - bellyWeight(raw[1] - e, BEAR_BELLY_BAND.depthOut))) / (2 * e);
+      const dfx = (kx * (bellyWeight(raw[1] + e, BEAR_BELLY_BAND.widthOut) - bellyWeight(raw[1] - e, BEAR_BELLY_BAND.widthOut))) / (2 * e);
+      const dfz = (kz * (bellyWeight(raw[1] + e, BEAR_BELLY_BAND.depthOut) - bellyWeight(raw[1] - e, BEAR_BELLY_BAND.depthOut))) / (2 * e);
       const tn = -Math.tan(shape.lean * BEAR_LEAN_RESPONSE) * smooth(0.1, 0.5, raw[1]);
       const [n0, n1, n2] = [b.normals[i * 3]!, b.normals[i * 3 + 1]!, b.normals[i * 3 + 2]!];
       const ax = n0 / fx;

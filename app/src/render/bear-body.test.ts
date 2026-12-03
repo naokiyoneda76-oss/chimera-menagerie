@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BEAR_BROW, BEAR_EYE, BEAR_EYE_AXIS, BEAR_EYE_LAYERS, BEAR_GAZE, bearBrow, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_BROW, BEAR_EYE, BEAR_WIDTH_RESPONSE, bearWidthFullness, BEAR_EYE_AXIS, BEAR_EYE_LAYERS, BEAR_GAZE, bearBrow, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 import { bearBaked, bearLandmarksRaw } from './bear-mesh.ts';
 import { BEAR_MESH_B64 } from './bear-mesh-data.ts';
 import { BAKE_QUANT, EYE_AXIS, bake, bakedModule, encodeBaked, eyeAxis } from '../../../scripts/bear-bake.ts';
@@ -556,8 +556,31 @@ test('bear fuller belly (the weather): a wider egg, not a flare under a narrow c
   const gain = (y: number): number => widthAt(full, y) / widthAt(base, y) - 1;
   // the widening is shared by the chest: at half the height at least 70% of the belly's
   assert.ok(gain(0.5) >= 0.7 * gain(0.36), `the chest widens by ${gain(0.5).toFixed(3)}, the belly by ${gain(0.36).toFixed(3)}`);
-  assert.ok(gain(0.36) > 0.2, 'the weather keeps its strength at the belly');
+  // the width takes the bear's share of the widening (owner-approved, R9): clearly rounder than neutral, about 60% of the full widening
+  const expect = 0.26 * BEAR_WIDTH_RESPONSE;
+  assert.ok(Math.abs(gain(0.36) - expect) <= 0.15 * expect && gain(0.36) > 0.1, `the belly widens by ${gain(0.36).toFixed(3)} (expected ${expect.toFixed(3)})`);
   // the face does not grow forward or wider, and the soles stay
   assert.deepEqual(bearLandmark({ ...NEUTRAL, fullness: 1.26 }, 'nose'), bearLandmark(NEUTRAL, 'nose'));
   assert.ok(Math.abs(gain(0.73)) < 1e-9, 'the height of the eyes is untouched');
+});
+
+test('bear width response (R9): neutral is exactly the baked shape, a cold fuller belly widens by the bear\'s share and deepens in full, a narrower posture keeps its full narrowing', () => {
+  // neutral: a fullness of 1 is the baked surface itself, point for point
+  const b = bearBaked();
+  const n = new BearSurface(NEUTRAL, 1);
+  for (let i = 0; i < b.positions.length; i++) assert.ok(Math.abs(n.positions[i]! - b.positions[i]!) < 1e-6, `vertex coordinate ${i}`);
+  assert.equal(bearWidthFullness(1), 1);
+  // the share: non-zero, not the full widening, continuous in the fullness
+  assert.ok(BEAR_WIDTH_RESPONSE > 0.4 && BEAR_WIDTH_RESPONSE < 0.75);
+  for (const f of [1.05, 1.15, 1.26]) assert.ok(Math.abs(bearWidthFullness(f) - (1 + (f - 1) * BEAR_WIDTH_RESPONSE)) < 1e-12);
+  assert.ok(Math.abs(bearWidthFullness(1 + 1e-9) - 1) < 1e-8, 'no step at neutral');
+  for (const f of [0.85, 0.91]) assert.equal(bearWidthFullness(f), f);
+  // the depth keeps the full response: the belly front of the cold bear is as deep as before R9
+  const full = new BearSurface({ ...NEUTRAL, fullness: 1.26 }, 1);
+  const frontOf = (s: BearSurface): number => {
+    let z = -9;
+    for (let i = 0; i < s.vertexCount; i++) if (s.positions[i * 3 + 1]! > 0.3 && s.positions[i * 3 + 1]! < 0.42 && Math.abs(s.positions[i * 3]!) < 0.03) z = Math.max(z, s.positions[i * 3 + 2]!);
+    return z;
+  };
+  assert.ok(frontOf(full) / frontOf(n) > 1.2, `the cold belly is ${(frontOf(full) / frontOf(n)).toFixed(3)} times as deep`);
 });

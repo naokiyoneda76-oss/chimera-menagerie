@@ -2,7 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
-import { BEAR_BROW, BEAR_EYE, BEAR_EYE_LAYERS, BEAR_FOOTPRINT, bearBrow, BEAR_GAZE, bearHighlight, BEAR_NOSE, BEAR_SMILE, bearEyeFrame, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_BROW, BEAR_EYE, BEAR_EYE_LAYERS, BEAR_FOOTPRINT, bearBrow, BEAR_GAZE, bearHighlight, BEAR_NOSE, BEAR_SMILE, bearEyeFrame, bearWidthFullness, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1460,7 +1460,7 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
   // The surface: its part scale is the contact shadow ellipse (1.25 x scale in x and z covers the feet) and the tap width, times the Wilted body scale (the
   // surface itself carries that scale in its vertices, so the renderer's per-axis division by the part scale gives the world positions back).
   add({
-    kind: 'surface', name: 'body', position: Z0, scale: v3(r4(BEAR_FOOTPRINT.x * s * Math.max(1, sh.fullness) * sh.squash[0]), r4(sh.squash[1]), r4(BEAR_FOOTPRINT.z * s * Math.max(1, sh.fullness) * sh.squash[2])), rotation: Z0, color: col(body.primary),
+    kind: 'surface', name: 'body', position: Z0, scale: v3(r4(BEAR_FOOTPRINT.x * s * Math.max(1, bearWidthFullness(sh.fullness)) * sh.squash[0]), r4(sh.squash[1]), r4(BEAR_FOOTPRINT.z * s * Math.max(1, sh.fullness) * sh.squash[2])), rotation: Z0, color: col(body.primary),
     params: {
       ...bearShapeParams(sh),
       headRgb: hexNumber(col(head.primary)), earRgb: hexNumber(col(head.secondary)), innerRgb: hexNumber(col(lightPartTone(head.secondary))),
