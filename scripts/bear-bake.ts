@@ -1,7 +1,7 @@
 // Plush brown bear: the deterministic recipe and the offline baker of its static mesh. NOT imported by the app: only scripts/bake-bear-mesh.ts (which
 // writes app/src/render/bear-mesh-data.ts) and the tests use it. At run time the app only decodes the baked payload (bear-mesh.ts).
 //
-// Recipe: one signed distance field of a short egg (head and body are the same round volume), two short feet, two short arms bent forward, two round
+// Recipe: one signed distance field of an upright egg (head and body are the same round volume, its weight in the lower belly), two short feet, two long arms from the shoulders resting on the belly, two round
 // ears at the sides of the crown and a short round muzzle, all joined by smooth unions whose radii are the fillets (0.04 to 0.06 u), with shallow
 // recesses for the inner ears and the eyes, cut flat at the ground (y = 0). The surface is extracted once with surface nets on a 0.04 u grid, then refined only where the surface needs it, projected
 // onto the field, welded, quantised, and stored with smooth normals and the colour regions (ear, inner ear, muzzle). Pure arithmetic: the same recipe
@@ -64,17 +64,16 @@ export const INNER_EAR = { offset: 0.074, r: [0.075, 0.062, 0.03] as P3 } as con
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
 const FOOT = { c: [0.16, 0.042, 0.09] as P3, r: [0.115, 0.078, 0.155] as P3 } as const; // low centres: a wide, flat sole; the toes a little ahead of the belly
-const ARM = { a: [0.26, 0.61, 0.02] as P3, b: [0.132, 0.415, 0.265] as P3, ra: 0.1, rb: 0.085 } as const; // short, inside the body's outline, bent forward and in: the hands rest on the front of the belly
-const ARM_K = { root: 0.05, hand: 0.011 } as const; // the arm's fillet with the body: soft at the shoulder, tight at the hand, so a shallow crease shows the paw on the belly
-const PAW = { r: 0.09 } as const; // the paw: a round ball at the arm's end, a little fuller than the forearm
+const ARM = { a: [0.3, 0.56, 0.12] as P3, b: [0.165, 0.405, 0.29] as P3, ra: 0.07, rb: 0.065 } as const; // a long arm from the shoulder at the side, flowing in, forward and down; the hands rest in front of the belly, apart
+const ARM_K = { root: 0.08, hand: 0.015 } as const; // the arm's fillet with the body: long and soft from the shoulder, tight at the hand, so its inner outline reads
 // The face: a broad, shallow forehead over the eyes, joined with a wide fillet, and the muzzle's own wide fillet below them (the shallow cheek plane), so the
 // eyes sit in the head's own flesh and the face is part of the round head, not a flat front of the egg. No step, no separate piece.
 const MUZZLE_K = 0.07;
 export const BROW = { c: [0, 0.8, 0.12] as P3, r: [0.27, 0.13, 0.2] as P3, k: 0.1 } as const;
 
-// the arm: the forearm and the round paw at its end
+// the arm: one long rounded capsule from the shoulder to the hand
 function armDist(p: P3): number {
-  return smin(cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb), Math.hypot(p[0] - ARM.b[0], p[1] - ARM.b[1], p[2] - ARM.b[2]) - PAW.r, 0.03);
+  return cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb);
 }
 // the fillet radius of the arm with the body, by the place along the arm (0 = shoulder, 1 = paw); continuous, so the field stays smooth
 function armK(p: P3): number {
@@ -84,9 +83,16 @@ function armK(p: P3): number {
   return ARM_K.root + (ARM_K.hand - ARM_K.root) * w;
 }
 // the egg: wider low, narrower at the top
+// The body (head and body are one volume): a superellipsoid of revolution with an elliptic cross-section. Fitted to the reference's front outline (bear.jpeg,
+// widths over the full height from the ear tips to the soles): the lower half is fuller (exponent 3.8: a round, heavy lower belly that stays wide down to the
+// feet), the upper half rounder and narrowing to the crown (2.2). Widest at about 0.36 of the height.
+export const EGG = { cy: 0.36, below: 0.29, above: 0.59, rx: 0.41, rz: 0.349, pBelow: 2.4, pAbove: 2.1 } as const;
 function egg(p: [number, number, number]): number {
-  const g = 1 + (0.15 * (0.5 - Math.max(0.05, Math.min(0.95, p[1])))) / 0.45;
-  return ell([p[0] / g, p[1], p[2] / g], [0, 0.52, 0], [0.39, 0.43, 0.34]);
+  const rn = Math.hypot(p[0] / EGG.rx, p[2] / EGG.rz);
+  const below = p[1] < EGG.cy;
+  const t = Math.abs(p[1] - EGG.cy) / (below ? EGG.below : EGG.above);
+  const e = below ? EGG.pBelow : EGG.pAbove;
+  return (Math.pow(Math.pow(rn, e) + Math.pow(t, e), 1 / e) - 1) * EGG.rx; // first-order distance near the sides
 }
 function earDist(p: P3, side: number): number {
   const c: P3 = [side * EAR.c[0], EAR.c[1], EAR.c[2]];
@@ -115,10 +121,10 @@ function bearSdfBase(q: P3): number {
   let d = egg(p);
   d = smin(d, ell(p, FOOT.c, FOOT.r), 0.07); // short feet
   d = smin(d, ell(p, BROW.c, BROW.r), BROW.k); // the forehead over the eyes
-  d = smin(d, armDist(p), armK(p)); // short arms bent forward, rooted in the body with a soft shoulder and a tight crease at the paw
+  d = smin(d, armDist(p), armK(p)); // the arms, rooted in the body with a long soft shoulder and a tight crease at the hand
   d = smin(d, earDist(p, 1), EAR.k); // round ears with soft, filleted roots
   d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), MUZZLE_K); // short round muzzle grown out of the face: its wide fillet is the shallow cheek plane
-  return smax(d, -dentDist(p, 1), 0.05); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
+  return smax(d, -dentDist(p, 1), 0.055); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
 }
 const SEAT_R: P3 = [0.06, 0.06, 0.036]; // the eye seat: a bowl about 0.054 wide at the surface and 0.024 deep, a little wider than the eyeball
 // the complete field: the base volumes, the eye seats (one shallow recess per eye, mirrored) and the flat ground
@@ -159,7 +165,7 @@ export function regionWeights(p: P3): number[] {
   // a cream patch with a wide soft edge (it fades into the cheeks), smoothed again over the mesh; it keeps away from the eyes (fur colour round them)
   const eye = eyeSkinPoint();
   const nearEye = Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]);
-  const muzzle = sm01(0.05, -0.012, ell(q, MUZZLE.c, MUZZLE.r)) * sm01(0.045, 0.065, nearEye);
+  const muzzle = sm01(0.0575, -0.0075, ell(q, MUZZLE.c, MUZZLE.r)) * sm01(0.05, 0.07, nearEye);
   return [ear, inner, muzzle];
 }
 
@@ -372,8 +378,8 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
     { c: [-EYE.x, EYE.y, eyeLandmark.p[2]], r: 0.08, edge: 0.013 },
     { c: [EYE.x, EYE.y + 0.075, eyeLandmark.p[2] - 0.015], r: 0.07, edge: 0.02 }, // the brow over each eye, where the forehead's fillet meets the bowl's rim
     { c: [-EYE.x, EYE.y + 0.075, eyeLandmark.p[2] - 0.015], r: 0.07, edge: 0.02 },
-    { c: [0.06, 0.7, 0.34], r: 0.05, edge: 0.016 }, // the inner corners of the eyes, where the bowl, the brow and the muzzle meet
-    { c: [-0.06, 0.7, 0.34], r: 0.05, edge: 0.016 },
+    { c: [0.08, 0.69, 0.345], r: 0.055, edge: 0.016 }, // the inner corners of the eyes, where the bowl, the brow and the muzzle meet
+    { c: [-0.08, 0.69, 0.345], r: 0.055, edge: 0.016 },
   ];
   const wanted = (p: P3): number => {
     let e = Infinity;

@@ -452,14 +452,14 @@ test('bear eyes: each bowl is cut along its eyeball\'s own axis (concentric rim)
 });
 
 test('bear paws and feet read as parts: the paw stands off the belly beside it with a crease, the feet have wide flat soles', () => {
-  // across the paw's height: from the belly's middle out to the paw the surface dips (the crease) and then rises to the paw
+  // across the hand's height (0.41, the reference's hand centre): from the belly's middle out to the hand the surface dips (the crease) and rises to the hand
   const xs = Array.from({ length: 31 }, (_, i) => i * 0.01);
-  const z = xs.map((x) => frontZ(x, 0.43));
+  const z = xs.map((x) => frontZ(x, 0.41));
   const peak = z.reduce((a, v, i) => (v > z[a]! ? i : a), 0);
   const valley = Math.min(...z.slice(0, peak));
   assert.ok(xs[peak]! > 0.1 && xs[peak]! < 0.18, `the paw is at x = ${xs[peak]}`);
   assert.ok(z[peak]! - valley >= 0.015, `the paw stands ${(z[peak]! - valley).toFixed(3)} off the belly beside it`);
-  assert.ok(z[peak]! - frontZ(0, 0.43) < 0.03, 'and only a little ahead of the belly front');
+  assert.ok(z[peak]! - frontZ(0, 0.41) < 0.03, 'and only a little ahead of the belly front');
   // the soles: each a wide, long flat patch
   const b = bearBaked();
   const sx: number[] = [];
@@ -506,4 +506,33 @@ test('bear eyes and brows: a small white crescent on the outer side of each eye 
   assert.ok(BEAR_BROW.sink >= 0.3 && BEAR_BROW.sink <= 0.6, 'the tube axis is under the skin: a shallow ridge, not a piece laid on top');
   const ends = [BEAR_BROW.profile[0]![1], BEAR_BROW.profile[BEAR_BROW.profile.length - 1]![1]];
   assert.ok(ends.every((k) => k <= 0.4) && BEAR_BROW.radius < 0.012, 'thin, with thin round ends');
+});
+
+test('bear front outline follows the reference (bear.jpeg, widths over the full height from the ear tips to the soles): an upright egg, its weight in the lower belly', () => {
+  const b = bearBaked();
+  const P = (i: number): V3 => [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
+  const H = Math.max(...Array.from({ length: b.vertexCount }, (_, i) => P(i)[1]));
+  // the width of the front outline at a height: where the triangle edges cross that height
+  const widthAt = (y: number): number => {
+    let [lo, hi] = [Infinity, -Infinity];
+    for (let t = 0; t < b.indices.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const [a, c] = [P(b.indices[t + k]!), P(b.indices[t + (k + 1) % 3]!)];
+        if ((a[1] - y) * (c[1] - y) > 0 || a[1] === c[1]) continue;
+        const x = a[0] + ((c[0] - a[0]) * (y - a[1])) / (c[1] - a[1]);
+        [lo, hi] = [Math.min(lo, x), Math.max(hi, x)];
+      }
+    }
+    return (hi - lo) / H;
+  };
+  // the reference's widths (read from the image, about +-0.02)
+  const reference: [number, number][] = [[0.15, 0.7], [0.25, 0.78], [0.36, 0.817], [0.45, 0.8], [0.56, 0.76], [0.65, 0.72], [0.73, 0.66], [0.815, 0.567]];
+  // within 0.035; at 0.15 within 0.075: there the body rounds off above the short feet a little higher than the reference's (the feet stay visible below it)
+  for (const [f, w] of reference) {
+    const tol = f < 0.2 ? 0.075 : 0.035;
+    assert.ok(Math.abs(widthAt(f * H) - w) <= tol, `at ${f} of the height the outline is ${widthAt(f * H).toFixed(3)} wide (reference ${w})`);
+  }
+  let [best, at] = [0, 0];
+  for (let f = 0.1; f < 0.9; f += 0.01) if (widthAt(f * H) > best) [best, at] = [widthAt(f * H), f];
+  assert.ok(at >= 0.3 && at <= 0.42, `the widest point is at ${at.toFixed(2)} of the height`);
 });

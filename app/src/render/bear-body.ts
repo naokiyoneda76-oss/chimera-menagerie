@@ -65,7 +65,7 @@ export function bearTopRaw(): number {
 export const bearTopWorld = (sh: BearShape): number => sh.s * bearTopRaw();
 
 // Weather: a fuller belly is wider and deeper (the head, the ears and the feet do not change); only between the feet and the face.
-const bellyWeight = (y: number): number => (1 - smooth(0.45, 0.7, y)) * smooth(0.1, 0.25, y);
+const bellyWeight = (y: number): number => (1 - smooth(0.38, 0.6, y)) * smooth(0.1, 0.22, y); // the lower belly, where the body is widest (its weight is low)
 function weather(sh: BearShape, p: V3): V3 {
   const f = 1 + (sh.fullness - 1) * bellyWeight(p[1]);
   return [p[0] * f, p[1], p[2] * f];
