@@ -7,7 +7,7 @@ import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../type
 import { buildScene, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
   OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface,
-  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, OWL_CAPE_DROOP, owlCapeLayout, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
+  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlLoftAxis, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
   owlTuftFeather, type OwlShape,
 } from './owl-body.ts';
 
@@ -103,99 +103,151 @@ test('owl colours are app-derived only (palettes, wilt rule, the owl iris consta
   for (const p of [...f, ...w]) assert.ok(!demo.includes(p.color), `${p.name} ${p.color}`);
 });
 
-test('owl folded wing (feather round 2): one wing volume per side with its root sunk in the trunk; every feather rests ON the layer under it (never below it, a shallow lift); primaries point down and back; the back cape is built once', () => {
+test('owl folded wing (feather rounds 2 to 4): one wing volume per side with its root sunk in the trunk; every tier and sash rests ON the layers under it (never below them, a shallow lift); the primaries run down and back to the tip; each mantle sash is built by one side only', () => {
   const back = -Math.PI / 2;
-  const capeAxes: number[] = [];
+  const sashAxes: string[] = [];
   for (const side of [1, -1]) {
-    const L = owlFeatherLayouts(0, side);
-    const vol = L.filter((e) => e.group === 2);
-    assert.equal(vol.length, 1, 'one continuous volume per side');
-    assert.ok(vol[0]!.spec.sink > 0 && vol[0]!.spec.lift === 0 && vol[0]!.spec.lens === 0, 'the volume grows out of the trunk (its edge is sunk), it is not a plate on top');
-    assert.ok(vol[0]!.spec.top >= 1.4 && vol[0]!.spec.bottom <= 0.4 && vol[0]!.spec.axis1 < vol[0]!.spec.axis0, 'from the shoulder down and back toward the tail');
-    for (const g of [0, 1, 2]) assert.deepEqual(owlFeatherLayout(g, 0, side), L.filter((e) => e.group === g).map((e) => e.spec), `group ${g}`);
-    const feathers = L.filter((e) => e.group !== 2);
-    assert.ok(feathers.length <= 24, `a few shallow tiers, not uniform rows (${feathers.length})`);
-    for (const { spec } of feathers) {
-      assert.ok(spec.under !== undefined && spec.lift > 0 && spec.lift <= 0.01, 'each feather lies on the layers under it with a shallow lift');
-      // sample its outline: its own height must clear the REAL height of every layer under it by at least its lift (no crossing, no hidden part poking through)
-      for (let a = 1; a < 10; a++) {
-        const y = spec.top + ((spec.bottom - spec.top) * a) / 10;
-        for (let b = -8; b <= 8; b++) {
-          const ax = spec.axis0 + (spec.axis1 - spec.axis0) * Math.pow(a / 10, 1.15);
-          const psi = ax + (b / 9) * spec.half * 0.5;
-          const h = owlLoftHeight(spec, 1, y, psi);
-          if (h === 0) continue;
-          let under = 0;
-          for (const u of spec.under!) under = Math.max(under, owlLoftHeight(u, 1, y, psi));
-          assert.ok(h - under >= 0.99 * spec.lift, `feather at y ${y.toFixed(2)} psi ${psi.toFixed(2)}: ${h} over ${under}`);
+    for (const spread of [0, 1]) {
+      const L = owlFeatherLayouts(spread, side);
+      const vol = L.filter((e) => e.group === 2);
+      assert.equal(vol.length, 1, 'one continuous volume per side');
+      assert.ok(vol[0]!.spec.sink > 0 && vol[0]!.spec.lift === 0 && vol[0]!.spec.lens === 0, 'the volume grows out of the trunk (its edge is sunk), it is not a plate on top');
+      assert.ok(vol[0]!.spec.top >= 1.4 && vol[0]!.spec.bottom <= 0.4 && owlLoftAxis(vol[0]!.spec, vol[0]!.spec.bottom) < owlLoftAxis(vol[0]!.spec, vol[0]!.spec.top), 'from the shoulder down and back toward the tail');
+      for (const g of [0, 1, 2]) assert.deepEqual(owlFeatherLayout(g, spread, side), L.filter((e) => e.group === g).map((e) => e.spec), `group ${g}`);
+      const feathers = L.filter((e) => e.group !== 2);
+      assert.ok(feathers.length <= 24, `a few shallow tiers, not uniform rows (${feathers.length})`);
+      for (const { spec } of feathers) {
+        assert.ok(spec.under !== undefined && spec.lift > 0 && spec.lift <= 0.01 + spread * 0.02, 'each tier lies on the layers under it with a shallow lift');
+        // sample its outline on its real axis path: its own height must clear the REAL height of every layer under it by at least its lift (no crossing, nothing poking through)
+        for (let a = 1; a < 10; a++) {
+          const y = spec.top + ((spec.bottom - spec.top) * a) / 10;
+          for (let b = -8; b <= 8; b++) {
+            const psi = owlLoftAxis(spec, y) + (b / 9) * spec.half * 0.5;
+            const h = owlLoftHeight(spec, 1, y, psi);
+            if (h === 0) continue;
+            let under = 0;
+            for (const u of spec.under!) under = Math.max(under, owlLoftHeight(u, 1, y, psi));
+            assert.ok(h - under >= 0.99 * spec.lift, `tier at y ${y.toFixed(2)} psi ${psi.toFixed(2)}: ${h} over ${under}`);
+          }
+        }
+      }
+      const tiers = feathers.filter((e) => !e.mantle);
+      const prim = tiers.reduce((p, e) => (e.spec.bottom < p.spec.bottom ? e : p));
+      assert.equal(prim.group, 0, 'the primaries are the dark tier');
+      assert.ok(prim.spec.bottom < 0.4 && owlLoftAxis(prim.spec, prim.spec.bottom) < owlLoftAxis(prim.spec, prim.spec.top) - 0.4, 'the primaries run down and back to the tip');
+      if (spread === 1) continue;
+      // the mantle: mapped to the real angle, each sash exists once (the right side builds its own two, the left side its own two)
+      for (const { spec } of feathers.filter((e) => e.mantle)) {
+        const real = side > 0 ? spec.axis0 : Math.PI - spec.axis0;
+        sashAxes.push(`${(Math.round(Math.atan2(Math.sin(real), Math.cos(real)) * 1000) / 1000).toFixed(3)}@${spec.top}`);
+        if (side > 0) assert.ok(Math.cos(real) >= 0 && Math.sin(real) < 0, 'the right side builds the sashes on the right half of the back');
+      }
+    }
+  }
+  assert.equal(sashAxes.length, 4, 'two sashes per side');
+  assert.equal(new Set(sashAxes).size, sashAxes.length, 'no sash is built by both sides');
+  void back;
+});
+
+test('owl folded wing and mantle (R4): one wing mass per side from the upper shoulder, bowing out over the flank and tapering to the hip, with 3 broad nested tiers on one path; chest and face stay clear; the mantle flows from the nape into each wing and the left sash lies over the right one at the centre line; the feathers stay on the surface while the head tilts', () => {
+  const Hu = owlBodyRange()[1] - owlBodyRange()[0];
+  const L = owlFeatherLayouts(0, 1);
+  const vol = L.find((e) => e.group === 2)!.spec;
+  // the wing: from the upper shoulder (at least 0.68 of the height) to the hip (at most 0.15)
+  assert.ok(vol.top / Hu >= 0.68 && vol.bottom / Hu <= 0.15, `wing ${(vol.top / Hu).toFixed(2)} to ${(vol.bottom / Hu).toFixed(2)} of the height`);
+  // it bows out over the flank: the axis at the middle of the path lies at least 0.4 rad further to the front than at both ends
+  const yMid = (vol.top + vol.bottom) / 2;
+  const mid = owlLoftAxis(vol, yMid);
+  assert.ok(mid - owlLoftAxis(vol, vol.top) >= 0.4 && mid - owlLoftAxis(vol, vol.bottom) >= 0.4, `bow ${mid}`);
+  // it tapers toward the hip: the angular width of the visible wing (the volume and its tiers, where any of them stands above the body) near the tip is under a third of its
+  // width at the flank, and the tip is still there (not swallowed by the body)
+  const wingLayers = L.filter((e) => !e.mantle).map((e) => e.spec);
+  const width = (y: number): number => {
+    let n = 0;
+    for (let i = 0; i < 720; i++) {
+      const psi = -Math.PI + (2 * Math.PI * i) / 720;
+      if (wingLayers.some((sp) => owlLoftHeight(sp, 1, y, psi) > 0)) n++;
+    }
+    return (n * 2 * Math.PI) / 720;
+  };
+  const wFlank = width(1.3);
+  const wTip = width(vol.bottom + 0.08);
+  assert.ok(wFlank > 0.7 && wTip > 0 && wTip < wFlank / 3, `widths ${wFlank} and ${wTip}`);
+  // three broad tiers on the wing's own path, nested: they share the top and end lower and lower (coverts, secondaries, primaries)
+  const tiers = L.filter((e) => e.group !== 2 && !e.mantle).map((e) => e.spec);
+  assert.equal(tiers.length, 3);
+  for (const t of tiers) {
+    assert.ok(t.pathTop === vol.top && t.pathBottom === vol.bottom && t.axis0 === vol.axis0 && t.axis1 === vol.axis1 && t.bend === vol.bend, 'one shared path');
+    assert.ok(t.half >= 0.6 && t.thick <= 0.04 && t.edgePow >= 1.5, 'broad, thin, softening toward the outline');
+    assert.ok(Math.abs(t.top - vol.top) < 0.05, 'from the shoulder');
+  }
+  const bottoms = tiers.map((t) => t.bottom).sort((a, b) => a - b);
+  assert.ok(bottoms[0]! < 0.4 && bottoms[1]! > 0.6 && bottoms[1]! < 0.9 && bottoms[2]! > 1.1, `nested ends ${bottoms}`);
+  // chest and belly stay clear, and no feather lies over the face field (so the body under every feather is the plain ring ellipse in every weather morph)
+  const all = L.map((e) => e.spec);
+  let front = -Infinity;
+  for (let y = 0.2; y <= 2.5; y += 0.02) {
+    const [rx, rz] = owlNeutralHalf(y);
+    for (let i = 0; i < 360; i++) {
+      const psi = -Math.PI + (2 * Math.PI * i) / 360;
+      if (!all.some((sp) => owlLoftHeight(sp, 1, y, psi) > 0)) continue;
+      if (Math.sin(psi) > 0) front = Math.max(front, psi < Math.PI / 2 ? psi : Math.PI - psi);
+      // the face field's Gaussian tails reach everywhere; under a feather they must stay below 1% of its lift (relative 5e-5 at the largest radius, about 1.3)
+      near(owlSection(y, psi, rx, rz).scale, 1, 5e-5, `face field under a feather at y ${y.toFixed(2)} psi ${psi.toFixed(2)}`);
+    }
+  }
+  assert.ok(front <= 0.75, `the wing's front edge at ${front.toFixed(2)} rad from the side leaves the chest clear`);
+  // the mantle: from the root of the neck (at least 0.85 of the height) down and out into the wing top, lying over the wing
+  const sashes = L.filter((e) => e.mantle).map((e) => e.spec);
+  assert.equal(sashes.length, 2);
+  for (const m of sashes) {
+    assert.ok(m.top / Hu >= 0.85 && m.bottom < vol.top, `sash ${m.top}: from the nape to below the wing top`);
+    assert.ok(Math.abs(owlLoftAxis(m, m.bottom)) < Math.abs(owlLoftAxis(m, m.top)) - 0.5, 'it runs out toward the side');
+    assert.ok(m.under!.includes(vol), 'it lies over the wing');
+    const yEnd = m.bottom + 0.15;
+    assert.ok(owlLoftHeight(vol, 1, yEnd, owlLoftAxis(m, yEnd)) > 0, 'its lower end lies on the wing (the mantle flows into it)');
+  }
+  // one stacking order across the centre line: at the nape the left sash stands at least its lift over the right one
+  const R = owlFeatherLayouts(0, 1).filter((e) => e.mantle);
+  const Lf = owlFeatherLayouts(0, -1).filter((e) => e.mantle);
+  let overlap = 0;
+  for (let i = 0; i < R.length; i++) {
+    for (let y = R[i]!.spec.bottom + 0.05; y < R[i]!.spec.top; y += 0.05) {
+      for (const dpsi of [-0.1, 0, 0.1]) {
+        const psiR = -Math.PI / 2 + dpsi;
+        const hr = Math.max(...R.map((e) => owlLoftHeight(e.spec, 1, y, psiR)));
+        const hl = owlLoftHeight(Lf[i]!.spec, 1, y, Math.PI - psiR);
+        if (hr > 0 && hl > 0) {
+          overlap++;
+          assert.ok(hl - hr >= 0.99 * Lf[i]!.spec.lift, `left over right at y ${y.toFixed(2)}: ${hl} vs ${hr}`);
         }
       }
     }
-    const prim = feathers.filter((e) => e.group === 0 && !e.cape && e.spec.round === 0.7); // the primaries: the pointed dark feathers
-    assert.equal(prim.length, 4);
-    for (const { spec } of prim) assert.ok(spec.axis1 < spec.axis0 - 0.6 && spec.bottom < 0.6, 'long primaries sweep down and back');
-    // the cape (feathers across the back): mapped to the real angle, each one exists once
-    for (const { spec } of feathers.filter((e) => e.cape)) {
-      const real = side > 0 ? spec.axis0 : Math.PI - spec.axis0;
-      capeAxes.push(Math.round(Math.atan2(Math.sin(real), Math.cos(real)) * 1000) / 1000 + spec.top * 10);
-      if (side > 0) assert.ok(Math.sin(real - back) >= -1e-9, 'the right side owns the cape at or right of the centre line');
-    }
   }
-  assert.equal(capeAxes.length, 13, 'two rows: 7 and 6 feathers');
-  assert.equal(new Set(capeAxes).size, capeAxes.length, 'no cape feather is built by both sides');
-});
-
-test('owl feather flow (R3): the cape starts 7 to 10% of the height higher at the neck and drops toward the sides into the wing roots; the rows are staggered and overlap; the wing starts at the shoulder and runs down and back; the feathers stay on the surface while the head tilts', () => {
-  const Hu = owlBodyRange()[1] - owlBodyRange()[0];
-  const cape = owlCapeLayout();
-  const lower = cape.filter((c) => c.group === 0).map((c) => c.spec);
-  const upper = cape.filter((c) => c.group === 1).map((c) => c.spec);
-  const back = -Math.PI / 2;
-  const centreTop = Math.max(...upper.map((s) => s.top));
-  const rise = (centreTop - 2.02) / Hu; // R2: the upper row's top was 2.02
-  assert.ok(rise >= 0.07 && rise <= 0.1, `upper row ${(rise * 100).toFixed(1)}% of the height higher than R2`);
-  // drop toward the sides: the tops fall monotonically with the distance from the centre line, the outermost lower feather by at least 9% of the height
-  for (const row of [lower, upper]) {
-    const byDist = [...row].sort((a, b) => Math.abs(a.axis0 - back) - Math.abs(b.axis0 - back));
-    for (let i = 1; i < byDist.length; i++) assert.ok(byDist[i]!.top <= byDist[i - 1]!.top + 1e-12, 'the row falls toward the sides (no level band)');
-  }
-  const outer = lower.reduce((a, b) => (Math.abs(b.axis0 - back) > Math.abs(a.axis0 - back) ? b : a));
-  assert.ok((Math.max(...lower.map((s) => s.top)) - outer.top) / Hu >= 0.09, 'the outer lower feather is well below the centre');
-  near(OWL_CAPE_DROOP * 9, Math.max(...lower.map((s) => s.top)) - outer.top, 1e-9);
-  // the rows are staggered (the upper row sits between the lower feathers) and overlap in height
-  const lowerAx = lower.map((s) => s.axis0 - back).sort((a, b) => a - b);
-  for (const u of upper) assert.ok(lowerAx.every((a) => Math.abs(a - (u.axis0 - back)) > 0.1), 'staggered by about half a feather');
-  const centreLower = lower.find((s) => Math.abs(s.axis0 - back) < 1e-9)!;
-  assert.ok(Math.min(...upper.filter((s) => Math.abs(s.axis0 - back) < 0.2).map((s) => s.bottom)) < centreLower.top - 0.1, 'the rows overlap by more than 0.1');
-  // the outer lower feathers reach the wing root and lie over it (the cape is stacked on this side's wing layers)
-  const L = owlFeatherLayouts(0, 1);
-  const vol = L.find((e) => e.group === 2)!.spec;
-  assert.ok(vol.top / Hu >= 0.6, `the wing starts at the shoulder (${(vol.top / Hu).toFixed(2)} of the height)`);
-  assert.ok(outer.bottom < vol.top && outer.top > vol.top, 'the outermost cape feather overlaps the wing root');
-  const capeR = L.filter((e) => e.cape);
-  for (const c of capeR) assert.ok(c.spec.under!.includes(vol), 'every cape feather lies over the wing');
-  for (const e of L.filter((x) => !x.cape && x.group !== 2)) assert.ok(e.spec.axis1 < e.spec.axis0 && e.spec.bottom < e.spec.top, 'the wing feathers point down and back');
-  // the head tilt: a cape feather moves with the surface under it (its distance to the nearest surface vertex changes by less than its own lift)
+  assert.ok(overlap > 0, 'the sashes meet at the centre line (no gap)');
+  // the head tilt: a feather moves with the surface under it (its distance to the nearest surface vertex changes by less than its own lift)
   const sh = owlShapeOf({ s: 1 });
   const surf = new OwlSurface(sh, 1);
-  const feathers = new OwlFeathers(sh, 1, 1, 1, 0);
-  const nearest = (P: Float32Array, S: Float32Array): number[] => {
-    const d: number[] = [];
-    for (let v = 0; v < P.length; v += 3 * 37) {
-      let m = Infinity;
-      for (let w = 0; w < S.length; w += 3) m = Math.min(m, Math.hypot(P[v]! - S[w]!, P[v + 1]! - S[w + 1]!, P[v + 2]! - S[w + 2]!));
-      d.push(m);
-    }
-    return d;
-  };
-  surf.update(0, 0);
-  feathers.update(0, 0);
-  const d0 = nearest(feathers.positions, surf.positions);
-  surf.update(0, 0.24);
-  feathers.update(0, 0.24);
-  const d1 = nearest(feathers.positions, surf.positions);
-  const moved = Math.max(...d0.map((v, i) => Math.abs(v - d1[i]!)));
-  assert.ok(moved < 0.007, `the feathers follow the tilted surface (${moved})`);
+  for (const group of [0, 1]) {
+    const feathers = new OwlFeathers(sh, 1, 1, group, 0);
+    const nearest = (P: Float32Array, S: Float32Array): number[] => {
+      const d: number[] = [];
+      for (let v = 0; v < P.length; v += 3 * 37) {
+        let m = Infinity;
+        for (let w = 0; w < S.length; w += 3) m = Math.min(m, Math.hypot(P[v]! - S[w]!, P[v + 1]! - S[w + 1]!, P[v + 2]! - S[w + 2]!));
+        d.push(m);
+      }
+      return d;
+    };
+    surf.update(0, 0);
+    feathers.update(0, 0);
+    const d0 = nearest(feathers.positions, surf.positions);
+    surf.update(0, 0.24);
+    feathers.update(0, 0.24);
+    const d1 = nearest(feathers.positions, surf.positions);
+    const moved = Math.max(...d0.map((v, i) => Math.abs(v - d1[i]!)));
+    assert.ok(moved < 0.007, `group ${group}: the feathers follow the tilted surface (${moved})`);
+  }
 });
 
 test('owl face discs (feather round 2): 12% larger around unchanged eyes and beak, a smooth upper outline and shallow feather ripples on the lower half only, a colour edge wider than two head vertices; the lids take the disc cream', () => {
