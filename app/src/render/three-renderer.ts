@@ -38,7 +38,7 @@ import {
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
 } from './scene3d.ts';
-import { BearSurface, bearShapeOf } from './bear-body.ts';
+import { BEAR_EYE_ROUGHNESS, BearSurface, bearShapeOf } from './bear-body.ts';
 import { bearAdvance, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
 import { applyDrag, BLINK_MIN_SCALE, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
@@ -299,7 +299,7 @@ function buildCreature(
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
       color: new Color(part.color),
-      roughness: isEye ? 0.3 : 0.82,
+      roughness: isEye ? (isBear ? BEAR_EYE_ROUGHNESS : 0.3) : 0.82, // the bear's eyes: a soft sheen, not a glassy capsule (its highlight part is the glint)
       metalness: 0,
       transparent: part.opacity < 1,
       opacity: part.opacity,

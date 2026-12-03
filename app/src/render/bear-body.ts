@@ -32,7 +32,7 @@ export const BEAR_EYE_LAYERS = [
 ] as const;
 export const BEAR_GAZE = 0.08; // the iris and pupil sit this far (in eye radii) toward the nose: a parallel, slightly inward gaze
 // The highlight, in the eye's frame (eye radii): across (times the side), up (times the eye's height scale), forward; its radius and its depth scale.
-export const bearHighlight = (wilted: boolean): { a: number; b: number; d: number; r: number; zs: number } => ({ a: 0.32, b: wilted ? -0.25 : 0.34, d: 0.12, r: 0.17, zs: 0.6 });
+export const bearHighlight = (wilted: boolean): { a: number; b: number; d: number; r: number; zs: number } => ({ a: 0.3, b: wilted ? -0.25 : 0.32, d: 0.1, r: 0.12, zs: 0.5 }); // a small, round glint
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -93,6 +93,9 @@ export function bearLandmark(sh: BearShape, name: 'eye' | 'nose' | 'ear', side =
 // The frame of an eye in the scene unit frame: the point on the surface, the direction it faces (mostly forward, a little outward and up: the surface
 // normal with its up part reduced and a forward part added), the Euler angles that turn the eye's z axis to it (R = Rx(pitch) Ry(yaw)) and its right and up
 // axes. The eye parts and the lid fold are both built on this one frame.
+// The eye's facing rule (the baker cuts each eye's bowl along the same axis, scripts/bear-bake.ts eyeAxis): of the surface normal at the eye, keep this share of
+// its outward and up parts and add this forward part, so the eyes look nearly straight ahead, mirrored.
+export const BEAR_EYE_AXIS = { out: 0.45, up: 0.35, forward: 0.35 } as const;
 export interface BearEyeFrame {
   p: V3;
   n: V3;
@@ -103,8 +106,9 @@ export interface BearEyeFrame {
 }
 export function bearEyeFrame(sh: BearShape, side: number): BearEyeFrame {
   const f = bearLandmark(sh, 'eye', side);
-  const nl = Math.hypot(f.n[0] * 0.7, f.n[1] * 0.35, f.n[2] + 0.35) || 1;
-  const n: V3 = [(f.n[0] * 0.7) / nl, (f.n[1] * 0.35) / nl, (f.n[2] + 0.35) / nl];
+  const v: V3 = [f.n[0] * BEAR_EYE_AXIS.out, f.n[1] * BEAR_EYE_AXIS.up, f.n[2] + BEAR_EYE_AXIS.forward];
+  const nl = Math.hypot(v[0], v[1], v[2]) || 1;
+  const n: V3 = [v[0] / nl, v[1] / nl, v[2] / nl];
   const yaw = Math.asin(Math.max(-1, Math.min(1, n[0])));
   const pitch = Math.asin(Math.max(-1, Math.min(1, -n[1] / Math.cos(yaw))));
   const local = (x: number, y: number, z: number): V3 => {
@@ -389,7 +393,8 @@ function frontOf(lay: EyeLayer[], a: number, b: number): number {
 }
 // ---- face parts (sizes in u): small parts at the baked landmarks ----
 export const BEAR_EYE = { r: 0.05 } as const; // eye ball radius: larger than the drawing's (0.036), a calm, round eye seated in its bowl
-export const BEAR_NOSE = { r: [0.052, 0.036, 0.04] as V3, stand: 0.006 } as const; // a broad pad on the muzzle, mostly sunk in it (it is a round bump, not a stuck-on piece)
+export const BEAR_EYE_ROUGHNESS = 0.6; // the eye material: a soft sheen (the other species' eyes: 0.3), so the long ball does not shine as a capsule; the highlight is the glint
+export const BEAR_NOSE = { r: [0.05, 0.035, 0.042] as V3, stand: 0.016 } as const; // a broad, round pad standing out of the muzzle (sunk in it at its back, so it grows out of it)
 export const BEAR_SMILE = { radius: 0.0036, lift: 0.0015, profile: [[0, 0.18], [0.15, 0.6], [0.5, 1], [0.85, 0.6], [1, 0.18]] as [number, number][] } as const; // a thin line on the muzzle, fading out at both ends
 // The contact shadow ellipse (1.25 x the part scale in x and z) must cover the body and the feet.
 export const BEAR_FOOTPRINT = { x: 0.4, z: 0.34 } as const;

@@ -63,9 +63,26 @@ export const EAR = { c: [0.205, 0.895, -0.03] as P3, r: [0.112, 0.112, 0.07] as 
 export const INNER_EAR = { offset: 0.074, r: [0.07, 0.07, 0.034] as P3 } as const; // the shallow dish on the ear front
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.132, 0.104, 0.096] as P3 } as const;
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
-const FOOT = { c: [0.17, 0.054, 0.07] as P3, r: [0.115, 0.078, 0.155] as P3 } as const;
+const FOOT = { c: [0.17, 0.042, 0.09] as P3, r: [0.115, 0.078, 0.155] as P3 } as const; // low centres: a wide, flat sole; the toes a little ahead of the belly
 const ARM = { a: [0.26, 0.61, 0.02] as P3, b: [0.14, 0.43, 0.26] as P3, ra: 0.092, rb: 0.085 } as const; // short, inside the body's outline, bent forward and in: the hands rest on the front of the belly
+const ARM_K = { root: 0.05, hand: 0.011 } as const; // the arm's fillet with the body: soft at the shoulder, tight at the hand, so a shallow crease shows the paw on the belly
+const PAW = { r: 0.09 } as const; // the paw: a round ball at the arm's end, a little fuller than the forearm
+// The face: a broad, shallow forehead over the eyes, joined with a wide fillet, and the muzzle's own wide fillet below them (the shallow cheek plane), so the
+// eyes sit in the head's own flesh and the face is part of the round head, not a flat front of the egg. No step, no separate piece.
+const MUZZLE_K = 0.07;
+export const BROW = { c: [0, 0.8, 0.12] as P3, r: [0.27, 0.13, 0.2] as P3, k: 0.1 } as const;
 
+// the arm: the forearm and the round paw at its end
+function armDist(p: P3): number {
+  return smin(cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb), Math.hypot(p[0] - ARM.b[0], p[1] - ARM.b[1], p[2] - ARM.b[2]) - PAW.r, 0.03);
+}
+// the fillet radius of the arm with the body, by the place along the arm (0 = shoulder, 1 = paw); continuous, so the field stays smooth
+function armK(p: P3): number {
+  const ab: P3 = [ARM.b[0] - ARM.a[0], ARM.b[1] - ARM.a[1], ARM.b[2] - ARM.a[2]];
+  const t = Math.max(0, Math.min(1, ((p[0] - ARM.a[0]) * ab[0] + (p[1] - ARM.a[1]) * ab[1] + (p[2] - ARM.a[2]) * ab[2]) / (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])));
+  const w = t * t * (3 - 2 * t);
+  return ARM_K.root + (ARM_K.hand - ARM_K.root) * w;
+}
 // the egg: wider low, narrower at the top
 function egg(p: [number, number, number]): number {
   const g = 1 + (0.15 * (0.5 - Math.max(0.05, Math.min(0.95, p[1])))) / 0.45;
@@ -97,15 +114,16 @@ function bearSdfBase(q: P3): number {
   const p: P3 = [Math.abs(q[0]), q[1], q[2]];
   let d = egg(p);
   d = smin(d, ell(p, FOOT.c, FOOT.r), 0.07); // short feet
-  d = smin(d, cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb), 0.05); // short arms bent forward, rooted in the body
+  d = smin(d, ell(p, BROW.c, BROW.r), BROW.k); // the forehead over the eyes
+  d = smin(d, armDist(p), armK(p)); // short arms bent forward, rooted in the body with a soft shoulder and a tight crease at the paw
   d = smin(d, earDist(p, 1), 0.06); // round ears with filleted roots
-  d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), 0.05); // short round muzzle, one volume with the face
+  d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), MUZZLE_K); // short round muzzle grown out of the face: its wide fillet is the shallow cheek plane
   return smax(d, -dentDist(p, 1), 0.045); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
 }
 const SEAT_R: P3 = [0.06, 0.06, 0.036]; // the eye seat: a bowl about 0.054 wide at the surface and 0.024 deep, a little wider than the eyeball
 // the complete field: the base volumes, the eye seats (one shallow recess per eye, mirrored) and the flat ground
 export function bearSdf(q: P3, seat: Landmark & { c: P3 }): number {
-  const d = smax(bearSdfBase(q), -ellAlong([Math.abs(q[0]), q[1], q[2]], seat.c, SEAT_R, seat.n), 0.02);
+  const d = smax(bearSdfBase(q), -ellAlong([Math.abs(q[0]), q[1], q[2]], seat.c, SEAT_R, seat.n), 0.03); // a soft rim: the bowl turns into the brow and the cheek without an edge
   return smax(d, -q[1], 0.01);
 }
 function projectBase(p: P3): P3 {
@@ -131,7 +149,7 @@ export function regionWeights(p: P3): [number, number, number] {
   const earD = earDist(q, 1);
   const ear = sm01(0.004, 0.04, eggD) * sm01(0.045, 0.02, earD);
   const inner = sm01(0.02, 0.006, Math.abs(dentDist(q, 1))) * sm01(0.03, 0.01, earD);
-  const muzzle = sm01(0.03, 0.0, ell(q, MUZZLE.c, MUZZLE.r)); // a cream patch with a soft edge, smoothed again over the mesh after the weights are sampled
+  const muzzle = sm01(0.05, -0.012, ell(q, MUZZLE.c, MUZZLE.r)); // a cream patch with a wide soft edge (it fades into the cheeks), smoothed again over the mesh
   return [ear, inner, muzzle];
 }
 
@@ -151,6 +169,14 @@ const oct = (n: P3): [number, number] => {
   return [Math.round(x * 127), Math.round(y * 127)];
 };
 
+// The direction an eye faces, from the skin normal at it: mostly forward, a little outward and up (the up part reduced, a forward part added). The app's
+// bearEyeFrame uses the same rule; a test checks that the two agree.
+export const EYE_AXIS = { out: 0.45, up: 0.35, forward: 0.35 } as const; // the share of the normal's outward and up parts kept, and the forward part added
+export function eyeAxis(n: P3): P3 {
+  const v: P3 = [n[0] * EYE_AXIS.out, n[1] * EYE_AXIS.up, n[2] + EYE_AXIS.forward];
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
 // The skin level at the eye (before the bowl is cut): the point of the unbowled surface seen from the front at the eye's width and height, with its normal.
 function eyeSkin(): Landmark {
   let z = 0.6;
@@ -172,7 +198,9 @@ function eyeSkin(): Landmark {
 export function bake(): Baked {
   // each eye sits in a bowl cut into the surface at the eye (its centre is 0.012 in front of the skin level there)
   const skin = eyeSkin();
-  const seat = { p: skin.p, n: skin.n, c: [skin.p[0] + skin.n[0] * 0.012, skin.p[1] + skin.n[1] * 0.012, skin.p[2] + skin.n[2] * 0.012] as P3 };
+  // the bowl is cut along the eyeball's own axis (the same rule as the eye frame at run time, bearEyeFrame), so its rim is concentric with the eye
+  const ax = eyeAxis(skin.n);
+  const seat = { p: skin.p, n: ax, c: [skin.p[0] + ax[0] * 0.012, skin.p[1] + ax[1] * 0.012, skin.p[2] + ax[2] * 0.012] as P3 };
   return bakeField((q) => bearSdf(q, seat), skin);
 }
 
@@ -265,12 +293,13 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   const buckets = new Map<string, number[]>();
   const pv: P3[] = [];
   const bucketOf = (p: P3): [number, number, number] => [Math.floor(p[0] / WELD), Math.floor(p[1] / WELD), Math.floor(p[2] / WELD)];
-  const vertexId = (p: P3): number => {
+  // tol: WELD for the extracted points; the refinement's midpoints (one per edge already) only merge with a point at the same quantised place
+  const vertexId = (p: P3, tol: number = WELD): number => {
     const [bx, by, bz] = bucketOf(p);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
       for (const id of buckets.get(`${bx + i},${by + j},${bz + k}`) ?? []) {
         const o = pv[id]!;
-        if (Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < WELD) return id;
+        if (Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < tol) return id;
       }
     }
     const id = pv.length;
@@ -324,13 +353,17 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   const REFINE: { c: P3; r: number; edge: number }[] = [
     { c: [EAR.c[0] + 0.012, EAR.c[1] + 0.025, EAR.c[2]], r: 0.15, edge: 0.03 }, // the ears
     { c: [-EAR.c[0] - 0.012, EAR.c[1] + 0.025, EAR.c[2]], r: 0.15, edge: 0.03 },
-    { c: dishC(1), r: 0.085, edge: 0.014 }, // the dish of the inner ear
-    { c: dishC(-1), r: 0.085, edge: 0.014 },
+    { c: dishC(1), r: 0.085, edge: 0.012 }, // the dish of the inner ear
+    { c: dishC(-1), r: 0.085, edge: 0.012 },
     { c: [ARM.b[0], ARM.b[1], ARM.b[2] + 0.02], r: 0.1, edge: 0.026 }, // the hands
     { c: [-ARM.b[0], ARM.b[1], ARM.b[2] + 0.02], r: 0.1, edge: 0.026 },
     { c: [0, 0.64, 0.36], r: 0.13, edge: 0.018 }, // the muzzle, its edge and the nose
-    { c: [EYE.x, EYE.y, 0.25], r: 0.085, edge: 0.011 }, // the eyes: the lid is a fold of this surface
-    { c: [-EYE.x, EYE.y, 0.25], r: 0.085, edge: 0.011 },
+    { c: [EYE.x, EYE.y, eyeLandmark.p[2]], r: 0.08, edge: 0.013 }, // the eyes, centred on the skin at the eye: the bowl, its rim and the lid fold
+    { c: [-EYE.x, EYE.y, eyeLandmark.p[2]], r: 0.08, edge: 0.013 },
+    { c: [EYE.x, EYE.y + 0.075, eyeLandmark.p[2] - 0.015], r: 0.07, edge: 0.02 }, // the brow over each eye, where the forehead's fillet meets the bowl's rim
+    { c: [-EYE.x, EYE.y + 0.075, eyeLandmark.p[2] - 0.015], r: 0.07, edge: 0.02 },
+    { c: [0.06, 0.7, 0.34], r: 0.05, edge: 0.016 }, // the inner corners of the eyes, where the bowl, the brow and the muzzle meet
+    { c: [-0.06, 0.7, 0.34], r: 0.05, edge: 0.016 },
   ];
   const wanted = (p: P3): number => {
     let e = Infinity;
@@ -359,7 +392,7 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
       if (v !== -2) continue;
       const [a, b] = key.split('_').map(Number) as [number, number];
       const m = project([(pv[a]![0] + pv[b]![0]) / 2, (pv[a]![1] + pv[b]![1]) / 2, (pv[a]![2] + pv[b]![2]) / 2]);
-      split.set(key, vertexId(quant(m)));
+      split.set(key, vertexId(quant(m), 0.5 / BAKE_QUANT));
     }
     const refined: number[] = [];
     for (let t = 0; t < tris.length; t += 3) {
@@ -482,7 +515,7 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   const smile: P3[] = [];
   for (let i = 0; i <= 8; i++) {
     const x = ((i / 8) * 2 - 1) * 0.05;
-    smile.push(front(x, 0.567 + 2.4 * x * x).map(r4) as P3);
+    smile.push(front(x, 0.567 + 2.4 * x * x + 900 * x ** 4).map(r4) as P3); // a shallow smile whose ends turn up a little: soft mouth corners
   }
   const earSurface = project([EAR.c[0] + 0.0, EAR.c[1] + 0.05, EAR.c[2] + 0.1]);
   return {

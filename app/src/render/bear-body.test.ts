@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BEAR_EYE, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
-import { bearBaked } from './bear-mesh.ts';
+import { BEAR_EYE, BEAR_EYE_AXIS, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { bearBaked, bearLandmarksRaw } from './bear-mesh.ts';
 import { BEAR_MESH_B64 } from './bear-mesh-data.ts';
-import { BAKE_QUANT, bake, bakedModule, encodeBaked } from '../../../scripts/bear-bake.ts';
+import { BAKE_QUANT, EYE_AXIS, bake, bakedModule, encodeBaked, eyeAxis } from '../../../scripts/bear-bake.ts';
 
 const NEUTRAL: BearShape = { s: 1, fullness: 1, lean: 0, squash: [1, 1, 1], lid: 0, eyeWy: 1, irisUp: 0 };
 
@@ -324,7 +324,13 @@ test('bear lid is a fold of the surface: it covers 35% of the eyeball when Wilte
   const fresh: BearShape = { ...NEUTRAL, lid: 0, eyeWy: 1, irisUp: 0 };
   const w = lidCoverage(wilted, 0.35);
   assert.ok(Math.abs(w.share - 0.35) <= 0.07 && w.open, `Wilted closure measured ${w.share}`);
-  assert.equal(lidCoverage(fresh, 0).share, 0, 'a Fresh eye is open');
+  // a Fresh eye is open: the bowl's rim (concentric with the eye) only reaches over the ball's very edge, the same at the top and at the bottom (at most 2 of
+  // the 40 rows, 5%), and nothing else covers it
+  const rest = lidRows(fresh, 0);
+  const top = rest.indexOf(false);
+  const bottom = [...rest].reverse().indexOf(false);
+  assert.ok(top <= 2 && top === bottom, `a Fresh eye is open: the rim covers ${top} rows at the top and ${bottom} at the bottom`);
+  assert.ok(rest.slice(top, rest.length - bottom).every((x) => !x), 'nothing covers the open eye between its rims');
   for (const c of [0.15, 0.5, 0.75]) {
     const m = lidCoverage(fresh, c);
     assert.ok(Math.abs(m.share - c) <= 0.08 && m.open, `closure ${c} measured ${m.share}`);
@@ -408,4 +414,57 @@ test('bear arms are short and stay inside the body outline seen from the front, 
     if (y > 0.3 && y < 0.5 && z > 0.3) handX = Math.max(handX, x);
   }
   assert.ok(handX < 0.85 * bodyX, `the hands reach x = ${handX} of the body's ${bodyX}`);
+});
+
+// The front depth (largest z) of the baked surface at (x, y), in u; -Infinity where the ray from the front misses it.
+function frontZ(x: number, y: number): number {
+  const b = bearBaked();
+  const P = (i: number): V3 => [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
+  let best = -Infinity;
+  for (let t = 0; t < b.indices.length; t += 3) {
+    const [A, B, C] = [P(b.indices[t]!), P(b.indices[t + 1]!), P(b.indices[t + 2]!)];
+    const d = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]);
+    if (Math.abs(d) < 1e-12) continue;
+    const l1 = ((B[1] - C[1]) * (x - C[0]) + (C[0] - B[0]) * (y - C[1])) / d;
+    const l2 = ((C[1] - A[1]) * (x - C[0]) + (A[0] - C[0]) * (y - C[1])) / d;
+    const l3 = 1 - l1 - l2;
+    if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+    best = Math.max(best, l1 * A[2] + l2 * B[2] + l3 * C[2]);
+  }
+  return best;
+}
+
+test('bear eyes: each bowl is cut along its eyeball\'s own axis (concentric rim), the two eyes are mirrored and look nearly straight ahead', () => {
+  assert.deepEqual({ ...BEAR_EYE_AXIS }, { ...EYE_AXIS }, 'the app and the baker use one facing rule');
+  const raw = bearLandmarksRaw.eye.n;
+  const baked = eyeAxis([raw[0], raw[1], raw[2]]);
+  const unit: BearShape = { ...NEUTRAL, s: 1 };
+  const [l, r] = [bearEyeFrame(unit, -1), bearEyeFrame(unit, 1)];
+  const angle = (u: V3, v: V3): number => (Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2])) * 180) / Math.PI;
+  assert.ok(angle(r.n, baked) < 0.5, `the bowl axis is ${angle(r.n, baked).toFixed(2)} degrees off the eye's axis`);
+  const D = 180 / Math.PI;
+  assert.ok(Math.abs(l.yaw + r.yaw) < 1e-9 && Math.abs(l.pitch - r.pitch) < 1e-9, 'mirrored');
+  assert.ok(r.yaw * D > 5 && r.yaw * D < 11, `each eye turns ${(r.yaw * D).toFixed(1)} degrees outward`);
+  assert.ok(Math.abs(r.pitch * D) < 5, `each eye looks ${(-r.pitch * D).toFixed(1)} degrees up`);
+});
+
+test('bear paws and feet read as parts: the paw stands off the belly beside it with a crease, the feet have wide flat soles', () => {
+  // across the paw's height: from the belly's middle out to the paw the surface dips (the crease) and then rises to the paw
+  const xs = Array.from({ length: 31 }, (_, i) => i * 0.01);
+  const z = xs.map((x) => frontZ(x, 0.43));
+  const peak = z.reduce((a, v, i) => (v > z[a]! ? i : a), 0);
+  const valley = Math.min(...z.slice(0, peak));
+  assert.ok(xs[peak]! > 0.1 && xs[peak]! < 0.18, `the paw is at x = ${xs[peak]}`);
+  assert.ok(z[peak]! - valley >= 0.015, `the paw stands ${(z[peak]! - valley).toFixed(3)} off the belly beside it`);
+  assert.ok(z[peak]! - frontZ(0, 0.43) < 0.03, 'and only a little ahead of the belly front');
+  // the soles: each a wide, long flat patch
+  const b = bearBaked();
+  const sx: number[] = [];
+  const sz: number[] = [];
+  for (let i = 0; i < b.vertexCount; i++) if (b.positions[i * 3 + 1] === 0 && b.positions[i * 3]! > 0) {
+    sx.push(b.positions[i * 3]!);
+    sz.push(b.positions[i * 3 + 2]!);
+  }
+  const [w, d] = [Math.max(...sx) - Math.min(...sx), Math.max(...sz) - Math.min(...sz)];
+  assert.ok(w >= 0.15 && d >= 0.22, `a sole is ${w.toFixed(3)} wide and ${d.toFixed(3)} long`);
 });

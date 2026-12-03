@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 import { BearSurface, bearShapeOf } from './bear-body.ts';
-import { orbitOffset, ORBIT_POLAR_MIN, ORBIT_POLAR_MAX, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR, REACTION_HEAD_LIFT_DEG } from './interaction.ts';
+import { orbitOffset, ORBIT_POLAR_MIN, ORBIT_POLAR_MAX, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR, REACTION_HEAD_LIFT_DEG, REACTION_HOP_H } from './interaction.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
 const T = '2025-01-01T00:00:00Z';
@@ -653,7 +653,7 @@ test('bear weather path (as the old bear): the size follows bulk x posture heigh
 });
 
 // The renderer's stage (three-renderer.ts): a square orthographic view of half size H / 0.8 / 2 around (0, H / 2, 0), the camera on the orbit sphere looking at it.
-const stageFit = (sc: ReturnType<typeof buildScene>, theta: number, azimuth: number, polar: number): { x: number; y: number } => {
+const stageFit = (sc: ReturnType<typeof buildScene>, theta: number, azimuth: number, polar: number, hop = 0): { x: number; y: number } => {
   const b = part(sc.parts, 'body');
   const s = new BearSurface(bearShapeOf(b.params), b.scale);
   s.update(theta);
@@ -665,7 +665,7 @@ const stageFit = (sc: ReturnType<typeof buildScene>, theta: number, azimuth: num
   const y: Vec3 = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
   let [mx, my] = [0, 0];
   for (const p of s.world()) {
-    const d: Vec3 = [p[0] + b.position[0], p[1] + b.position[1] - H / 2, p[2] + b.position[2]];
+    const d: Vec3 = [p[0] + b.position[0], p[1] + b.position[1] + hop * H - H / 2, p[2] + b.position[2]];
     mx = Math.max(mx, Math.abs(d[0] * x[0] + d[1] * x[1] + d[2] * x[2]) / half);
     my = Math.max(my, Math.abs(d[0] * y[0] + d[1] * y[1] + d[2] * y[2]) / half);
   }
@@ -754,7 +754,7 @@ test('bear Wilted lid (end to end): above its edge the skin is in front of every
 
 test('bear stage fit: the arms and hands stay inside the stage for every weather, Wilted or Fresh, from every side, with the camera, the stage and the weather unchanged', () => {
   const DEG = Math.PI / 180;
-  let [worstX, worstRest, worstDefault] = [0, 0, 0];
+  let [worstX, worstRest, worstDefault, worstTap] = [0, 0, 0, 0];
   for (const posture of ['upright', 'neutral', 'hunched'] as const) {
     for (const tilt of [-12, 0, 12]) {
       for (const health of ['fresh', 'stale'] as HealthState[]) {
@@ -770,12 +770,19 @@ test('bear stage fit: the arms and hands stay inside the stage for every weather
         }
         const d = stageFit(sc, sc.headGroup.tilt, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR);
         worstDefault = Math.max(worstDefault, d.x, d.y);
+        // the default view at the tap's peak (the hop and the head lift together): the whole bear stays inside the stage
+        const hop = health === 'fresh' ? REACTION_HOP_H.fresh : REACTION_HOP_H.wilted;
+        const peak = stageFit(sc, sc.headGroup.tilt - lift, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR, hop);
+        worstTap = Math.max(worstTap, peak.x, peak.y);
       }
     }
   }
   assert.ok(worstX <= 0.92, `the widest outline reaches ${worstX.toFixed(3)} of the half stage`);
   assert.ok(worstDefault <= 0.92, `at the default view the outline reaches ${worstDefault.toFixed(3)} of the half stage`);
   assert.ok(worstRest <= 0.97, `at rest the outline reaches ${worstRest.toFixed(3)} of the half stage`);
+  assert.ok(worstTap <= 1, `at the default view's tap peak the outline reaches ${worstTap.toFixed(3)} of the half stage`);
+  // Known limit (shared camera and tap, not changed): with a +-12 degree lean, the Fresh tap's peak and the camera at about 50 degrees from the vertical on the
+  // side away from the lean, the far ear's top reaches about 1.05 of the half stage for a moment.
 });
 
 test('bear: the eyes, the nose and the smile stay on the surface for every weather and in Wilted (the eyes seated, the nose and the smile on the muzzle)', () => {
