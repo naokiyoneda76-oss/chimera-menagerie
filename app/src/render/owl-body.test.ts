@@ -7,7 +7,7 @@ import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../type
 import { buildScene, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
   OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface,
-  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlFeatherLayout, owlFootSpecOf, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
+  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
   owlTuftFeather, type OwlShape,
 } from './owl-body.ts';
 
@@ -101,6 +101,78 @@ test('owl colours are app-derived only (palettes, wilt rule, the owl iris consta
   assert.equal(part(w, 'body').edgeColor2, wiltColor(part(f, 'body').edgeColor2!), 'and so does the cape');
   const demo = ['#a4693f', '#5a3a2c', '#d29a5e', '#e2c396', '#ecd3a8', '#5b4033', '#ee7d1a', '#6d655c'];
   for (const p of [...f, ...w]) assert.ok(!demo.includes(p.color), `${p.name} ${p.color}`);
+});
+
+test('owl folded wing (feather round 2): one wing volume per side with its root sunk in the trunk; every feather rests ON the layer under it (never below it, a shallow lift); primaries point down and back; the back cape is built once', () => {
+  const back = -Math.PI / 2;
+  const capeAxes: number[] = [];
+  for (const side of [1, -1]) {
+    const L = owlFeatherLayouts(0, side);
+    const vol = L.filter((e) => e.group === 2);
+    assert.equal(vol.length, 1, 'one continuous volume per side');
+    assert.ok(vol[0]!.spec.sink > 0 && vol[0]!.spec.lift === 0 && vol[0]!.spec.lens === 0, 'the volume grows out of the trunk (its edge is sunk), it is not a plate on top');
+    assert.ok(vol[0]!.spec.top >= 1.4 && vol[0]!.spec.bottom <= 0.4 && vol[0]!.spec.axis1 < vol[0]!.spec.axis0, 'from the shoulder down and back toward the tail');
+    for (const g of [0, 1, 2]) assert.deepEqual(owlFeatherLayout(g, 0, side), L.filter((e) => e.group === g).map((e) => e.spec), `group ${g}`);
+    const feathers = L.filter((e) => e.group !== 2);
+    assert.ok(feathers.length <= 24, `a few shallow tiers, not uniform rows (${feathers.length})`);
+    for (const { spec } of feathers) {
+      assert.ok(spec.under !== undefined && spec.lift > 0 && spec.lift <= 0.01, 'each feather lies on the layers under it with a shallow lift');
+      // sample its outline: its own height must clear the REAL height of every layer under it by at least its lift (no crossing, no hidden part poking through)
+      for (let a = 1; a < 10; a++) {
+        const y = spec.top + ((spec.bottom - spec.top) * a) / 10;
+        for (let b = -8; b <= 8; b++) {
+          const ax = spec.axis0 + (spec.axis1 - spec.axis0) * Math.pow(a / 10, 1.15);
+          const psi = ax + (b / 9) * spec.half * 0.5;
+          const h = owlLoftHeight(spec, 1, y, psi);
+          if (h === 0) continue;
+          let under = 0;
+          for (const u of spec.under!) under = Math.max(under, owlLoftHeight(u, 1, y, psi));
+          assert.ok(h - under >= 0.99 * spec.lift, `feather at y ${y.toFixed(2)} psi ${psi.toFixed(2)}: ${h} over ${under}`);
+        }
+      }
+    }
+    const prim = feathers.filter((e) => e.group === 0 && e.spec.lens === 4 && e.spec.top === 1.0);
+    assert.equal(prim.length, 4);
+    for (const { spec } of prim) assert.ok(spec.axis1 < spec.axis0 - 0.6 && spec.bottom < 0.6, 'long primaries sweep down and back');
+    // the cape (feathers across the back): mapped to the real angle, each one exists once
+    for (const { spec } of feathers.filter((e) => Math.abs(e.spec.top - 1.78) < 1e-9 || Math.abs(e.spec.top - 2.02) < 1e-9)) {
+      const real = side > 0 ? spec.axis0 : Math.PI - spec.axis0;
+      capeAxes.push(Math.round(Math.atan2(Math.sin(real), Math.cos(real)) * 1000) / 1000 + spec.top * 10);
+      if (side > 0) assert.ok(Math.sin(real - back) >= -1e-9, 'the right side owns the cape at or right of the centre line');
+    }
+  }
+  assert.equal(capeAxes.length, 13, 'two rows: 7 and 6 feathers');
+  assert.equal(new Set(capeAxes).size, capeAxes.length, 'no cape feather is built by both sides');
+});
+
+test('owl face discs (feather round 2): 12% larger around unchanged eyes and beak, a smooth upper outline and shallow feather ripples on the lower half only, a colour edge wider than two head vertices; the lids take the disc cream', () => {
+  near(OWL_FACE.discRx / 0.43, 1.12, 0.03, 'disc width');
+  near(OWL_FACE.discRy / 0.4, 1.12, 0.03, 'disc height');
+  assert.deepEqual([OWL_FACE.eyeX, OWL_FACE.eyeY, OWL_EYE.x, OWL_EYE.y, OWL_FACE.discX, OWL_FACE.discY], [0.43, 1.95, 0.43, 1.95, 0.43, 1.9], 'the eyes and the disc centres do not move');
+  assert.deepEqual([OWL_BEAK_84.y, OWL_BEAK_84.length], [1.78, 0.2], 'nor the beak');
+  let lowerDev = 0;
+  for (let i = 0; i <= 180; i++) {
+    // the outer half of the right disc (x >= its centre, where the other disc is not nearer), on the plain ellipse
+    const th = -Math.PI / 2 + (Math.PI * i) / 180;
+    const x = OWL_FACE.discX + OWL_FACE.discRx * Math.cos(th);
+    const y = OWL_FACE.discY + OWL_FACE.discRy * Math.sin(th);
+    const r = owlDiscRho(x, y);
+    if (Math.sin(th) >= 0) near(r, 1, 1e-9, 'upper half: a plain ellipse');
+    else lowerDev = Math.max(lowerDev, Math.abs(r - 1));
+  }
+  assert.ok(lowerDev > 0.01 && lowerDev <= OWL_FACE.scallop * 1.1, `lower half ripples, shallow (${lowerDev})`);
+  assert.ok((OWL_FACE.creamTo - OWL_FACE.creamFrom) * OWL_FACE.discRy >= 2 * 0.04, 'cream fade spans more than two head ring spacings (0.04)');
+  assert.ok(owlFaceField(OWL_FACE.discX, OWL_FACE.discY).cream === 1 && owlFaceField(OWL_FACE.discX + OWL_FACE.discRx * 1.1, OWL_FACE.discY).cream === 0);
+  const hex = (h: string): number[] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const dist = (a: string, b: string): number => Math.hypot(...hex(a).map((v, i) => v - hex(b)[i]!));
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const ps = buildScene(owl(), h).parts;
+    const body = part(ps, 'body');
+    for (const n of ['owl-lid-upper-left', 'owl-lid-lower-right']) {
+      const c = part(ps, n).color;
+      assert.ok(dist(c, body.edgeColor!) < dist(c, body.color) && dist(c, body.edgeColor!) < dist(c, body.edgeColor2!), `${h} ${n}: the lid is the face cream, not a separate skin tone`);
+    }
+  }
 });
 
 test('owl weather: mid-spine radii follow bulk and posture width, the ends and the head do not; height follows posture only', () => {

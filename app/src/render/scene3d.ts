@@ -1745,8 +1745,11 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
   const gaze = wilted ? (wiltGazeDeg(droopDeg) * Math.PI) / 180 : 0;
   const hl = wilted ? mixHex(EYE_COLOR, EYE_HIGHLIGHT_COLOR, WILT_HIGHLIGHT_STRENGTH) : EYE_HIGHLIGHT_COLOR;
   const palette = [col(OWL_IRIS_COLOR), col(EYE_COLOR), col(EYE_COLOR), wilted ? col(hl) : hl, col(mixHex(OWL_IRIS_COLOR, EYE_COLOR, 0.35))];
-  const lidUp = col(mixHex(body.primary, headShade(head.primary), 0.55));
-  const lidLow = col(mixHex(body.primary, headShade(head.primary), 0.3));
+  // The lids lie inside the cream facial disc, so they take the disc's cream, the upper one a quarter of the way to the cape (a soft brow line): they read as the face
+  // closing over the eye, not as a separate skin-coloured cap (Fresh and Wilted alike; the wilt is applied by col()).
+  const creamHex = mixHex(lightPartTone(head.primary), body.primary, 0.35);
+  const lidUp = col(mixHex(creamHex, mixHex(body.primary, headShade(head.primary), 0.5), 0.25));
+  const lidLow = col(mixHex(creamHex, body.primary, 0.15));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const fr = owlFront(sh, side * E.x, E.y);
