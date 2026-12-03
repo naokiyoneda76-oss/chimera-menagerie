@@ -3,7 +3,7 @@
 // renderer needs one generic 'mesh' case. Neither mesh changes shape at runtime: they sit below the neck pivot, where the headward bend
 // does not reach, and they hang from the same group as the body, so the idle breathing moves them with it.
 import {
-  KOALA_FLAT_Z, SweepMesh, koalaLean, koalaProfile, koalaToWorld, koalaUnit, koalaWeatherProfile, r4, ringVertexScale, smoothstep, spline,
+  KOALA_FLAT_Z, SweepMesh, koalaLean, koalaToWorld, koalaUnit, koalaWeatherProfile, r4, ringVertexScale, smoothstep, spline,
   type KoalaBodyInput, type SweepSpec,
 } from './koala-body.ts';
 
