@@ -536,3 +536,28 @@ test('bear front outline follows the reference (bear.jpeg, widths over the full 
   for (let f = 0.1; f < 0.9; f += 0.01) if (widthAt(f * H) > best) [best, at] = [widthAt(f * H), f];
   assert.ok(at >= 0.3 && at <= 0.42, `the widest point is at ${at.toFixed(2)} of the height`);
 });
+
+test('bear fuller belly (the weather): a wider egg, not a flare under a narrow chest; the face and the soles stay as they are', () => {
+  const widthAt = (s: BearSurface, y: number): number => {
+    const W = s.world();
+    let [lo, hi] = [Infinity, -Infinity];
+    for (let t = 0; t < s.indices.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const [a, c] = [W[s.indices[t + k]!]!, W[s.indices[t + (k + 1) % 3]!]!];
+        if ((a[1] - y) * (c[1] - y) > 0 || a[1] === c[1]) continue;
+        const x = a[0] + ((c[0] - a[0]) * (y - a[1])) / (c[1] - a[1]);
+        [lo, hi] = [Math.min(lo, x), Math.max(hi, x)];
+      }
+    }
+    return hi - lo;
+  };
+  const base = new BearSurface(NEUTRAL, 1);
+  const full = new BearSurface({ ...NEUTRAL, fullness: 1.26 }, 1); // the hunched posture's width to height
+  const gain = (y: number): number => widthAt(full, y) / widthAt(base, y) - 1;
+  // the widening is shared by the chest: at half the height at least 70% of the belly's
+  assert.ok(gain(0.5) >= 0.7 * gain(0.36), `the chest widens by ${gain(0.5).toFixed(3)}, the belly by ${gain(0.36).toFixed(3)}`);
+  assert.ok(gain(0.36) > 0.2, 'the weather keeps its strength at the belly');
+  // the face does not grow forward or wider, and the soles stay
+  assert.deepEqual(bearLandmark({ ...NEUTRAL, fullness: 1.26 }, 'nose'), bearLandmark(NEUTRAL, 'nose'));
+  assert.ok(Math.abs(gain(0.73)) < 1e-9, 'the height of the eyes is untouched');
+});

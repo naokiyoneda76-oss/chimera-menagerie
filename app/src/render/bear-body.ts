@@ -65,10 +65,14 @@ export function bearTopRaw(): number {
 export const bearTopWorld = (sh: BearShape): number => sh.s * bearTopRaw();
 
 // Weather: a fuller belly is wider and deeper (the head, the ears and the feet do not change); only between the feet and the face.
-const bellyWeight = (y: number): number => (1 - smooth(0.38, 0.6, y)) * smooth(0.1, 0.22, y); // the lower belly, where the body is widest (its weight is low)
+// The width follows a broad, smooth bell over the body (full over the lower belly, easing in from the feet and out through the chest to below the face), so a
+// fuller bear is a wider egg, not a belly flaring out under a narrow chest; the depth eases out a little lower, so the muzzle does not grow forward.
+export const BEAR_BELLY_BAND = { from: [0.04, 0.26], widthOut: [0.42, 0.7], depthOut: [0.4, 0.58] } as const;
+const bellyWeight = (y: number, out: readonly [number, number]): number => (1 - smooth(out[0], out[1], y)) * smooth(BEAR_BELLY_BAND.from[0], BEAR_BELLY_BAND.from[1], y);
 function weather(sh: BearShape, p: V3): V3 {
-  const f = 1 + (sh.fullness - 1) * bellyWeight(p[1]);
-  return [p[0] * f, p[1], p[2] * f];
+  const fx = 1 + (sh.fullness - 1) * bellyWeight(p[1], BEAR_BELLY_BAND.widthOut);
+  const fz = 1 + (sh.fullness - 1) * bellyWeight(p[1], BEAR_BELLY_BAND.depthOut);
+  return [p[0] * fx, p[1], p[2] * fz];
 }
 // Lean: a sideways shear that grows with height; the feet stay where they are.
 const leanDx = (sh: BearShape, y: number): number => -Math.tan(sh.lean * BEAR_LEAN_RESPONSE) * y * smooth(0.1, 0.5, y);
@@ -175,12 +179,19 @@ export class BearSurface {
       const raw: V3 = [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
       const p = bearRest(shape, raw);
       this.cur.set(p, i * 3);
-      // the weather and the lean are smooth maps of the surface: the baked normal follows by the inverse transpose of their (local) Jacobian
-      const f = 1 + (shape.fullness - 1) * bellyWeight(raw[1]);
+      // the weather and the lean are smooth maps of the surface: the baked normal follows by the inverse transpose of their (local) Jacobian, including how
+      // the width and the depth change with the height (so the slopes above and below the fuller belly shade as slopes)
+      const k = shape.fullness - 1;
+      const fx = 1 + k * bellyWeight(raw[1], BEAR_BELLY_BAND.widthOut);
+      const fz = 1 + k * bellyWeight(raw[1], BEAR_BELLY_BAND.depthOut);
+      const e = 1e-4;
+      const dfx = (k * (bellyWeight(raw[1] + e, BEAR_BELLY_BAND.widthOut) - bellyWeight(raw[1] - e, BEAR_BELLY_BAND.widthOut))) / (2 * e);
+      const dfz = (k * (bellyWeight(raw[1] + e, BEAR_BELLY_BAND.depthOut) - bellyWeight(raw[1] - e, BEAR_BELLY_BAND.depthOut))) / (2 * e);
       const tn = -Math.tan(shape.lean * BEAR_LEAN_RESPONSE) * smooth(0.1, 0.5, raw[1]);
-      const ax = b.normals[i * 3]! / f;
-      const az = b.normals[i * 3 + 2]! / f;
-      const ay = b.normals[i * 3 + 1]! - tn * ax;
+      const [n0, n1, n2] = [b.normals[i * 3]!, b.normals[i * 3 + 1]!, b.normals[i * 3 + 2]!];
+      const ax = n0 / fx;
+      const az = n2 / fz;
+      const ay = n1 - (raw[0] * dfx * n0) / fx - (raw[2] * dfz * n2) / fz - tn * ax;
       const nx = ax / shape.squash[0];
       const ny = ay / shape.squash[1];
       const nz = az / shape.squash[2];
