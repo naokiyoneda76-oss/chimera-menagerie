@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -37,6 +38,8 @@ import {
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
 } from './scene3d.ts';
+import { BearSurface, bearShapeOf } from './bear-body.ts';
+import { bearAdvance, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
@@ -189,6 +192,30 @@ function geometryFor(part: ScenePart): BufferGeometry {
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
+    case 'surface': {
+      // The bear: one baked surface. The buffers are owned by the BearSurface and rewritten in place when the body bends (Wilted, tap). Vertex colours mix
+      // the part colour (the body) with the head colour, the ear colour, the inner ear dish and the muzzle by the surface's weights (three's Color gives
+      // linear values, which is what a vertex colour attribute expects).
+      const bear = new BearSurface(bearShapeOf(p), part.scale);
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(bear.positions, 3));
+      g.setAttribute('normal', new BufferAttribute(bear.normals, 3));
+      g.setIndex(new BufferAttribute(bear.indices, 1));
+      const base = new Color(part.color);
+      const [head, ear, inner, muzzle] = [new Color(p.headRgb ?? 0), new Color(p.earRgb ?? 0), new Color(p.innerRgb ?? 0), new Color(p.muzzleRgb ?? 0)];
+      const colors = new Float32Array(bear.vertexCount * 3);
+      const c = new Color();
+      for (let i = 0; i < bear.vertexCount; i++) {
+        c.copy(base).lerp(head, bear.headW[i]!).lerp(ear, bear.earW[i]!).lerp(inner, bear.innerW[i]!).lerp(muzzle, bear.muzzleW[i]!);
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new BufferAttribute(colors, 3));
+      g.computeBoundingSphere();
+      g.userData.bear = bear;
+      return g;
+    }
   }
 }
 
@@ -252,7 +279,10 @@ function buildCreature(
   group.add(rig);
   rig.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number }[] = []; // L70: blinked by the tap reaction (and the octopus and bear idle blink)
+  // Bear only (a 'surface' body): its idle (breath, sway, blink, ear twitch) is set on the shared rig below, and its surface is re-bent from the head angle.
+  const isBear = description.parts.some((p) => p.kind === 'surface');
+  const bearSurfaces: { source: BearSurface; geometry: BufferGeometry }[] = [];
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
@@ -287,14 +317,21 @@ function buildCreature(
     mesh.receiveShadow = !isRipple;
     (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2] });
+    if (geometry.userData.bear !== undefined) {
+      material.vertexColors = true; // the colours are in the vertices
+      material.color.set('#ffffff');
+      const source = geometry.userData.bear as BearSurface;
+      source.update(description.headGroup.tilt); // the Wilted bend, feet fixed
+      bearSurfaces.push({ source, geometry });
+    }
     if (part.name === 'body') {
       const spine = spineMotionOf(part, description.headGroup.pivot);
       if (spine !== null) {
         spineMesh = mesh;
         spineMotion = spine;
         spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
-      } else if (octLift === null) {
-        bodyMesh = mesh;
+      } else if (octLift === null && !isBear) {
+        bodyMesh = mesh; // (the bear has its own idle: its body is not breathed by the generic scale)
         bodyScale = [...part.scale];
       }
     }
@@ -489,6 +526,36 @@ function buildCreature(
     }
     return idle.blink;
   };
+  // Bear idle (the #85 numbers, in bear-motion.ts): breath, sway and blink on the shared rig (the ground ripples stay put), and the ear twitch on the ear
+  // vertices. The soles stay on the ground: the breath scales about the ground and nothing floats. Every value is absolute (rest + offset); the surface is
+  // re-bent from the head angle (droop minus the tap's head lift) by rewriting its buffers, with the feet fixed. Returns the idle blink.
+  const bearRates = bearMotionRates(description.wilted, reduced);
+  let bearTime = 0;
+  let bearLast: number | null = null;
+  let bearEarsWereMoving = false;
+  const applyBear = (headLift: number): number => {
+    if (!isBear) return 0;
+    const idle = bearIdle(bearTime, bearRates.amplitude);
+    rig.rotation.set(idle.pitchX, 0, idle.rollZ);
+    rig.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
+    const theta = description.headGroup.tilt - headLift;
+    const [dl, dr] = [bearEarTwitch(bearTime, bearRates.amplitude, -1), bearEarTwitch(bearTime, bearRates.amplitude, 1)];
+    const earsMoving = dl.some((v) => v !== 0) || dr.some((v) => v !== 0);
+    for (const b of bearSurfaces) {
+      const bent = b.source.update(theta);
+      if (bent || earsMoving || bearEarsWereMoving) {
+        b.source.twitch(-1, dl);
+        b.source.twitch(1, dr);
+        b.geometry.attributes.position!.needsUpdate = true;
+        if (bent) {
+          b.geometry.attributes.normal!.needsUpdate = true;
+          b.geometry.computeBoundingSphere(); // raycasts follow the bent surface
+        }
+      }
+    }
+    bearEarsWereMoving = earsMoving;
+    return idle.blink;
+  };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
@@ -497,14 +564,15 @@ function buildCreature(
     group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
+    const bearBlink = applyBear(pose.headLift); // 0 for every species but the bear
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
       group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     }
     for (const e of eyeMeshes) {
-      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
-      e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
+      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - bearBlink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
+      e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink) * (1 - 0.32 * bearBlink);
     }
     if (sm !== null && spineMesh !== null && spineRest !== null) {
       // Tail sway and the L70 head lift rebuilt from the cached rest vertices, so raycasts follow the real surface.
@@ -529,6 +597,10 @@ function buildCreature(
     motionLast = ms;
     if (octLast !== null) octTime = octopusAdvanceTime(octTime, (ms - octLast) / 1000, octRates.speed);
     octLast = ms;
+    if (isBear) {
+      bearTime = bearAdvance(bearTime, bearLast === null ? 0 : t - bearLast, bearRates.speed);
+      bearLast = t;
+    }
     if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
