@@ -42,7 +42,7 @@ import {
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
-import { OwlDecal, OwlPlume, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
+import { OwlDecal, OwlFoot, OwlPlume, OwlSurface, OwlWing, OWL_SCALE, owlDecalSpecOf, owlFootSpecOf, owlLoftSpecOf, owlShapeOf } from './owl-body.ts';
 import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
@@ -136,12 +136,14 @@ class RingPath extends Curve<Vector3> {
 
 // Owl only (the body surface, its decals and the folded wings): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the
 // source object is kept here so the mount can find it again. Every other species never reaches this.
-type OwlSource = OwlSurface | OwlDecal | OwlWing | OwlPlume;
+type OwlSource = OwlSurface | OwlDecal | OwlWing | OwlPlume | OwlFoot;
 const owlSource = new WeakMap<BufferGeometry, OwlSource>();
 function owlGeometry(part: ScenePart): BufferGeometry {
   const shape = owlShapeOf(part.params);
   const src: OwlSource =
-    part.kind === 'plume'
+    part.kind === 'foot'
+      ? new OwlFoot(owlFootSpecOf(part.params))
+      : part.kind === 'plume'
       ? new OwlPlume((part.points ?? []).map((q): [number, number, number] => [q[0], q[1], q[2]]), (part.radiusProfile ?? []).map((e) => e.radius), part.params.flat ?? 0.4)
       : part.kind === 'surface'
       ? new OwlSurface(shape, part.scale[0])
@@ -152,8 +154,9 @@ function owlGeometry(part: ScenePart): BufferGeometry {
   g.setAttribute('position', new BufferAttribute(src.positions, 3));
   g.setAttribute('normal', new BufferAttribute(src.normals, 3));
   g.setIndex(new BufferAttribute(src.indices, 1));
-  if (src instanceof OwlDecal && part.edgeColor !== undefined) {
-    // Per-vertex colour: the part colour in the middle of the patch, fading to the edge colour toward the outline (no colour border). Working-space colours.
+  if ((src instanceof OwlDecal || src instanceof OwlSurface) && part.edgeColor !== undefined) {
+    // Per-vertex colour: the part colour where the weight is 1 (the middle of a decal; the body colour of the surface), fading to the edge colour (toward a decal outline; the
+    // wing tone on the wing masses of the surface): no colour border. Working-space colours.
     const centre = new Color(part.color);
     const edge = new Color(part.edgeColor);
     const rgb = new Float32Array(src.vertexCount * 3);
@@ -179,6 +182,7 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'wing':
     case 'loft':
     case 'plume':
+    case 'foot':
       return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);

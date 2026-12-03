@@ -354,13 +354,10 @@ test('L42 (L61) Insecta gets two antenna tubes (head shade) with club spheres; o
   assert.ok(!buildScene(base(), 'fresh').parts.some((p) => p.name.startsWith('antenna')));
 });
 
-test('L42 (structure round) Bubo keeps ear tufts, two closed flat plumes per side (no tube ends, no cap spheres); other birds have none', () => {
+test('L42 (massing round) Bubo keeps ONE ear tuft per side, a closed flat plume (no tube ends, no cap spheres); other birds have none', () => {
   const parts = buildScene(bubo(), 'fresh').parts;
-  for (const side of ['left', 'right']) {
-    assert.equal(part(parts, `ear-tuft-${side}-0`).kind, 'plume');
-    assert.equal(part(parts, `ear-tuft-${side}-1`).kind, 'plume');
-  }
-  assert.ok(!parts.some((p) => /^ear-tuft-(tip|root)-/.test(p.name)), 'no balls on the tufts');
+  for (const side of ['left', 'right']) assert.equal(part(parts, `ear-tuft-${side}-0`).kind, 'plume');
+  assert.ok(!parts.some((p) => /^ear-tuft-.*-1$/.test(p.name) || /^ear-tuft-(tip|root)-/.test(p.name)), 'one tuft per side, no balls');
   assert.ok(!buildScene(corvus(), 'fresh').parts.some((p) => p.name.startsWith('ear-tuft')));
 });
 

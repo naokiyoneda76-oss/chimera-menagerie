@@ -1,59 +1,19 @@
-// Fukuoka owl: one continuous rounded body with the head embedded in it, surface decals (face discs, eye layers) that follow that surface,
-// and the weather / droop / head-roll deformation of it. Pure TypeScript: no three.js, no DOM, no clock, no randomness.
+// Fukuoka owl: one continuous upright body with the head embedded in it, surface decals (eye layers, lid) that follow that surface, and the weather / droop /
+// head-roll deformation of it. Pure TypeScript: no three.js, no DOM, no clock, no randomness.
 //
-// Source of the shape (read only, nothing merged or copied as code): the fresh-owl of #84 (pichon/fresh-zoo, bfc539e). Its body is the exponential
-// smooth union (k = 17) of two ellipsoids, a belly (centre y 1.24, semi axes 1.22 / 1.22 / 1.08) and a head dome (centre y 1.62, semi axes
-// 1.05 / 1.02 / 0.93). That field is ported below (`owlEggField`) and the effective cross-section is its zero level set, found by bisection, not
-// the ellipsoid semi axes. Ring half widths are measured along x and z; at every other angle the section is an ellipse to 2e-5 of the height.
-// Lengths in the "unit" space below are #84 units (ground y = 0, the ear tuft tip tops out at 3.02). The world scale is `OWL_SCALE`.
+// Massing round (design stage 4a): the body is NOT a surface of revolution any more. A neutral profile (`OWL_TORSO`: half width, half depth and the ring
+// centre offset over the height) gives a slender perched torso (chest about 0.48 of the height wide, head about 0.73 of the chest, a waist above the feet),
+// and each ring section is then shaped by lobes: a folded wing mass on each flank that runs from the shoulder to the rump, thigh lobes at the lower front,
+// and two shallow eye sockets. The wings carry a second vertex colour (the tone weight). Lengths in the "unit" space below are #84 units (ground y = 0, the crown
+// at 2.64, the old tuft reference at 3.02). The world scale is `OWL_SCALE`.
 
 export type V3 = [number, number, number];
 
-// ---- #84 body field (ported, pure) ----
-const FIELD_K = 17;
-const FIELD_MARGIN = 7.5 / FIELD_K;
-const EGG: readonly { c: V3; r: V3 }[] = [
-  { c: [0, 1.24, 0], r: [1.22, 1.22, 1.08] },
-  { c: [0, 1.62, 0], r: [1.05, 1.02, 0.93] },
-];
-
-function ellipsoidDist(e: { c: V3; r: V3 }, x: number, y: number, z: number): number {
-  const px = x - e.c[0];
-  const py = y - e.c[1];
-  const pz = z - e.c[2];
-  const [a, b, d] = e.r;
-  const k0 = Math.hypot(px / a, py / b, pz / d);
-  const k1 = Math.hypot(px / (a * a), py / (b * b), pz / (d * d));
-  if (k1 < 1e-9) return -Math.min(a, b, d);
-  return (k0 * (k0 - 1)) / k1;
-}
-
-// Smooth-union field value: negative inside, zero on the surface. Same bounding-box rule as #84 (a point outside a primitive's box, grown by the
-// field margin, gets no contribution from it).
-export function owlEggField(x: number, y: number, z: number): number {
-  let sum = 0;
-  for (const e of EGG) {
-    const m = Math.max(...e.r) + FIELD_MARGIN;
-    if (Math.abs(x - e.c[0]) > m || Math.abs(y - e.c[1]) > m || Math.abs(z - e.c[2]) > m) continue;
-    sum += Math.exp(-FIELD_K * ellipsoidDist(e, x, y, z));
-  }
-  return sum > 0 ? Math.min(FIELD_MARGIN, -Math.log(sum) / FIELD_K) : FIELD_MARGIN;
-}
-
-function bisect(inside: (t: number) => boolean, lo: number, hi: number): number {
-  for (let i = 0; i < 55; i++) {
-    const m = (lo + hi) / 2;
-    if (inside(m)) lo = m;
-    else hi = m;
-  }
-  return (lo + hi) / 2;
-}
-
 // ---- constants (unit space) ----
-export const OWL_YB = 1.25; // ring at the head group origin: nothing above it bends, so the head above is rigid
-export const OWL_ROLL_Y = 1.69; // #85: centre of the head tilt
-export const OWL_ROLL_FROM = 1.32; // #85: head tilt weight smoothstep(1.32, 2.27, y)
-export const OWL_ROLL_TO = 2.27;
+export const OWL_YB = 1.72; // ring at the head group origin (the neck): nothing above it bends, so the head above is rigid
+export const OWL_ROLL_Y = 2.2; // #85: centre of the head tilt
+export const OWL_ROLL_FROM = 1.65; // #85: head tilt weight smoothstep(1.65, 2.64, y)
+export const OWL_ROLL_TO = 2.64;
 export const OWL_FRAMING_TIP = { y: 2.92, r: 0.1 } as const; // the tip of the original #84 outer tuft (end point y, end radius): the owl's stage framing keeps this reference height
 export const OWL_TUFT_TIP_TOP = OWL_FRAMING_TIP.y + OWL_FRAMING_TIP.r; // highest point of the original long tuft. Only the scale reference now: the polished tufts are shorter and end below it
 export const OWL_NEUTRAL_HEIGHT = 3.1616; // world height of the L58 owl at bulk 1 / neutral posture (its framing.height), so the stage framing is unchanged
@@ -63,8 +23,8 @@ export const OWL_BELLY_TO = 1.6;
 export const OWL_WEATHER_RESPONSE = 0.5; // share of (bulk x posture width - 1) that reaches the mid-spine radii
 export const OWL_LEAN_FROM = 0.08;
 export const OWL_LEAN_PEAK = 0.72;
-export const OWL_LEAN_BACK = 0.8; // the lean is straightened again between here and OWL_YB, so the head is translated and not turned
-export const OWL_DROOP_FROM = 0.65;
+export const OWL_LEAN_BACK = 0.9; // the lean is straightened again between here and OWL_YB, so the head is translated and not turned
+export const OWL_DROOP_FROM = 0.7;
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -94,10 +54,44 @@ function slopes(y: Float64Array, v: Float64Array): Float64Array {
   return s;
 }
 
+// Neutral torso (unit space): half width rx, half depth rz and, below, the ring centre offset (owlChestZ). Control points joined by a monotone cubic (no overshoot):
+// a waist above the feet, the chest widest at y 1.1, a sloping shoulder, a faint neck at y 1.75 and a head about 0.73 of the chest wide with a round crown at 2.64.
+export const OWL_TORSO = {
+  y: [0.02, 0.12, 0.28, 0.5, 0.8, 1.1, 1.35, 1.6, 1.75, 1.95, 2.15, 2.3, 2.45, 2.57, 2.64],
+  rx: [0, 0.2, 0.31, 0.39, 0.55, 0.67, 0.66, 0.58, 0.5, 0.49, 0.5, 0.49, 0.41, 0.25, 0],
+  rz: [0, 0.17, 0.25, 0.32, 0.44, 0.53, 0.53, 0.48, 0.42, 0.42, 0.45, 0.44, 0.37, 0.22, 0],
+} as const;
+function pchip(xs: readonly number[], ys: readonly number[], x: number): number {
+  const n = xs.length;
+  if (x <= xs[0]!) return ys[0]!;
+  if (x >= xs[n - 1]!) return ys[n - 1]!;
+  let i = 0;
+  while (i + 2 < n && xs[i + 1]! <= x) i++;
+  const d = (k: number): number => (ys[k + 1]! - ys[k]!) / (xs[k + 1]! - xs[k]!);
+  const slope = (k: number): number => {
+    if (k === 0 || k === n - 1) return k === 0 ? d(0) : d(n - 2);
+    const a = d(k - 1);
+    const b = d(k);
+    if (a * b <= 0) return 0;
+    const h0 = xs[k]! - xs[k - 1]!;
+    const h1 = xs[k + 1]! - xs[k]!;
+    const w1 = 2 * h1 + h0;
+    const w2 = h1 + 2 * h0;
+    return (w1 + w2) / (w1 / a + w2 / b);
+  };
+  const h = xs[i + 1]! - xs[i]!;
+  const t = (x - xs[i]!) / h;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * ys[i]! + (t3 - 2 * t2 + t) * h * slope(i) + (-2 * t3 + 3 * t2) * ys[i + 1]! + (t3 - t2) * h * slope(i + 1);
+}
+export const owlTorsoRx = (y: number): number => Math.max(0, pchip(OWL_TORSO.y, OWL_TORSO.rx, y));
+export const owlTorsoRz = (y: number): number => Math.max(0, pchip(OWL_TORSO.y, OWL_TORSO.rz, y));
+
 function table(): Table {
   if (TABLE !== null) return TABLE;
-  const yBottom = bisect((m) => owlEggField(0, m, 0) < 0, 1.24, -1);
-  const yTop = bisect((m) => owlEggField(0, m, 0) < 0, 1.62, 3);
+  const yBottom = OWL_TORSO.y[0]!;
+  const yTop = OWL_TORSO.y[OWL_TORSO.y.length - 1]!;
   const ys: number[] = [];
   for (let i = 0; i < TABLE_COSINE_SAMPLES; i++) ys.push(yBottom + ((yTop - yBottom) * (1 - Math.cos((Math.PI * i) / (TABLE_COSINE_SAMPLES - 1)))) / 2);
   for (const extra of [OWL_YB, OWL_ROLL_Y]) if (!ys.some((v) => Math.abs(v - extra) < 1e-9)) ys.push(extra);
@@ -106,15 +100,12 @@ function table(): Table {
   const y = Float64Array.from(ys);
   const u = new Float64Array(n);
   const w = new Float64Array(n);
-  for (let i = 1; i < n - 1; i++) {
-    const yy = y[i]!;
-    const rx = bisect((m) => owlEggField(m, yy, 0) < 0, 0, 3);
-    const rz = bisect((m) => owlEggField(0, yy, m) < 0, 0, 3);
+  for (let i = 0; i < n; i++) {
+    const rx = owlTorsoRx(y[i]!);
+    const rz = owlTorsoRz(y[i]!);
     u[i] = rx * rx;
     w[i] = rz * rz;
   }
-  y[0] = yBottom;
-  y[n - 1] = yTop;
   TABLE = { n, y, u, w, su: slopes(y, u), sw: slopes(y, w), yBottom, yTop };
   return TABLE;
 }
@@ -157,28 +148,11 @@ export const owlShapeParams = (sh: OwlShape): Record<string, number> => ({ s: sh
 // Mid-spine weight: 0 at the base, 1 over the belly, 0 again at the head.
 export const owlMidWeight = (y: number): number => smooth(0.3, 0.8, y) * (1 - smooth(1.1, 1.6, y));
 export const owlBellyWeight = (y: number): number => 1 - smooth(OWL_BELLY_FROM, OWL_BELLY_TO, y);
-// Structure round (perched raptor), refined in the contour round: the #84 egg is reshaped into a perched profile. Radius factor over the unit height y: the base
-// tapers to a waist above the feet (about half the chest width at y 0.35), the chest swells only slightly (+7% at y 1.1: no horizontal shelf), the shoulders slope
-// into a head about 0.84 of the chest width with faint cheeks at y 1.85, and a slight neck dip (about 1.4%) sits between them. A smooth product of bells and smoothsteps, no ring or joint; every consumer (surface, decals, lofts) reads it
-// through owlHalf. The chest also sits forward of the head line (owlChestZ), so the side view leans like a perched bird.
-export const OWL_PROFILE = {
-  baseTaper: 0.2, baseFrom: 0.15, baseTo: 0.95, // radius x (1 - taper) at the feet, none from baseTo up
-  chest: 0.07, chestY: 1.1, chestSigma: 0.34,
-  headShrink: 0.09, headFrom: 1.35, headTo: 1.8, // the head is narrower than the chest
-  cheek: 0.03, cheekY: 1.85, cheekSigma: 0.16,
-  neck: 0.05, neckY: 1.5, neckSigma: 0.12, // the dip between chest and head
-  chestForward: 0.09, chestForwardY: 0.95, chestForwardSigma: 0.42, // ring centres sit this far forward (unit space), none from OWL_YB up
-} as const;
+// Forward offset of the ring centres (unit space): the breast sits a little ahead of the head line, back to 0 at the head-group origin ring so the head is not moved.
+export const OWL_CHEST_Z = { amp: 0.04, y: 0.95, sigma: 0.4 } as const;
 const bell = (y: number, c: number, sg: number): number => Math.exp(-0.5 * ((y - c) / sg) ** 2);
-export const owlProfileFactor = (y: number): number => {
-  const P = OWL_PROFILE;
-  return (1 - P.baseTaper * (1 - smooth(P.baseFrom, P.baseTo, y))) * (1 + P.chest * bell(y, P.chestY, P.chestSigma)) * (1 - P.headShrink * smooth(P.headFrom, P.headTo, y))
-    * (1 + P.cheek * bell(y, P.cheekY, P.cheekSigma)) * (1 - P.neck * bell(y, P.neckY, P.neckSigma));
-};
-export const owlNeckFactor = owlProfileFactor; // R2 name, kept for the callers
-// Forward offset of the ring centres (unit space): the chest leans forward of the head line, back to 0 at the head-group origin ring so the head is not moved.
-export const owlChestZ = (y: number): number => OWL_PROFILE.chestForward * bell(y, OWL_PROFILE.chestForwardY, OWL_PROFILE.chestForwardSigma) * (1 - smooth(1.0, OWL_YB, y));
-export const owlRadiusFactor = (sh: OwlShape, y: number): number => (1 + (sh.fullness - 1) * owlMidWeight(y)) * (1 + (sh.mx - 1) * owlBellyWeight(y)) * owlNeckFactor(y);
+export const owlChestZ = (y: number): number => OWL_CHEST_Z.amp * bell(y, OWL_CHEST_Z.y, OWL_CHEST_Z.sigma) * (1 - smooth(1.0, OWL_YB, y));
+export const owlRadiusFactor = (sh: OwlShape, y: number): number => (1 + (sh.fullness - 1) * owlMidWeight(y)) * (1 + (sh.mx - 1) * owlBellyWeight(y));
 // Half widths (x, z) of the weathered body, unit space.
 export function owlHalf(sh: OwlShape, y: number): [number, number] {
   const [a, b] = owlNeutralHalf(y);
@@ -308,6 +282,23 @@ export class OwlSpine {
   }
 }
 
+// The owl's stage framing keeps the numbers of the earlier rounds exactly: its reference top is the old tuft tip (OWL_FRAMING_TIP) carried by the old spine, whose head ring
+// sat at y 1.25 with the lean straightened over 0.8 to 1.25. This is that pivot height, integrated numerically (the massing round moved the real head ring to 1.72).
+export function owlLegacyPivotY(sh: OwlShape): number {
+  const y0 = 0.02;
+  const y1 = 1.25;
+  const n = 6000;
+  let cy = owlMapY(sh, y0);
+  for (let i = 0; i < n; i++) {
+    const a = y0 + ((y1 - y0) * i) / n;
+    const b = y0 + ((y1 - y0) * (i + 1)) / n;
+    const m = (a + b) / 2;
+    const phi = sh.lean * smooth(OWL_LEAN_FROM, OWL_LEAN_PEAK, m) * (1 - smooth(0.8, 1.25, m));
+    cy += (owlMapY(sh, b) - owlMapY(sh, a)) * Math.cos(phi);
+  }
+  return cy;
+}
+
 // Spine facts for the scene description (pivot of the head group at head angle theta, top of the body).
 export function owlSpineFacts(sh: OwlShape, theta: number): { pivot: V3; top: number; restPivotY: number } {
   const sp = new OwlSpine(sh);
@@ -315,13 +306,73 @@ export function owlSpineFacts(sh: OwlShape, theta: number): { pivot: V3; top: nu
   return { pivot: sp.pivot(), top: sp.top(), restPivotY: sp.wy[sp.iPivot]! };
 }
 
+// ---- ring sections: wing masses, thighs and eye sockets (massing round) ----
+// A section is the neutral ellipse (rx, rz) scaled per angle psi (0 = +x side, pi / 2 = front, negative = back) by `scale`, so everything below is a smooth lobe in
+// one continuous surface, not a separate part. `wing` is the tone weight of the folded wing mass (0 = body colour, 1 = wing tone).
+export const OWL_WING_MASS = { top: 1.6, bottom: 0.26, amp: 0.1, psi0: 0.45, psi1: -1.0, sig0: 0.6, sig1: 0.3, drop: 1.0 } as const;
+export const OWL_THIGH = { y: 0.32, sigY: 0.2, psi: 0.6, sigPsi: 0.5, amp: 0.2 } as const;
+export const OWL_SOCKET = { depth: 0.035, sigma: 0.14 } as const; // unit space; the eye centres are OWL_EYE_84
+const TAU = 2 * Math.PI;
+const wrapPi = (a: number): number => {
+  const t = (((a + Math.PI) % TAU) + TAU) % TAU;
+  return t - Math.PI;
+};
+// Wing mass along the body: s = 0 at the shoulder (top), 1 at the rump (bottom). Amplitude and angular half width taper to the rump; the centre line sweeps from the
+// side of the body to the back.
+export function owlWingMass(y: number): { s: number; amp: number; psi: number; sig: number } {
+  const W = OWL_WING_MASS;
+  const s = (W.top - y) / (W.top - W.bottom);
+  if (s <= 0 || s >= 1) return { s, amp: 0, psi: W.psi0, sig: W.sig0 };
+  return {
+    s,
+    amp: W.amp * Math.sqrt(smooth(0, 0.12, s)) * Math.pow(1 - s, 0.8),
+    psi: W.psi0 + (W.psi1 - W.psi0) * Math.pow(s, W.drop),
+    sig: W.sig0 + (W.sig1 - W.sig0) * s,
+  };
+}
+// Distance of the eye socket kernel at unit (x, y) (1 at the centre of an eye): used by the surface and by the decals that lie in the sockets.
+export function owlSocketKernel(x: number, y: number): number {
+  const ex = OWL_EYE_84.x;
+  const dy = y - OWL_EYE_84.y;
+  const dl = (x + ex) ** 2 + dy * dy;
+  const dr = (x - ex) ** 2 + dy * dy;
+  return Math.exp(-Math.min(dl, dr) / (2 * OWL_SOCKET.sigma ** 2));
+}
+// Surface offset (unit space, negative = into the head) at the front-view point (x, y): the shallow socket. Eye layers add their own small offsets on top.
+export const owlFaceHeight = (x: number, y: number): number => -OWL_SOCKET.depth * owlSocketKernel(x, y);
+// rxu, rzu: the section half axes in unit space at this ring (for the socket depth in relative terms).
+export function owlSection(y: number, psi: number, rxu: number, rzu: number): { scale: number; wing: number } {
+  let scale = 1;
+  let wing = 0;
+  const m = owlWingMass(y);
+  if (m.amp > 0) {
+    const g = Math.max(Math.exp(-0.5 * (wrapPi(psi - m.psi) / m.sig) ** 2), Math.exp(-0.5 * (wrapPi(Math.PI - psi - m.psi) / m.sig) ** 2));
+    scale += m.amp * g;
+    wing = Math.min(1, (g * m.amp) / (OWL_WING_MASS.amp * 0.35));
+  }
+  const T = OWL_THIGH;
+  const ty = Math.exp(-0.5 * ((y - T.y) / T.sigY) ** 2);
+  if (ty > 1e-3) {
+    const g = Math.max(Math.exp(-0.5 * (wrapPi(psi - (Math.PI / 2 - T.psi)) / T.sigPsi) ** 2), Math.exp(-0.5 * (wrapPi(psi - (Math.PI / 2 + T.psi)) / T.sigPsi) ** 2));
+    scale += T.amp * ty * g;
+  }
+  if (y > 1.8 && Math.sin(psi) > 0) {
+    const x = rxu * Math.cos(psi);
+    const k = owlSocketKernel(x, y) * smooth(0, 0.3, Math.sin(psi));
+    const rl = Math.hypot(x, rzu * Math.sin(psi)) || 1;
+    scale -= (OWL_SOCKET.depth * k) / rl;
+  }
+  return { scale, wing };
+}
+
 // ---- the continuous surface mesh (the only tessellated owl surface; buffers are allocated once and rewritten in place) ----
 export interface OwlTessellation {
   rings: number; // including the two pole rings
   sides: number;
 }
-// Chosen by measurement (see owl-body.test.ts): 28 rings (26 full rings and two poles) x 30 sides = 782 vertices, 1560 triangles.
-export const OWL_TESSELLATION: OwlTessellation = { rings: 28, sides: 30 };
+// Chosen by measurement (see owl-body.test.ts): 48 rings (46 full rings and two poles) x 48 sides = 2210 vertices, 4416 triangles; the wing lobes and eye sockets need
+// the extra sides and the head and shoulders the extra rings.
+export const OWL_TESSELLATION: OwlTessellation = { rings: 48, sides: 48 };
 
 // Greedy chord refinement on the neutral outline (both half widths): returns dense indices, poles first and last.
 export function owlRingIndices(count: number): number[] {
@@ -330,12 +381,22 @@ export function owlRingIndices(count: number): number[] {
   const rzF = new Float64Array(t.n); // front and back of the ring on the z axis (the chest is offset forward)
   const rzB = new Float64Array(t.n);
   for (let i = 0; i < t.n; i++) {
-    const f = owlProfileFactor(t.y[i]!); // the profile (waist, chest, head) is part of the neutral outline the rings must resolve
     const dz = owlChestZ(t.y[i]!);
-    rx[i] = Math.sqrt(Math.max(0, t.u[i]!)) * f;
-    const rz = Math.sqrt(Math.max(0, t.w[i]!)) * f;
+    rx[i] = Math.sqrt(Math.max(0, t.u[i]!));
+    const rz = Math.sqrt(Math.max(0, t.w[i]!));
     rzF[i] = rz + dz;
     rzB[i] = -rz + dz;
+  }
+  // The lobes (wing masses, thighs, sockets) change the section radius at other angles too: refine on a fan of angles as well.
+  const fan: Float64Array[] = [];
+  for (const psi of [0.3, 0.7, 1.1, -0.4, -0.9, -1.3, Math.PI - 0.7, Math.PI + 0.9]) {
+    const col = new Float64Array(t.n);
+    for (let i = 0; i < t.n; i++) {
+      const a = Math.sqrt(Math.max(0, t.u[i]!));
+      const b = Math.sqrt(Math.max(0, t.w[i]!));
+      col[i] = (owlSection(t.y[i]!, psi, a, b).scale * 1) / Math.sqrt((Math.cos(psi) / (a || 1e-9)) ** 2 + (Math.sin(psi) / (b || 1e-9)) ** 2);
+    }
+    fan.push(col);
   }
   const dev = (r: Float64Array, i: number, a: number, b: number): number => {
     const ax = t.y[a]!;
@@ -351,7 +412,8 @@ export function owlRingIndices(count: number): number[] {
     let wi = -1;
     for (let a = 0; a + 1 < idx.length; a++) {
       for (let i = idx[a]! + 1; i < idx[a + 1]!; i++) {
-        const e = Math.max(dev(rx, i, idx[a]!, idx[a + 1]!), dev(rzF, i, idx[a]!, idx[a + 1]!), dev(rzB, i, idx[a]!, idx[a + 1]!));
+        let e = Math.max(dev(rx, i, idx[a]!, idx[a + 1]!), dev(rzF, i, idx[a]!, idx[a + 1]!), dev(rzB, i, idx[a]!, idx[a + 1]!));
+        for (const c of fan) e = Math.max(e, dev(c, i, idx[a]!, idx[a + 1]!));
         if (e > worst) {
           worst = e;
           wi = i;
@@ -388,6 +450,8 @@ export class OwlSurface {
   private readonly sn: Float64Array;
   private readonly push: number;
   private readonly k: number;
+  private readonly sect: Float32Array; // per vertex section scale (wing masses, thighs, sockets)
+  readonly fade: Float32Array; // per vertex colour weight: 1 = the part colour (body), 0 = the edge colour (the wing tone)
   private worldPivot: V3 = [0, 0, 0];
 
   // k: the mesh is scaled by k in the scene (world = k x local); positions are written in local units.
@@ -408,6 +472,20 @@ export class OwlSurface {
     this.vertexCount = R * S + 2;
     this.positions = new Float32Array(this.vertexCount * 3);
     this.normals = new Float32Array(this.vertexCount * 3);
+    this.sect = new Float32Array(R * S).fill(1);
+    this.fade = new Float32Array(this.vertexCount).fill(1);
+    for (let r = 0; r < R; r++) {
+      const i = this.ring[r + 1]!;
+      const y = this.spine.uy[i]!;
+      const f = owlRadiusFactor(shape, y);
+      const rxu = (Math.sqrt(Math.max(0, table().u[i]!)) * f) || 0;
+      const rzu = (Math.sqrt(Math.max(0, table().w[i]!)) * f) || 0;
+      for (let j = 0; j < S; j++) {
+        const sec = owlSection(y, (2 * Math.PI * j) / S, rxu, rzu);
+        this.sect[r * S + j] = sec.scale;
+        this.fade[1 + r * S + j] = 1 - sec.wing;
+      }
+    }
     const tri: number[] = [];
     const top = this.vertexCount - 1;
     for (let j = 0; j < S; j++) {
@@ -460,8 +538,9 @@ export class OwlSurface {
       const rz = sp.rz[i]! * this.push;
       const psi = roll * sp.rw[i]!;
       for (let j = 0; j < S; j++) {
-        const a = rx * this.cs[j]!;
-        const b = rz * this.sn[j]!;
+        const sc = this.sect[r * S + j]!;
+        const a = rx * this.cs[j]! * sc;
+        const b = rz * this.sn[j]! * sc;
         put(
           (1 + r * S + j) * 3,
           f.centre[0] + f.x[0] * a + f.z[0] * b,
@@ -557,12 +636,10 @@ export function owlSpline(ctrl: readonly (readonly number[])[], samples: number)
   }
   return out;
 }
-// (x, y, z, radius) control points of the right tuft (left mirrors x). Outer plume, then inner plume.
-// Contour round: ONE low feather tuft per side, two overlapping closed plumes of nearly the same tone (OwlPlume): the main plume leans about 12 degrees outward and ends
-// in a round tip of radius 0.19; a shorter plume sits behind it and peeks out beyond it, so the pair reads as one layered tuft. No cap spheres.
+// (x, y, z, radius) control points of the right tuft (left mirrors x). Massing round: ONE low feather tuft per side, a single closed plume (OwlPlume) that sinks into the
+// crown and leans about 6 degrees outward, ending in a round tip of radius 0.10; it rises 0.06 above the crown (0.02 of the height). No cap spheres, no second plume.
 export const OWL_TUFT_CONTROL: readonly (readonly (readonly [number, number, number, number])[])[] = [
-  [[0.4, 2.33, -0.02, 0.27], [0.43, 2.45, -0.01, 0.25], [0.45, 2.55, 0.0, 0.19]],
-  [[0.5, 2.3, -0.14, 0.22], [0.53, 2.4, -0.14, 0.2], [0.55, 2.47, -0.14, 0.15]],
+  [[0.28, 2.34, -0.02, 0.17], [0.305, 2.46, -0.01, 0.155], [0.32, 2.58, 0.0, 0.11]],
 ];
 export const OWL_TUFT_FLAT = 0.4; // z squash of a tuft
 export const OWL_TUFT_SAMPLES = 16;
@@ -571,15 +648,11 @@ export function owlTuft(plume: number): { points: V3[]; radius: number[] } {
   return { points: samples.map((p) => [p[0]!, p[1]!, p[2]!] as V3), radius: samples.map((p) => Math.max(0.001, p[3]!)) };
 }
 
-// ---- #84 beak and eyes (unit space) ----
-// Round 2 beak: a hooked, laterally narrowed bill. Its root is sunk 0.06 into the face (no cone seat), it runs forward and curves down to a rounded tip.
+// ---- beak and eyes (unit space; the massing round scales them to the slender head, whose half width is about 0.46) ----
+// A hooked, laterally narrowed bill. Its root is sunk 0.04 into the face (no cone seat), it runs forward and curves down to a rounded tip.
 // `length`: path scale, `drop`: how far the hook falls (share of the length), `radius`: the root radius.
-export const OWL_BEAK_84 = { x: 0, y: 1.78, radius: 0.14, length: 0.42, drop: 0.55, off: -0.06, narrow: 0.6 } as const;
-export const OWL_EYE_84 = { x: 0.34, y: 2.03, r: 0.3, irisR: 0.145, pupilR: 0.14 } as const;
-// Structure round: ONE face plane carries both eyes. Its outline is the smooth heart (soft union of two ellipses `x` apart, semi axes rx, ry) centred at (0, y);
-// its height eases from `lift` on the plateau (inside 40% of the radius) to 0 at the outline (smootherstep), so there is no cut-out border, no rim and no
-// scallops. The rim lies `base` (0.02, above the chord error of the tessellated body, so the rim cannot z-fight into a jagged line) above the surface. Everything on the face (eye layers, lid) follows owlFaceHeight, so nothing hovers over the slope.
-export const OWL_FACE = { x: 0.3, y: 2.0, rx: 0.42, ry: 0.42, soft: 0.12, base: 0.02, lift: 0.03, from: 0.4 } as const;
+export const OWL_BEAK_84 = { x: 0, y: 2.1, radius: 0.09, length: 0.3, drop: 0.55, off: -0.04, narrow: 0.6 } as const;
+export const OWL_EYE_84 = { x: 0.2, y: 2.27, r: 0.16, irisR: 0.08, pupilR: 0.076 } as const;
 const sstepK = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * t * (t * (6 * t - 15) + 10);
@@ -600,15 +673,6 @@ export function owlHeartRadius(t: number, rx: number, ry: number, hx: number, so
     else hi = m;
   }
   return (lo + hi) / 2;
-}
-// Face height above the body surface at the unit-space point (x, y) (the plane is read off the front view): base + lift on the plateau, base at the outline.
-export function owlFaceHeight(x: number, y: number): number {
-  const F = OWL_FACE;
-  const dx = x;
-  const dy = y - F.y;
-  const R = owlHeartRadius(Math.atan2(dy, dx), F.rx, F.ry, F.x, F.soft);
-  const rho = Math.hypot(dx, dy) / R;
-  return F.base + F.lift * (1 - sstepK(F.from, 1, rho));
 }
 // ---- analytic surface of the weathered body, for placement and projection of surface details ----
 function surfaceF(sh: OwlShape, x: number, y: number, z: number): number {
@@ -891,7 +955,7 @@ export const owlLoftSpecOf = (p: Record<string, number>): OwlLoftSpec => {
 export const owlLoftParams = (sp: Partial<OwlLoftSpec>): Record<string, number> => ({ ...owlLoftSpecOf({}), ...sp } as unknown as Record<string, number>);
 const loftShape = (s: number, sp: OwlLoftSpec): number =>
   sp.lens === 3
-    ? Math.sqrt(smooth(0, 0.1, s)) * (1 - 0.93 * Math.pow(s, 1.1)) * Math.sqrt(1 - smooth(0.9, 1, s)) // a feather wedge: widest at the root, tapering to a narrow rounded tip
+    ? Math.sqrt(smooth(0, sp.rootLen, s)) * (1 - 0.93 * Math.pow(s, 1.1)) * Math.sqrt(1 - smooth(0.9, 1, s)) // a feather wedge: widest at the root, tapering to a narrow rounded tip
     : sp.lens === 2
     ? Math.sqrt(smooth(0, 0.2, s)) * Math.sqrt(1 - smooth(0.78, 1, s)) // rounded at both ends, widest in the middle and toward the end
     : sp.lens !== 0 ? Math.pow(Math.sin(Math.PI * s), 0.6) : Math.pow(1 - s, sp.round) * Math.sqrt(smooth(0, sp.rootLen, s)); // d(s): 0 at both ends
@@ -1107,6 +1171,83 @@ export class OwlPlume {
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const out = (P[probe]! - rings[0]!.c[0]) * nx + (P[probe + 1]! - rings[0]!.c[1]) * ny + (P[probe + 2]! - rings[0]!.c[2]) * nz;
     if (out < 0) for (let t = 0; t < tri.length; t += 3) [tri[t + 1], tri[t + 2]] = [tri[t + 2]!, tri[t + 1]!];
+    this.indices = Uint16Array.from(tri);
+    const N = this.normals;
+    for (let t = 0; t < tri.length; t += 3) {
+      const a = tri[t]! * 3, b = tri[t + 1]! * 3, c = tri[t + 2]! * 3;
+      const ax = P[b]! - P[a]!, ay = P[b + 1]! - P[a + 1]!, az = P[b + 2]! - P[a + 2]!;
+      const bx = P[c]! - P[a]!, by = P[c + 1]! - P[a + 1]!, bz = P[c + 2]! - P[a + 2]!;
+      const fx = ay * bz - az * by, fy = az * bx - ax * bz, fz = ax * by - ay * bx;
+      for (const o of [a, b, c]) {
+        N[o] = N[o]! + fx;
+        N[o + 1] = N[o + 1]! + fy;
+        N[o + 2] = N[o + 2]! + fz;
+      }
+    }
+    for (let v = 0; v < this.vertexCount; v++) {
+      const o = v * 3;
+      const l = Math.hypot(N[o]!, N[o + 1]!, N[o + 2]!) || 1;
+      N[o] = N[o]! / l;
+      N[o + 1] = N[o + 1]! / l;
+      N[o + 2] = N[o + 2]! / l;
+    }
+  }
+}
+
+// ---- feet (massing round): ONE foot volume per side, a feathered palm with three toes merged into it, flat on the ground ----
+// A dome over a star-shaped outline (world units): the palm of radius r0 with three toe lobes of length `len` fanned `spread` radians either side of the forward
+// direction. The height eases to 0 at the rim, so the foot rests on y = 0 and its toes are lobes of the same surface, not separate beads.
+export interface OwlFootSpec {
+  cx: number; // palm centre (world units)
+  cz: number;
+  r0: number; // palm radius
+  len: number; // toe lobe length beyond the palm
+  spread: number; // angle of the outer toes from straight ahead (radians)
+  hgt: number; // height of the dome
+}
+export const owlFootSpecOf = (p: Record<string, number>): OwlFootSpec => ({ cx: p.cx ?? 0, cz: p.cz ?? 0, r0: p.r0 ?? 0.09, len: p.len ?? 0.17, spread: p.spread ?? 0.38, hgt: p.hgt ?? 0.07 });
+// Outline radius at the angle th (0 = forward +z, positive toward +x).
+export function owlFootRadius(sp: OwlFootSpec, th: number): number {
+  let r = sp.r0;
+  for (const c of [-sp.spread, 0, sp.spread]) r += sp.len * Math.exp(-0.5 * (wrapPi(th - c) / 0.17) ** 2);
+  return r;
+}
+export class OwlFoot {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint16Array;
+  readonly vertexCount: number;
+  constructor(sp: OwlFootSpec, rings = 7, segs = 72) {
+    this.vertexCount = 1 + rings * segs;
+    this.positions = new Float32Array(this.vertexCount * 3);
+    this.normals = new Float32Array(this.vertexCount * 3);
+    const P = this.positions;
+    P.set([sp.cx, sp.hgt, sp.cz], 0);
+    for (let r = 1; r <= rings; r++) {
+      const rho = r / rings;
+      for (let s = 0; s < segs; s++) {
+        const th = -Math.PI + (2 * Math.PI * s) / segs;
+        const R = owlFootRadius(sp, th);
+        const infl = Math.min(1, Math.max(0, (R - sp.r0) / sp.len));
+        const o = (1 + (r - 1) * segs + s) * 3;
+        P[o] = sp.cx + R * rho * Math.sin(th);
+        P[o + 1] = sp.hgt * (1 - 0.35 * infl * rho) * Math.pow(Math.max(0, 1 - rho * rho), 0.6);
+        P[o + 2] = sp.cz + R * rho * Math.cos(th);
+      }
+    }
+    const tri: number[] = [];
+    for (let s = 0; s < segs; s++) tri.push(0, 1 + s, 1 + ((s + 1) % segs));
+    for (let r = 1; r < rings; r++) {
+      const a = 1 + (r - 1) * segs;
+      const b = 1 + r * segs;
+      for (let s = 0; s < segs; s++) {
+        const s2 = (s + 1) % segs;
+        tri.push(a + s, b + s, b + s2, a + s, b + s2, a + s2);
+      }
+    }
+    // outward (up) orientation: flip when the first triangle's normal points down
+    const n0y = (P[(tri[1]! * 3) + 2]! - P[tri[0]! * 3 + 2]!) * (P[tri[2]! * 3]! - P[tri[0]! * 3]!) - (P[tri[1]! * 3]! - P[tri[0]! * 3]!) * (P[tri[2]! * 3 + 2]! - P[tri[0]! * 3 + 2]!);
+    if (n0y < 0) for (let t = 0; t < tri.length; t += 3) [tri[t + 1], tri[t + 2]] = [tri[t + 2]!, tri[t + 1]!];
     this.indices = Uint16Array.from(tri);
     const N = this.normals;
     for (let t = 0; t < tri.length; t += 3) {
