@@ -1,0 +1,737 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { CITIES } from '../data/cities.ts';
+import { generateCreature } from '../creature/generate.ts';
+import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
+import {
+  BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
+  advanceMotionTime, buildScene, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
+  butterflyWingGround, butterflyWingMasks, butterflyWingPoint, composeButterflyPose, headShade, liftButterflySpine, motionRates, wiltColor,
+  type ButterflyWingKind, type MotionRates, type ScenePart, type Vec3,
+} from './scene3d.ts';
+import { ORBIT_POLAR_MAX, ORBIT_POLAR_MIN, orbitOffset, reactionPose } from './interaction.ts';
+
+const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
+const T = '2025-01-01T00:00:00Z';
+const slicesFor = (code: number, temperatureC: number): FeedSlices => ({
+  weather: { values: { temperatureC, humidityPct: 60, weatherCode: code, windSpeedKmh: 15, windDirectionDeg: 90, precipitationMm: 1, observedAtUtc: T }, source: 'live', referenceTimeUtc: T },
+  seismic: { values: { eventCount: 8, maxMagnitude: 5.6, anyTsunami: true, generatedAtUtc: T }, source: 'live', referenceTimeUtc: T },
+  species: {
+    values: { scientificName: 'Papilio xuthus', canonicalName: 'Papilio xuthus', usageKey: 1, matchType: 'EXACT', klass: 'Insecta', family: 'Papilionidae', phylum: 'Arthropoda', genus: 'Papilio', resolvedAtUtc: T },
+    source: 'live', referenceTimeUtc: T,
+  },
+});
+const butterfly = (code = 61, t = 20): CreatureModel => generateCreature(slicesFor(code, t), tokyo);
+// One model per body plan, so the palettes vary.
+const PLAN_MODELS = (): CreatureModel[] => [[0, 5], [61, 20], [95, 35], [71, -5], [45, 15], [51, 28]].map(([c, t]) => butterfly(c!, t!));
+const variants = (): CreatureModel[] => {
+  const m = butterfly();
+  return [m, { ...m, bulk: 1, posture: 'neutral', postureTiltDeg: 0 }, { ...m, bulk: 0.8, posture: 'upright', postureTiltDeg: -12 }, { ...m, bulk: 1.3, posture: 'hunched', postureTiltDeg: 12 }];
+};
+const upright = (): CreatureModel => ({ ...butterfly(), bulk: 1, posture: 'neutral', postureTiltDeg: 0 });
+const HEALTHS: HealthState[] = ['fresh', 'stale', 'emergency'];
+const part = (parts: ScenePart[], name: string): ScenePart => {
+  const p = parts.find((x) => x.name === name);
+  assert.ok(p, `missing part ${name}`);
+  return p;
+};
+const deg = (r: number): number => (r * 180) / Math.PI;
+const rad = (d: number): number => (d * Math.PI) / 180;
+const near = (a: number, b: number, tol: number, msg = ''): void => assert.ok(Math.abs(a - b) <= tol, `${msg} ${a} vs ${b}`);
+const spineOf = (s: ReturnType<typeof buildScene>): ScenePart => part(s.parts, 'body');
+const world = (p: ScenePart): Vec3[] => (p.points as Vec3[]).map((q) => [q[0] * p.scale[0], q[1] * p.scale[0], q[2] * p.scale[0]]);
+const ribbons = (s: ReturnType<typeof buildScene>): ScenePart[] => s.parts.filter((p) => p.kind === 'ribbon');
+const kindOf = (p: ScenePart): ButterflyWingKind => (p.name.startsWith('fore') ? 'fore' : 'hind');
+const Hb = (s: ReturnType<typeof buildScene>): number => (2 * spineOf(s).scale[0]) / BUTTERFLY_BODY_WIDTH_PER_H;
+
+// ---- geometry helpers (closest point on a triangle, Ericson) ----
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function pointTriangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3): number {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+  const dist = (q: Vec3): number => Math.hypot(...sub(p, q));
+  const d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return dist(a);
+  const bp = sub(p, b);
+  const d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return dist(b);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return dist([a[0] + ab[0] * v, a[1] + ab[1] * v, a[2] + ab[2] * v]); }
+  const cp = sub(p, c);
+  const d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return dist(c);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return dist([a[0] + ac[0] * w, a[1] + ac[1] * w, a[2] + ac[2] * w]); }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / (d4 - d3 + (d5 - d6)); return dist([b[0] + (c[0] - b[0]) * w, b[1] + (c[1] - b[1]) * w, b[2] + (c[2] - b[2]) * w]); }
+  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
+  return dist([a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]);
+}
+const vert = (m: { positions: Float32Array }, i: number): Vec3 => [m.positions[i * 3]!, m.positions[i * 3 + 1]!, m.positions[i * 3 + 2]!];
+function distanceToMesh(p: Vec3, m: { positions: Float32Array; indices: Uint32Array }, from = 0, to = m.indices.length): number {
+  let best = Infinity;
+  for (let i = from; i < to; i += 3) {
+    const d = pointTriangle(p, vert(m, m.indices[i]!), vert(m, m.indices[i + 1]!), vert(m, m.indices[i + 2]!));
+    if (!Number.isNaN(d)) best = Math.min(best, d); // collapsed triangles at the ends have no plane
+  }
+  return best;
+}
+// Largest and mean distance of the vertices of a denser reference mesh from the coarse mesh.
+function spineError(sp: ScenePart, rings: number, segments: number, refRings: number, refSegments: number): { max: number; mean: number } {
+  const coarse = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, rings, segments);
+  const ref = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, refRings, refSegments);
+  let max = 0, sum = 0, n = 0;
+  for (let i = 0; i < ref.positions.length / 3; i += 3) {
+    const ring = Math.floor(i / refSegments);
+    const t = ref.ringT[ring]!;
+    let c = 0;
+    while (c < rings - 1 && coarse.ringT[c + 1]! < t) c++;
+    const lo = Math.max(0, c - 1) * segments * 6;
+    const hi = Math.min(rings, c + 2) * segments * 6;
+    const d = distanceToMesh(vert(ref, i), coarse, lo, hi);
+    max = Math.max(max, d);
+    sum += d;
+    n++;
+  }
+  return { max, mean: sum / n };
+}
+
+test('only Insecta gets the spine and the ribbon wings; other families have neither', () => {
+  const m = butterfly();
+  for (const h of HEALTHS) {
+    const s = buildScene(m, h);
+    assert.equal(s.parts.filter((p) => p.kind === 'spine').length, 1);
+    assert.equal(spineOf(s).name, 'body');
+    assert.equal(s.parts.filter((p) => p.kind === 'ribbon').length, 4);
+    assert.ok(!s.parts.some((p) => p.name === 'head' || p.name === 'neck'), 'no separate skull or neck part: the head is part of the spine');
+    assert.equal(s.headGroup.baseTilt, 0);
+  }
+  for (const f of ['Mammalia', 'Aves', 'Syngnathidae', 'Octopodidae', 'Zzz']) {
+    const s = buildScene({ ...butterfly(), headFamily: f }, 'fresh');
+    assert.ok(!s.parts.some((p) => p.kind === 'spine' || p.kind === 'ribbon' || p.flap !== undefined || p.color2 !== undefined), f);
+  }
+});
+
+test('spine rest profile: one swept tube from the ground, slim segmented abdomen, rounder thorax, head with a soft neck, closed ends', () => {
+  const s = buildScene(upright(), 'fresh');
+  const sp = spineOf(s);
+  assert.equal(sp.points!.length, 8);
+  const prof = sp.radiusProfile!;
+  assert.equal(prof[0]!.radius, 0);
+  assert.equal(prof[prof.length - 1]!.radius, 0);
+  assert.ok(prof.every((q, i) => i === 0 || q.t >= prof[i - 1]!.t) && prof[prof.length - 1]!.t === 1);
+  const k = sp.scale[0];
+  const pts = world(sp);
+  near(pts[0]![1], 0, 1e-3, 'bottom rests on the ground');
+  assert.ok(pts.every((q, i) => i === 0 || q[1] > pts[i - 1]![1]), 'rises monotonically');
+  const rAt = (lo: number, hi: number): number => Math.max(...prof.filter((q) => q.t >= lo && q.t <= hi).map((q) => q.radius * k));
+  const abdomen = rAt(0.1, 0.28);
+  const thorax = rAt(0.4, 0.55);
+  const head = rAt(0.7, 0.9);
+  const neck = Math.min(...prof.filter((q) => q.t > 0.55 && q.t < 0.66).map((q) => q.radius * k));
+  const waist = Math.min(...prof.filter((q) => q.t > 0.27 && q.t < 0.38).map((q) => q.radius * k));
+  assert.ok(abdomen < 0.5 * thorax, `slim abdomen ${abdomen} vs thorax ${thorax}`);
+  assert.ok(waist < abdomen && waist < thorax, 'a waist between abdomen and thorax');
+  assert.ok(neck < thorax && neck < head, `a neck between thorax ${thorax} and head ${head}: ${neck}`);
+  assert.ok(head > thorax && thorax > abdomen);
+  // the thorax is no wider than the shared body width (0.53H); the head is about the width of the head the eyes and antennae were laid out for
+  const H = Hb(s);
+  assert.ok((2 * thorax) / H < BUTTERFLY_BODY_WIDTH_PER_H * 0.75, 'slimmer than the old egg-shaped body');
+  near((2 * head) / H, 2 * Math.sqrt(BUTTERFLY_SKULL.semi[0] * BUTTERFLY_SKULL.semi[2]), 0.05, 'head width');
+  assert.ok(pts[4]![1] > pts[3]![1] && pts[5]![1] > pts[4]![1]);
+  assert.equal(sp.params.rings, BUTTERFLY_SPINE_RINGS);
+  assert.equal(sp.params.segments, BUTTERFLY_SPINE_SEGMENTS);
+});
+
+test('spine: description is plain JSON, deterministic, with the head group pivot on the spine and rest tilt 0 for every health', () => {
+  for (const m of variants()) {
+    for (const h of HEALTHS) {
+      const a = buildScene(m, h);
+      assert.deepEqual(JSON.parse(JSON.stringify(a)), a);
+      assert.deepEqual(buildScene(m, h), a);
+      assert.equal(a.headGroup.tilt, 0);
+      assert.deepEqual(a.headGroup.pivot, world(spineOf(a))[4]!.map((x) => Math.round(x * 1e4) / 1e4), 'pivot is the neck base knot');
+    }
+    assert.equal(buildScene(m, 'fresh').framing.height, buildScene(m, 'stale').framing.height, 'framing is health independent');
+  }
+});
+
+test('weather changes the mid-spine radius (monotonic, bounded), not the head lobe; the radius is the full body width at neutral', () => {
+  const ratios = [0.8, 0.9, 1, 1.1, 1.3].map((bulk) => {
+    const s = buildScene({ ...upright(), bulk }, 'fresh');
+    const sp = spineOf(s);
+    const rs = sp.radiusProfile!.map((q) => q.radius);
+    const mid = Math.max(...sp.radiusProfile!.filter((q) => q.t < 0.4).map((q) => q.radius));
+    const head = Math.max(...sp.radiusProfile!.filter((q) => q.t > 0.65).map((q) => q.radius));
+    assert.ok(rs.every(Number.isFinite));
+    return mid / head;
+  });
+  for (let i = 1; i < ratios.length; i++) assert.ok(ratios[i]! > ratios[i - 1]!, `mid / head grows with the bulk: ${ratios.join(', ')}`);
+  near(ratios[2]! / ratios[0]!, butterflyFullness(1) / butterflyFullness(0.8), 0.02);
+  assert.ok(butterflyFullness(0.8) >= 0.85 && butterflyFullness(1.3) <= 1.25 && butterflyFullness(1) === 1);
+  assert.ok(butterflyFullness(-5) >= 0.85 && butterflyFullness(9) <= 1.25, 'bounded');
+});
+
+test('posture lean: the spine leans about z (sign follows the tilt, mirror image for the opposite tilt); no tilt gives a straight spine', () => {
+  const m = upright();
+  const pts = (t: number): Vec3[] => world(spineOf(buildScene({ ...m, postureTiltDeg: t }, 'fresh')));
+  const flat = pts(0), a = pts(12), b = pts(-12);
+  assert.ok(flat.every((q) => q[0] === 0));
+  for (let i = 1; i < a.length; i++) {
+    assert.ok(a[i]![0] <= a[i - 1]![0] + 1e-9, 'positive tilt carries the top toward -x, like the old body tilt');
+    near(a[i]![0], -b[i]![0], 1e-3, 'mirror');
+    near(a[i]![1], b[i]![1], 1e-3, 'mirror');
+  }
+  assert.ok(a[7]![0] < -0.1);
+  // the lean grows smoothly up to the neck base and then stays: segment angles 0 -> tilt, then constant
+  const ang = (p: Vec3[], i: number): number => Math.atan2(-(p[i]![0] - p[i - 1]![0]), p[i]![1] - p[i - 1]![1]);
+  const segs = [1, 2, 3, 4, 5, 6, 7].map((i) => ang(a, i));
+  assert.ok(segs.every((v, i) => i === 0 || v >= segs[i - 1]! - 1e-4) && segs[0]! > 0);
+  near(segs[3]!, rad(12), 1e-4);
+  near(segs[6]!, rad(12), 1e-4);
+});
+
+test('wilt droop: one smooth forward bend of the head-side spine; the head group keeps rest tilt 0; description and wilt block agree on 6 degrees', () => {
+  const m = upright();
+  const f = buildScene(m, 'fresh');
+  for (const h of ['stale', 'emergency'] as HealthState[]) {
+    const w = buildScene(m, h);
+    assert.equal(w.headGroup.tilt, 0);
+    near(w.wilt!.headTilt, rad(6), 1e-9);
+  }
+  assert.equal(f.wilt, null);
+  // segment angles of the bent spine against the same spine without droop: 0 up to the neck base, a single ramp, then the droop angle stays
+  const input = { sw: 1.1, sy: 1.3, pivotY: 1.9, leanRad: 0, fullness: 1 };
+  const rest = butterflySpine({ ...input, droopRad: 0 }).ctrl;
+  const bent = butterflySpine({ ...input, droopRad: rad(6) }).ctrl;
+  const seg = (c: Vec3[], i: number): number => Math.atan2(c[i]![2] - c[i - 1]![2], c[i]![1] - c[i - 1]![1]);
+  const diffs = [1, 2, 3, 4, 5, 6, 7].map((i) => seg(bent, i) - seg(rest, i));
+  diffs.forEach((d, i) => {
+    assert.ok(d >= -1e-9 && d <= rad(6) + 1e-9, `angle ${deg(d)} stays between 0 and the droop`);
+    if (i > 0) assert.ok(d >= diffs[i - 1]! - 1e-9, 'monotonic');
+  });
+  near(diffs[3]!, 0, 1e-9, 'straight up to the neck base');
+  near(diffs[6]!, rad(6), 1e-9, 'head rigid at the droop angle');
+  // the head moves forward and down, the body below the neck base does not
+  assert.deepEqual(bent.slice(0, 5), rest.slice(0, 5));
+  assert.ok(bent[7]![2] > rest[7]![2] && bent[7]![1] < rest[7]![1]);
+  // in the scene the head parts are carried by the bent spine: the droop turns the eyes about x by the droop angle
+  const w = buildScene(m, 'stale');
+  near(part(w.parts, 'eye-left').rotation[0], rad(6), 1e-3);
+  assert.equal(part(f.parts, 'eye-left').rotation[0], 0);
+  // wilted: the whole spine is 5% lower and 2% wider, as the egg body was
+  const hf = Math.max(...world(spineOf(f)).map((q) => q[1]));
+  const hw = Math.max(...world(spineOf(w)).map((q) => q[1]));
+  assert.ok(hw / hf > 0.94 && hw / hf < 0.975, `height ratio ${hw / hf}`);
+  near(spineOf(w).scale[0] / spineOf(f).scale[0], 1.02, 1e-3);
+});
+
+test('spine mesh health: finite, closed ends, outward winding, every interior edge shared by two triangles', () => {
+  for (const m of variants()) {
+    for (const h of ['fresh', 'stale'] as HealthState[]) {
+      const sp = spineOf(buildScene(m, h));
+      const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS);
+      const n = (BUTTERFLY_SPINE_RINGS + 1) * BUTTERFLY_SPINE_SEGMENTS;
+      assert.equal(mesh.positions.length, n * 3);
+      assert.equal(mesh.indices.length, BUTTERFLY_SPINE_RINGS * BUTTERFLY_SPINE_SEGMENTS * 6);
+      assert.ok(mesh.positions.every(Number.isFinite));
+      assert.ok(mesh.indices.every((i) => i < n));
+      // ends collapse to a point
+      for (const ring of [0, BUTTERFLY_SPINE_RINGS]) {
+        const first = vert(mesh, ring * BUTTERFLY_SPINE_SEGMENTS);
+        for (let s = 1; s < BUTTERFLY_SPINE_SEGMENTS; s++) near(Math.hypot(...sub(vert(mesh, ring * BUTTERFLY_SPINE_SEGMENTS + s), first)), 0, 1e-6);
+      }
+      // signed volume > 0 means the triangles face outward
+      let vol = 0;
+      const edges = new Map<string, number>();
+      for (let i = 0; i < mesh.indices.length; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => vert(mesh, mesh.indices[i + k]!)) as [Vec3, Vec3, Vec3];
+        vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+        for (let k = 0; k < 3; k++) {
+          const u = mesh.indices[i + k]!, v = mesh.indices[i + ((k + 1) % 3)]!;
+          const key = u < v ? `${u}-${v}` : `${v}-${u}`;
+          edges.set(key, (edges.get(key) ?? 0) + 1);
+        }
+      }
+      assert.ok(vol > 0, `outward winding, volume ${vol}`);
+      // the end rings are collapsed, so their ring edges are degenerate; every other edge is shared by exactly two triangles
+      const bad = [...edges.entries()].filter(([key, c]) => {
+        if (c === 2) return false;
+        const [u, v] = key.split('-').map(Number) as [number, number];
+        const ring = (x: number): number => Math.floor(x / BUTTERFLY_SPINE_SEGMENTS);
+        return !(ring(u) === ring(v) && (ring(u) === 0 || ring(u) === BUTTERFLY_SPINE_RINGS));
+      });
+      assert.equal(bad.length, 0);
+    }
+  }
+});
+
+test('spine tessellation: 64 rings x 20 vertices is within 1% of the body diameter of a 4x denser reference (224 x 80); the 48 x 14 tube defaults are untouched', () => {
+  const s = buildScene(upright(), 'fresh');
+  const sp = spineOf(s);
+  const width = 2 * sp.params.radius! * sp.scale[0];
+  const e = spineError(sp, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_SPINE_RINGS * 4, BUTTERFLY_SPINE_SEGMENTS * 4);
+  assert.ok((e.max * sp.scale[0]) / width < 0.01, `max deviation ${((100 * e.max * sp.scale[0]) / width).toFixed(3)}% of the diameter`);
+  assert.ok((e.mean * sp.scale[0]) / width < 0.004);
+  const coarse = spineError(sp, 24, 12, BUTTERFLY_SPINE_RINGS * 4, BUTTERFLY_SPINE_SEGMENTS * 4);
+  assert.ok(coarse.max > e.max, 'fewer rings are measurably worse');
+  assert.equal((BUTTERFLY_SPINE_RINGS + 1) * BUTTERFLY_SPINE_SEGMENTS, 1300);
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);') && src.includes('const radial = p.radialSegments ?? 14;'), 'tube defaults unchanged');
+});
+
+test('ribbon wings: two distinct ribbons (fore and hind) per side, mirror symmetric, fore above hind, flap group about the shared hinge', () => {
+  for (const m of variants()) {
+    for (const h of HEALTHS) {
+      const s = buildScene(m, h);
+      const rb = ribbons(s);
+      assert.deepEqual(rb.map((p) => p.name).sort(), ['forewing-left', 'forewing-right', 'hindwing-left', 'hindwing-right']);
+      for (const kind of ['fore', 'hind'] as const) {
+        const L = part(rb, `${kind}wing-left`), R = part(rb, `${kind}wing-right`);
+        assert.equal(L.points!.length, (BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1));
+        L.points!.forEach((q, i) => {
+          const r = R.points![i]!;
+          near(q[0] + r[0], L.points![0]![0] + R.points![0]![0], 1e-3, 'x mirrors about the spine (the lean moves that axis, same for every point)');
+          near(q[1], r[1], 1e-3, 'same height');
+          near(q[2], r[2], 1e-3, 'same depth');
+        });
+        assert.deepEqual([L.flap!.side, R.flap!.side], [-1, 1]);
+      }
+      const hinge = part(rb, 'forewing-right').flap!.pivot;
+      assert.deepEqual(part(rb, 'hindwing-right').flap!.pivot, hinge, 'one hinge per side');
+      const top = (p: ScenePart): number => Math.max(...p.points!.map((q) => q[1]));
+      assert.ok(top(part(rb, 'forewing-right')) > top(part(rb, 'hindwing-right')));
+      // every pattern part rides on the wing of its side
+      for (const p of s.parts.filter((q) => /wing-(spot|dot)-/.test(q.name))) {
+        assert.ok(p.flap !== undefined && p.flap.side === (p.name.includes('-left-') ? -1 : 1), p.name);
+        assert.equal(p.group, undefined);
+      }
+    }
+  }
+  // untilted: exact mirror
+  const s = buildScene(upright(), 'fresh');
+  for (const kind of ['fore', 'hind']) {
+    const L = part(s.parts, `${kind}wing-left`), R = part(s.parts, `${kind}wing-right`);
+    L.points!.forEach((q, i) => {
+      assert.equal(q[0], -R.points![i]![0]);
+      assert.equal(q[1], R.points![i]![1]);
+      assert.equal(q[2], R.points![i]![2]);
+    });
+  }
+});
+
+test('#85 wing size: the enlarged wings sit closer to the slim thorax (root drawn into the hinge column at demo x 0.28), tips fitted inside the stage, nothing depends on time', () => {
+  const s = buildScene(upright(), 'fresh');
+  const sw = spineOf(s).params.unit!;
+  near(sw, ((BUTTERFLY_BODY_WIDTH_PER_H / 2) / 0.9) * Hb(s), 1e-3);
+  const reach = (name: string): number => Math.max(...part(s.parts, name).points!.map((q) => Math.abs(q[0]))) / sw;
+  assert.ok(reach('forewing-right') > 1.6 && reach('forewing-right') < 2.2, `fore reach ${reach('forewing-right')}`);
+  assert.ok(reach('forewing-right') > reach('hindwing-right'));
+  // enlarged: the outer tip is farther from the hinge than the unenlarged plate (#84) would put it
+  assert.ok(reach('forewing-right') - BUTTERFLY_HINGE[0] > 1.1, 'always enlarged');
+  const inner = (name: string): number => Math.min(...part(s.parts, name).points!.map((q) => Math.abs(q[0]))) / sw;
+  near(inner('forewing-right'), BUTTERFLY_HINGE[0], 0.01);
+  near(inner('hindwing-right'), BUTTERFLY_HINGE[0], 0.01);
+  // the fore wing is the larger one; both are felt plates a few percent of H thick
+  const span = (name: string, axis: 0 | 1): number => { const v = part(s.parts, name).points!.map((q) => q[axis]); return Math.max(...v) - Math.min(...v); };
+  assert.ok(span('forewing-right', 1) > span('hindwing-right', 1));
+  assert.ok(span('forewing-right', 0) > span('hindwing-right', 0));
+});
+
+test('ribbon mesh health: finite, valid indices, front and back faces, normals face the viewer on the front, no stray vertices; patterns sit on the surface', () => {
+  const s = buildScene(upright(), 'fresh');
+  const sw = spineOf(s).params.unit!;
+  for (const p of ribbons(s)) {
+    const mesh = butterflyRibbonMesh(p.points as Vec3[], BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS, kindOf(p), sw);
+    const per = (BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1);
+    assert.equal(mesh.vertices, per * 2);
+    assert.equal(mesh.positions.length, per * 6);
+    assert.equal(mesh.indices.length, BUTTERFLY_WING_COLS * BUTTERFLY_WING_ROWS * 12);
+    assert.ok(mesh.positions.every(Number.isFinite) && mesh.indices.every((i) => i < mesh.vertices));
+    // front faces (first half of the triangles) face +z on average, back faces -z
+    let nf = 0, nb = 0;
+    const half = mesh.indices.length / 2;
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => vert(mesh, mesh.indices[i + k]!)) as [Vec3, Vec3, Vec3];
+      const u = sub(b, a), v = sub(c, a);
+      const z = u[0] * v[1] - u[1] * v[0]; // z of the triangle normal
+      if (i < half) nf += z; else nb += z;
+    }
+    assert.ok(nf > 0 && nb < 0, `${p.name} front ${nf} back ${nb}`);
+    // thickness is zero on the rim: the front and back vertices coincide there
+    for (let j = 0; j <= BUTTERFLY_WING_ROWS; j++) near(Math.hypot(...sub(vert(mesh, j), vert(mesh, per + j))), 0, 1e-9);
+    // the mesh surface is within the plate thickness of the mid surface grid
+    const maxH = (p.name.startsWith('fore') ? 0.085 : 0.08) * sw;
+    for (let i = 0; i < per; i++) assert.ok(Math.hypot(...sub(vert(mesh, i), p.points![i]!)) <= maxH + 1e-6);
+  }
+  // patterns are surface shading, not parts: no spot or dot objects, the three palette tones travel on the ribbon, the masks are valid weights
+  assert.ok(!s.parts.some((q) => /wing-(spot|dot)-/.test(q.name)), 'no stuck-on pattern parts');
+  for (const p of ribbons(s)) {
+    assert.ok(p.color2 !== undefined && p.color3 !== undefined && p.color2 !== p.color && p.color3 !== p.color);
+    const masks = butterflyWingMasks(kindOf(p), BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS);
+    assert.equal(masks.length, (BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1) * 3);
+    let cell = 0, dot = 0, minShade = 1;
+    for (let v = 0; v < masks.length; v += 3) {
+      assert.ok(masks[v]! >= 0 && masks[v]! <= 1 && masks[v + 1]! >= 0 && masks[v + 1]! <= 1 && masks[v + 2]! > 0.3 && masks[v + 2]! <= 1);
+      cell = Math.max(cell, masks[v]!);
+      dot = Math.max(dot, masks[v + 1]!);
+      minShade = Math.min(minShade, masks[v + 2]!);
+    }
+    assert.ok(cell > 0.9 && dot > 0.9, `${p.name} has cells (${cell}) and dots (${dot})`);
+    assert.ok(minShade < 0.8, 'the margin and the root are shaded');
+    assert.deepEqual(Array.from(butterflyWingMasks(kindOf(p), BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS)), Array.from(masks), 'deterministic');
+  }
+});
+
+test('wing tessellation: 56 x 44 stations per wing is within 0.25% of the span of both wings of a 96 x 48 reference of the same surface', () => {
+  const m = upright();
+  const s = buildScene(m, 'fresh');
+  const sw = spineOf(s).params.unit!;
+  for (const p of ribbons(s)) {
+    const kind = kindOf(p);
+    const side = p.flap!.side;
+    const frame = { sw, anchorY: 0, shift: [0, 0, 0] as Vec3, side };
+    const mk = (c: number, r: number): ReturnType<typeof butterflyRibbonMesh> => {
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= c; i++) for (let j = 0; j <= r; j++) pts.push(butterflyWingPoint(kind, butterflyRibbonA(i, c), butterflyRibbonB(j, r), frame));
+      return butterflyRibbonMesh(pts, c, r, kind, sw);
+    };
+    const coarse = mk(BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS);
+    const dense = mk(96, 48);
+    const spanX = Math.max(...Array.from({ length: dense.positions.length / 3 }, (_, i) => Math.abs(dense.positions[i * 3]!))) * 2;
+    let max = 0;
+    for (let i = 0; i < dense.positions.length / 3; i += 9) max = Math.max(max, distanceToMesh(vert(dense, i), coarse));
+    assert.ok(max / spanX < 0.0025, `${p.name}: ${((100 * max) / spanX).toFixed(3)}% of the span`);
+    assert.equal((BUTTERFLY_WING_COLS + 1) * (BUTTERFLY_WING_ROWS + 1) * 2, 5130, 'vertices per wing (front and back)');
+    assert.equal(BUTTERFLY_WING_COLS * BUTTERFLY_WING_ROWS * 4, 9856, 'triangles per wing');
+  }
+});
+
+test('wings stay attached through the flap range: the hinge and the inner edge are inside the spine, in every posture and health', () => {
+  for (const m of variants()) {
+    for (const h of HEALTHS) {
+      const s = buildScene(m, h);
+      const sp = spineOf(s);
+      const k = sp.scale[0];
+      const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 200, 24);
+      // centre and radius of the spine at a height
+      const at = (y: number): { c: Vec3; r: number } => {
+        let best = 1, bi = 1;
+        for (let i = 1; i < 200; i++) {
+          const cy = Array.from({ length: 24 }, (_, q) => mesh.positions[(i * 24 + q) * 3 + 1]!).reduce((a, b) => a + b, 0) / 24;
+          if (Math.abs(cy * k - y) < best) { best = Math.abs(cy * k - y); bi = i; }
+        }
+        const ring = Array.from({ length: 24 }, (_, q) => vert(mesh, bi * 24 + q));
+        const c: Vec3 = [0, 1, 2].map((a) => ring.reduce((acc, v) => acc + v[a]!, 0) / 24 * k) as Vec3;
+        return { c, r: Math.hypot(...sub(ring[0]!.map((x) => x * k) as Vec3, c)) };
+      };
+      for (const p of ribbons(s)) {
+        const pv = p.flap!.pivot;
+        const sc = at(pv[1]);
+        assert.ok(Math.hypot(pv[0] - sc.c[0], pv[2] - sc.c[2]) < sc.r, `${h} ${p.name}: hinge inside the body (${Math.hypot(pv[0] - sc.c[0], pv[2] - sc.c[2])} < ${sc.r})`);
+        for (const flap of [-0.52, 0, 0.52]) {
+          const th = -p.flap!.side * flap;
+          // the inner tip column of the plate
+          for (let j = 0; j <= BUTTERFLY_WING_ROWS; j++) {
+            const q = p.points![j]!;
+            const x = q[0] - pv[0], z = q[2] - pv[2];
+            const X = Math.cos(th) * x + Math.sin(th) * z + pv[0], Z = -Math.sin(th) * x + Math.cos(th) * z + pv[2];
+            const cc = at(q[1]);
+            assert.ok(Math.hypot(X - cc.c[0], Z - cc.c[2]) < cc.r * 1.02, `${h} ${p.name} flap ${flap}: inner tip inside the spine`);
+          }
+        }
+      }
+    }
+  }
+});
+
+// ---- software projection: NOT WebGL. The orthographic camera of three-renderer.ts (fixed stage = framing height / 0.8, orbit from interaction.ts). ----
+function projectedWingReach(s: ReturnType<typeof buildScene>, flap: number, az: number, polar: number): { x: number; y: number } {
+  const H = s.framing.height;
+  const half = H / 0.8 / 2;
+  const o = orbitOffset({ azimuth: az, polar }, H * 10);
+  const L = Math.hypot(...o);
+  const f = o.map((v) => -v / L) as Vec3;
+  const r0: Vec3 = [-f[2], 0, f[0]];
+  const rl = Math.hypot(...r0);
+  const r: Vec3 = [r0[0] / rl, 0, r0[2] / rl];
+  const u0: Vec3 = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  const ul = Math.hypot(...u0) * (u0[1] < 0 ? -1 : 1);
+  const u: Vec3 = [u0[0] / ul, u0[1] / ul, u0[2] / ul];
+  let x = 0, y = 0;
+  for (const p of ribbons(s)) {
+    const sw = spineOf(s).params.unit!;
+    const mesh = butterflyRibbonMesh(p.points as Vec3[], BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS, kindOf(p), sw);
+    const th = -p.flap!.side * flap;
+    const pv = p.flap!.pivot;
+    for (let i = 0; i < mesh.vertices; i++) {
+      const v = vert(mesh, i);
+      const dx = v[0] - pv[0], dz = v[2] - pv[2];
+      const q: Vec3 = [Math.cos(th) * dx + Math.sin(th) * dz + pv[0], v[1] - H / 2, -Math.sin(th) * dx + Math.cos(th) * dz + pv[2]];
+      x = Math.max(x, Math.abs(dot(q, r)));
+      y = Math.max(y, Math.abs(dot(q, u)));
+    }
+  }
+  return { x: x / half, y: y / half };
+}
+
+test('wing fit in the unchanged camera and stage (software projection, not WebGL): the wings are fitted by geometry, nothing is clipped in any view', () => {
+  // The wing span is fitted in the scene description (BUTTERFLY_SPAN_FILL, over both sides and the whole flap range), so x / half-stage stays below 1
+  // in every orbit view, flap angle and posture, without touching the camera, the stage or the UI.
+  const BOUND_ANY_ORBIT = 0.95; // worst case over every azimuth, polar angle and flap, in every posture
+  const BOUND_DEFAULT_VIEW = 0.9; // the default camera (azimuth 37, polar 75), flap 0
+  let worstAny = 0;
+  let worstDefault = 0;
+  for (const m of [{ ...upright(), posture: 'hunched' as const, bulk: 0.98 }, upright(), { ...upright(), posture: 'upright' as const, bulk: 1.22 }, { ...upright(), posture: 'hunched' as const, bulk: 1.3 }]) {
+    for (const h of ['fresh', 'stale'] as HealthState[]) {
+      const s = buildScene(m, h);
+      const amp = h === 'fresh' ? 1 : 0.35;
+      for (let az = 0; az < 360; az += 15) {
+        for (const polar of [ORBIT_POLAR_MIN, (45 * Math.PI) / 180, ORBIT_POLAR_MAX]) {
+          for (const flap of [-0.52, -0.26, 0, 0.26, 0.52]) {
+            const q = projectedWingReach(s, flap * amp, rad(az), polar);
+            worstAny = Math.max(worstAny, q.x);
+          }
+        }
+      }
+      worstDefault = Math.max(worstDefault, projectedWingReach(s, 0, rad(37), rad(75)).x);
+    }
+  }
+  assert.ok(worstAny <= BOUND_ANY_ORBIT, `worst x / half stage over all views ${worstAny.toFixed(3)}`);
+  assert.ok(worstDefault <= BOUND_DEFAULT_VIEW, `default view ${worstDefault.toFixed(3)}`);
+  // in the front view no flap angle pushes a tip beyond the fitted reach
+  const s = buildScene(upright(), 'fresh');
+  for (const flap of [-0.52, -0.26, 0, 0.26, 0.52]) assert.ok(projectedWingReach(s, flap, 0, rad(75)).x <= 0.95, `flap ${flap}`);
+});
+
+test('colours are app-derived only: palettes and the wilt rule, no fixed species colour; wing ground, cells and dots contrast with each other and with the body', () => {
+  const lumRel = (hex: string): number => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  };
+  const contrast = (a: string, b: string): number => {
+    const [x, y] = [lumRel(a), lumRel(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  for (const m of PLAN_MODELS()) {
+    for (const h of ['fresh', 'stale'] as HealthState[]) {
+      const w = (c: string): string => (h === 'fresh' ? c : wiltColor(c));
+      const s = buildScene(m, h);
+      const sp = spineOf(s);
+      assert.equal(sp.color, w(m.palettes.body.primary));
+      assert.equal(sp.color2, w(m.palettes.head.primary));
+      const ground = part(s.parts, 'forewing-right').color;
+      assert.equal(ground, w(butterflyWingGround(m.palettes.body.secondary)));
+      assert.equal(part(s.parts, 'hindwing-left').color, ground);
+      const cell = part(s.parts, 'forewing-right').color2!;
+      const dot = part(s.parts, 'forewing-right').color3!;
+      assert.equal(cell, w(m.palettes.body.accent));
+      assert.equal(dot, w(m.palettes.head.accent));
+      assert.equal(part(s.parts, 'hindwing-left').color2, cell);
+      assert.equal(part(s.parts, 'hindwing-left').color3, dot);
+      assert.ok(contrast(ground, cell) >= 2, `${m.bodyPlan} ${h}: ground / cell ${contrast(ground, cell).toFixed(2)}`);
+      assert.ok(contrast(ground, dot) >= 3, `${m.bodyPlan} ${h}: ground / dot ${contrast(ground, dot).toFixed(2)}`);
+      assert.ok(contrast(ground, sp.color) >= 2, `${m.bodyPlan} ${h}: ground / body ${contrast(ground, sp.color).toFixed(2)}`);
+      // every colour in the butterfly is a palette colour or an eye constant (through the wilt rule)
+      const allowed = new Set([m.palettes.body.primary, m.palettes.head.primary, m.palettes.body.accent, m.palettes.head.accent, butterflyWingGround(m.palettes.body.secondary),
+        headShade(m.palettes.head.primary), headShade(m.palettes.head.secondary), '#e9e6dc', '#10161a'].map(w));
+      for (const p of s.parts.filter((q) => q.kind === 'spine' || q.kind === 'ribbon' || /^(forewing|hindwing|antenna|eye-iris|eye-pupil|eye-left|eye-right|lid)/.test(q.name))) {
+        for (const c of [p.color, p.color2, p.color3]) assert.ok(c === undefined || allowed.has(c), `${p.name} colour ${c}`);
+      }
+    }
+  }
+  const src = readFileSync(new URL('./scene3d.ts', import.meta.url), 'utf8');
+  for (const gone of ['MONARCH', '#3b2314', '#e8731a', '#f3e7bd']) assert.ok(!src.includes(gone), gone);
+});
+
+test('essential features stay: both eyes layered white / iris / pupil / highlight, two bowed antennae with clubs, no cheeks, alert lids, four legs or limbs untouched', () => {
+  const m = upright();
+  const s = buildScene(m, 'fresh');
+  const H = Hb(s);
+  const dims = (p: ScenePart): [number, number, number] => [(2 * p.params.radius! * p.scale[0]) / H, (2 * p.params.radius! * p.scale[1]) / H, (2 * p.params.radius! * p.scale[2]) / H];
+  for (const nm of ['left', 'right']) {
+    const ball = part(s.parts, `eye-${nm}`), iris = part(s.parts, `eye-iris-${nm}`), pupil = part(s.parts, `eye-pupil-${nm}`), hi = part(s.parts, `eye-highlight-${nm}`);
+    near(dims(ball)[0], 0.17, 0.002);
+    near(dims(ball)[1], 0.2, 0.002);
+    assert.equal(iris.color, headShade(m.palettes.head.secondary));
+    assert.equal(hi.color, '#ffffff');
+    const front = (p: ScenePart): number => p.position[2] + p.params.radius! * p.scale[2] * Math.cos(p.rotation[1]);
+    assert.ok(front(iris) > front(ball) && front(pupil) > front(iris) && front(hi) > front(pupil) - 1e-6);
+    assert.ok(dims(iris)[0] < dims(ball)[0] && dims(pupil)[0] < dims(iris)[0]);
+    assert.ok(Math.abs(deg(ball.rotation[1])) < 20);
+  }
+  // each eye ball sits on the head surface: its centre is within the head radius of the spine axis at that height
+  const sp = spineOf(s);
+  const headR = Math.max(...sp.radiusProfile!.filter((q) => q.t > 0.65).map((q) => q.radius)) * sp.scale[0];
+  const pv = s.headGroup.pivot;
+  for (const nm of ['left', 'right']) {
+    const e = part(s.parts, `eye-${nm}`);
+    const c: Vec3 = [e.position[0] + pv[0], e.position[1] + pv[1], e.position[2] + pv[2]];
+    const horizontal = Math.hypot(c[0], c[2] - pv[2]);
+    assert.ok(horizontal > headR * 0.85 && horizontal < headR * 1.15, `eye ${nm} on the surface: ${horizontal} vs head radius ${headR}`);
+  }
+  const tips: number[] = [];
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const a = part(s.parts, `antenna-${nm}`), club = part(s.parts, `antenna-club-${nm}`);
+    const pts = a.points as Vec3[];
+    assert.deepEqual(club.position, pts[pts.length - 1]);
+    const d = (2 * club.params.radius!) / H;
+    assert.ok(d >= 0.045 && d <= 0.06, 'small club tips');
+    assert.ok(pts[pts.length - 1]![1] > pts[0]![1] + 0.1 * H && side * pts[pts.length - 1]![0] > side * pts[0]![0] + 0.2 * H);
+    assert.equal(a.group, 'head');
+    tips.push(pts[pts.length - 1]![0]);
+  }
+  near((tips[1]! - tips[0]!) / H, 1.7 * 2 * BUTTERFLY_SKULL.semi[0], 0.005, 'tip spacing 1.7 x the head width the antennae were laid out for');
+  // no cheek parts: the face is the head surface itself, so no seam shows; the alert upper lids are thin head-colour arcs
+  assert.ok(!s.parts.some((p) => p.name.startsWith('cheek')));
+  for (const side of ['left', 'right']) {
+    const l = part(s.parts, `lidbrow-${side}`);
+    assert.equal(l.group, 'head');
+    const eye = part(s.parts, `eye-${side}`);
+    assert.ok(l.params.radius! * l.scale[1] < 0.5 * eye.params.radius! * eye.scale[1], 'a thin lid');
+  }
+  // the antenna top still sets the framing height, as before the rebuild
+  const top = Math.max(...['left', 'right'].map((n) => Math.max(...(part(s.parts, `antenna-${n}`).points as Vec3[]).map((q) => q[1]))));
+  assert.ok(s.framing.height >= top + pv[1]);
+});
+
+test('wilt: eyelids on both eyes, colours through the wilt rule, framing and determinism hold', () => {
+  const m = upright();
+  const w = buildScene(m, 'emergency');
+  assert.ok(w.parts.some((p) => p.name === 'lid-left') && w.parts.some((p) => p.name === 'lid-right'));
+  assert.equal(part(w.parts, 'lid-left').color, wiltColor(m.palettes.head.primary));
+  assert.equal(part(w.parts, 'forewing-left').color, wiltColor(butterflyWingGround(m.palettes.body.secondary)));
+  assert.equal(buildScene(m, 'fresh').framing.height, w.framing.height);
+  assert.deepEqual(buildScene(m, 'stale'), buildScene(m, 'stale'));
+});
+
+// ---- motion: #85 idle (breathe, sway, blink, float, slow wide flap) composed with the L70 reaction ----
+test('motion rates: fresh speed / amplitude 1 / 1, wilted 0.55 / 0.35; the time advance is capped at 50 ms and scaled by the speed', () => {
+  assert.deepEqual(motionRates(false), { speed: 1, amplitude: 1 } satisfies MotionRates);
+  assert.deepEqual(motionRates(true), { speed: 0.55, amplitude: 0.35 });
+  assert.equal(advanceMotionTime(1, 0.016, 1), 1.016);
+  near(advanceMotionTime(0, 0.016, 0.55), 0.0088, 1e-12);
+  assert.equal(advanceMotionTime(2, 5, 1), 2.05, 'a long frame gap is capped');
+  assert.equal(advanceMotionTime(2, -1, 1), 2, 'never runs backwards');
+  assert.equal(advanceMotionTime(2, 0.016, 0), 2, 'speed 0 pauses');
+  // a speed change keeps the phase: the clock is one number that only grows
+  const t1 = advanceMotionTime(advanceMotionTime(0, 0.016, 1), 0.016, 0.55);
+  near(t1, 0.016 + 0.0088, 1e-12);
+});
+
+test('idle pose is an absolute function of (time, amplitude): same input same output, no drift, amplitude scales it, 0 is the rest pose', () => {
+  const u = 1.1;
+  for (const t of [0, 0.3, 1.7, 12.5, 300.1]) {
+    assert.deepEqual(butterflyIdle(t, 1, u), butterflyIdle(t, 1, u));
+    const rest = butterflyIdle(t, 0, u);
+    assert.deepEqual([rest.floatY, rest.rotZ, rest.rotX, rest.breath, rest.blink, rest.flap], [0, 0, 0, 0, 0, 0]);
+    assert.equal(rest.shadow, 1);
+    const full = butterflyIdle(t, 1, u);
+    const wilted = butterflyIdle(t, 0.35, u);
+    near(wilted.rotZ, full.rotZ * 0.35, 1e-12);
+    near(wilted.flap, full.flap * 0.35, 1e-12);
+    near(wilted.breath, full.breath * 0.35, 1e-12);
+    assert.ok(full.blink >= 0 && full.blink <= 0.985 + 1e-12 && wilted.blink <= 0.35 * 0.985 + 1e-12);
+  }
+  // amplitude and period of each channel (#85): sway 0.018 rad / 0.91, breath 1.6%, flap 0.52 rad at 1.85 rad/s
+  let rz = 0, fl = 0, br = 0, fy = 0;
+  for (let t = 0; t < 40; t += 0.01) {
+    const i = butterflyIdle(t, 1, 1);
+    rz = Math.max(rz, Math.abs(i.rotZ));
+    fl = Math.max(fl, Math.abs(i.flap));
+    br = Math.max(br, Math.abs(i.breath));
+    fy = Math.max(fy, i.floatY);
+  }
+  near(rz, 0.018, 1e-4);
+  near(fl, 0.52, 1e-4);
+  near(br, 0.016, 1e-4);
+  near(fy, 0.032, 1e-4);
+  near(butterflyIdle(Math.PI / 2 / 1.85, 1, 1).flap, 0.52, 1e-9);
+  // the blink is a short pulse on a 4.65 s cycle
+  let open = 0;
+  for (let t = 0; t < 4.65; t += 0.01) if (butterflyIdle(t, 1, 1).blink > 0.01) open++;
+  assert.ok(open > 5 && open < 40, `blink lasts ${open * 10} ms`);
+});
+
+test('wing flap: the right wing swings with the sign of the #85 hinge, the left one mirrors it; slow and wide (0.52 rad at Fresh, 0.18 rad at Wilted)', () => {
+  const idle = butterflyIdle(Math.PI / 2 / 1.85, 1, 1);
+  near(butterflyFlapRotationY(idle, 1), -0.52, 1e-9);
+  near(butterflyFlapRotationY(idle, -1), 0.52, 1e-9);
+  near(butterflyFlapRotationY(butterflyIdle(Math.PI / 2 / 1.85, 0.35, 1), 1), -0.182, 1e-9);
+  assert.equal(Object.is(butterflyFlapRotationY(butterflyIdle(0, 1, 1), 1), -0), false, 'no negative zero');
+  // flap period 2 pi / 1.85 = 3.4 s, a slow beat
+  near((2 * Math.PI) / 1.85, 3.396, 0.001);
+});
+
+test('motion composes with the L70 reaction: hop and float add, head lift is subtracted from the rest tilt, idle and tap blinks multiply, and the spine follows the lift', () => {
+  const sizes = { height: 3.9, width: 2 };
+  for (const wilted of [false, true]) {
+    const rates = motionRates(wilted);
+    for (const u of [0, 0.1, 0.33, 0.5, 0.8, 1]) {
+      const pose = reactionPose(u, wilted, sizes);
+      for (const t of [0, 0.7, 2.9]) {
+        const idle = butterflyIdle(t, rates.amplitude, 1.1);
+        const c = composeButterflyPose(idle, pose, 0);
+        near(c.groupY, pose.hop + idle.floatY, 1e-12);
+        near(c.headRotX, -pose.headLift, 1e-12);
+        near(c.eyeScale, pose.eyeScaleY * (1 - idle.blink), 1e-12);
+        assert.equal(c.spineLift, pose.headLift);
+        assert.ok(c.eyeScale >= 0 && c.eyeScale <= 1);
+      }
+    }
+  }
+  // with no amplitude (reduced motion) the pose is exactly the L70 pose
+  const pose = reactionPose(0.3, false, sizes);
+  const c = composeButterflyPose(butterflyIdle(5, 0, 1.1), pose, 0);
+  assert.deepEqual([c.groupY, c.headRotX, c.eyeScale], [pose.hop, -pose.headLift, pose.eyeScaleY]);
+  // rest pose: nothing moves
+  const r = composeButterflyPose(butterflyIdle(0, 0, 1), reactionPose(0, false, sizes), 0);
+  assert.deepEqual([r.groupY, r.headRotX, r.eyeScale, r.spineLift], [0, 0, 1, 0]);
+});
+
+test('head lift on the spine: rings below the neck base stay, the head rings turn about x by exactly -lift, in between blends; absolute (no drift)', () => {
+  const s = buildScene(upright(), 'fresh');
+  const sp = spineOf(s);
+  const k = sp.scale[0];
+  const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS);
+  const rest = Float32Array.from(mesh.positions);
+  const pv: Vec3 = s.headGroup.pivot.map((x) => x / k) as Vec3;
+  const out = new Float32Array(rest.length);
+  liftButterflySpine(rest, out as unknown as Record<number, number>, mesh, pv, sp.params.liftFrom!, sp.params.liftTo!, 0);
+  assert.deepEqual(Array.from(out), Array.from(rest), 'no lift: unchanged');
+  const lift = rad(6);
+  liftButterflySpine(rest, out as unknown as Record<number, number>, mesh, pv, sp.params.liftFrom!, sp.params.liftTo!, lift);
+  const segs = BUTTERFLY_SPINE_SEGMENTS;
+  for (let ring = 0; ring <= BUTTERFLY_SPINE_RINGS; ring++) {
+    const t = mesh.ringT[ring]!;
+    const i = ring * segs * 3;
+    if (t <= sp.params.liftFrom!) assert.deepEqual([out[i], out[i + 1], out[i + 2]], [rest[i], rest[i + 1], rest[i + 2]], `ring ${ring} below the neck base`);
+    if (t >= sp.params.liftTo! && ring < BUTTERFLY_SPINE_RINGS) {
+      const dy = rest[i + 1]! - pv[1], dz = rest[i + 2]! - pv[2];
+      near(out[i + 1]!, pv[1] + dy * Math.cos(lift) + dz * Math.sin(lift), 1e-5, 'head ring turned by -lift');
+      near(out[i + 2]!, pv[2] + dy * Math.sin(-lift) + dz * Math.cos(lift), 1e-5);
+    }
+  }
+  // like headGroup.rotation.x = tilt - lift, the top of the head swings back
+  const top = (BUTTERFLY_SPINE_RINGS - 1) * segs * 3;
+  assert.ok(out[top + 2]! < rest[top + 2]!, 'the top of the head moves back');
+  // absolute: lifting twice gives the same result as once
+  const again = new Float32Array(rest.length);
+  liftButterflySpine(rest, again as unknown as Record<number, number>, mesh, pv, sp.params.liftFrom!, sp.params.liftTo!, lift);
+  assert.deepEqual(Array.from(again), Array.from(out));
+  assert.ok(out.every(Number.isFinite));
+});
+
+test('renderer wiring: the butterfly mesh builders, flap groups, idle composition and the L70 hooks are all used; other species keep the old paths and the 48 x 14 tube', () => {
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  for (const needle of ['butterflySpineMesh', 'butterflyRibbonMesh', 'liftButterflySpine', 'composeButterflyPose', 'butterflyIdle', 'butterflyFlapRotationY', 'motionRates', 'advanceMotionTime', 'flapGroups']) {
+    assert.ok(src.includes(needle), needle);
+  }
+  assert.ok(src.includes('reaction.pose(now, description.wilted, sizes)'), 'the L70 reaction is still the source of hop, head lift and blink');
+  assert.ok(src.includes('REST_POSE') && src.includes('hitsCreature') && src.includes('orbitOffset'), 'interaction and raycast untouched');
+  assert.ok(src.includes("description.breathe.axes === 'xz'"), 'other species keep the L68 breath');
+  assert.ok(src.includes('reduced ? 0 : 2'), 'no idle amplitude under reduced motion');
+  assert.ok(/frame = requestAnimationFrame\(tick\)/.test(src));
+});
