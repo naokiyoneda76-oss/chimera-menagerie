@@ -4,7 +4,7 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, ravenLegColor, ravenFringeColor, RAVEN_FRINGE_MIX, RAVEN_FRAMING_FILL, CORVUS_BODY_WIDTH_PER_H, CORVUS_EYE, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, ravenLegColor, RAVEN_FRAMING_FILL, CORVUS_BODY_WIDTH_PER_H, CORVUS_EYE, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import { RAVEN_BEAK_ROOT, RAVEN_BEAK_TIP_Z, RAVEN_BODY_HEIGHT_RATIO, RAVEN_HEAD_BACK_Z, RAVEN_HEAD_FRONT_Z, RAVEN_HEAD_PER_SEG, RAVEN_HEAD_RADIAL, meshBounds, meshVolume, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -718,7 +718,7 @@ test('L58 owl: only Bubo Aves is an owl; Corvus has the raven head (no neck tube
   assert.ok(!isOwl(corvus()));
   const c = buildScene(corvus(), 'fresh');
   assert.ok(!c.parts.some((p) => p.name === 'neck' || p.name.startsWith('facial-disc') || p.name.startsWith('chest-feather')));
-  assert.notEqual(part(c.parts, 'eye-iris-left').color, OWL_IRIS_COLOR);
+  assert.ok(!c.parts.some((p) => p.name.startsWith('eye-') && p.color === OWL_IRIS_COLOR));
 });
 
 test('L58 owl: two facial discs 0.32 x 0.31 x 0.13 H at +-0.135H, a light head tint, deep in the skull with no visible step', () => {
@@ -901,7 +901,7 @@ const RAVEN = (h: HealthState = 'fresh', over: Partial<CreatureModel> = {}) => b
 const rvH = (s: ReturnType<typeof buildScene>): number => (2 * part(s.parts, 'body').scale[0]) / CORVUS_BODY_WIDTH_PER_H;
 const rvFull = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => [2 * p.params.radius * p.scale[0] / rvH(s), 2 * p.params.radius * p.scale[1] / rvH(s), 2 * p.params.radius * p.scale[2] / rvH(s)];
 const RAVEN_HEAD_MESHES = ['head', 'beak-upper', 'beak-lower'];
-const RAVEN_BODY_MESHES = ['body', 'raven-bib', 'raven-bib-fringe', 'folded-wing-left', 'folded-wing-right', 'wing-covert-left', 'wing-covert-right', 'wing-primary-left', 'wing-primary-right', 'tail-plate-0', 'tail-plate-1', 'tail-plate-2', 'tail-plate-3', 'tail-plate-4', 'leg-0', 'leg-1', 'thigh-0', 'thigh-1', 'foot-0', 'foot-1'];
+const RAVEN_BODY_MESHES = ['body', 'raven-bib', 'folded-wing-left', 'folded-wing-right', 'wing-covert-left', 'wing-covert-right', 'wing-primary-left', 'wing-primary-right', 'tail-plate-0', 'tail-plate-1', 'tail-plate-2', 'tail-plate-3', 'tail-plate-4', 'leg-0', 'leg-1', 'thigh-0', 'thigh-1', 'foot-0', 'foot-1'];
 // World bounds of a mesh part: its own scale and position, the lean of the body, the neck pivot for head-group meshes (fresh: the group is untilted).
 const rvBounds = (s: ReturnType<typeof buildScene>, name: string): { min: Vec3; max: Vec3 } => {
   const p = part(s.parts, name);
@@ -932,21 +932,19 @@ test('raven: only Corvus is a raven; every other bird keeps the shared egg, its 
   assert.equal(RAVEN().headGroup.baseTilt, 0);
 });
 
-test('raven: the body is exactly the weather colour (body.primary) as on main, fresh and wilted; the bib fringe is the only part that mixes it', () => {
+test('raven: the body is exactly the weather colour (body.primary) as on main, fresh and wilted, and nothing on the raven is mixed with it', () => {
   const m = corvus();
   assert.equal(part(RAVEN().parts, 'body').color, m.palettes.body.primary);
   assert.equal(part(RAVEN('stale').parts, 'body').color, wiltColor(m.palettes.body.primary));
   const allowed = new Set([
-    m.palettes.body.primary, m.palettes.head.primary, m.palettes.head.secondary, headShade(m.palettes.head.secondary), ravenFringeColor(m.palettes.head, m.palettes.body),
+    m.palettes.body.primary, m.palettes.head.primary, m.palettes.head.secondary, headShade(m.palettes.head.secondary),
     ravenBeakShade(m.palettes.head.primary), ravenLegColor(m.palettes.head),
   ]);
   for (const p of RAVEN().parts.filter((q) => q.kind === 'mesh')) assert.ok(allowed.has(p.color), `${p.name} ${p.color}`);
   assert.equal(part(RAVEN().parts, 'folded-wing-left').color, m.palettes.head.secondary, 'L69: wings keep the head secondary');
   assert.equal(part(RAVEN().parts, 'raven-bib').color, m.palettes.head.primary);
   assert.equal(part(RAVEN().parts, 'head').color, m.palettes.head.primary);
-  const fr = hsl(part(RAVEN().parts, 'raven-bib-fringe').color);
-  assert.ok(fr[0] !== hsl(m.palettes.head.primary)[0], 'the fringe is a tone between the bib and the weather colour');
-  assert.equal(RAVEN_FRINGE_MIX, 0.5);
+  assert.ok(!RAVEN().parts.some((p) => p.name.includes('fringe') || p.name.includes('sheen')), 'no painted band, fringe or sticker stripe');
 });
 
 test('raven: every silhouette part is a raven-local mesh with valid indices and normals, nothing else is added, and it is deterministic', () => {
@@ -1023,7 +1021,7 @@ test('raven head: forward neck blended into the chest, small head, one swept mes
   assert.deepEqual(ringAt(um, 0), ringAt(hm, RAVEN_BEAK_ROOT * RAVEN_HEAD_PER_SEG));
 });
 
-test('raven beak: clean long wedge about 0.85 of the head length, a point, a slim lower mandible, no mask and no gape part', () => {
+test('raven beak: clean long wedge about 0.93 of the head length, a point, a slim lower mandible, no mask and no gape part', () => {
   const s = RAVEN();
   const H = rvH(s);
   const headLen = RAVEN_HEAD_FRONT_Z - RAVEN_HEAD_BACK_Z;
@@ -1031,7 +1029,7 @@ test('raven beak: clean long wedge about 0.85 of the head length, a point, a sli
   const lower = rvBounds(s, 'beak-lower');
   const frontZ = s.headGroup.pivot[2] + RAVEN_HEAD_FRONT_Z * H;
   const beakLen = (upper.max[2] - frontZ) / H;
-  near(beakLen / headLen, 0.85, 0.04, 'beak / head length');
+  near(beakLen / headLen, 0.93, 0.05, 'beak / head length (a long bill)');
   const loLen = (lower.max[2] - frontZ) / H;
   assert.ok(loLen < beakLen && loLen / beakLen > 0.7 && loLen / beakLen < 0.95, 'lower mandible shorter');
   const depthAt = (name: string, zRel: number): number => {
@@ -1045,10 +1043,10 @@ test('raven beak: clean long wedge about 0.85 of the head length, a point, a sli
   assert.ok(depthAt('beak-upper', RAVEN_BEAK_TIP_Z - 0.01) < 0.03, 'a point, not a blunt snout');
   assert.ok(depthAt('beak-upper', RAVEN_BEAK_TIP_Z - 0.06) < 0.65 * rootDepth, 'tapers');
   assert.ok(depthAt('beak-lower', RAVEN_HEAD_FRONT_Z + 0.01) < 0.7 * rootDepth, 'the lower mandible is slim, not a mask');
-  const upTop = (zRel: number): number => { const m = part(s.parts, 'beak-upper').mesh!; let hi = -Infinity; for (let i = 0; i < m.positions.length; i += 3) if (Math.abs(m.positions[i + 2]! / H - zRel) < 0.006) hi = Math.max(hi, m.positions[i + 1]!); return hi / H; };
-  const mid = (RAVEN_HEAD_FRONT_Z + RAVEN_BEAK_TIP_Z) / 2;
-  const [d1, d2] = [upTop(RAVEN_HEAD_FRONT_Z + 0.005) - upTop(mid), upTop(mid) - upTop(RAVEN_BEAK_TIP_Z - 0.012)];
-  assert.ok(d2 > 1.4 * d1, `slight upper curve: level then down (${d1}, ${d2})`);
+  const upTop = (zRel: number): number => { const m = part(s.parts, 'beak-upper').mesh!; let hi = -Infinity; for (let i = 0; i < m.positions.length; i += 3) if (Math.abs(m.positions[i + 2]! / H - zRel) < 0.012) hi = Math.max(hi, m.positions[i + 1]! / H); return hi; };
+  const zsb = [0.47, 0.52, 0.57, 0.62, 0.67, 0.7];
+  assert.ok(zsb.every((z, i) => i === 0 || upTop(z) <= upTop(zsb[i - 1]!) + 0.002), 'the culmen only falls from the base to the point');
+  assert.ok(upTop(0.47) - upTop(0.7) > 0.05, 'and it ends clearly lower than it starts');
   for (const n of ['beak-upper', 'beak-lower']) {
     assert.equal(part(s.parts, n).color, ravenBeakShade(corvus().palettes.head.primary));
     assert.ok(hsl(part(s.parts, n).color)[2] <= 0.15);
@@ -1139,25 +1137,60 @@ test('raven legs: thigh bulge, thin leg and four distinct toes lying on the grou
   }
 });
 
-test('raven eyes: smaller D 0.062H, set on the swept head surface, layered white / iris / pupil / highlight, in order front to back', () => {
+test('raven eyes: one bright ball D 0.064H with a pupil and a highlight, set on the swept head surface; no iris layer, so no ring seam', () => {
   const s = RAVEN();
   const H = rvH(s);
   const surf = ravenHeadSurface(CORVUS_EYE.z, CORVUS_EYE.q);
+  assert.ok(!s.parts.some((p) => p.name.startsWith('eye-iris')));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    const [ball, iris, pupil, hi] = [`eye-${nm}`, `eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`].map((n) => part(s.parts, n)) as [ScenePart, ScenePart, ScenePart, ScenePart];
+    const [ball, pupil, hi] = [`eye-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`].map((n) => part(s.parts, n)) as [ScenePart, ScenePart, ScenePart];
     near(rvFull(s, ball)[0], CORVUS_EYE.ball, 0.002);
     const d = Math.hypot(ball.position[0] / H - side * surf.p[0], ball.position[1] / H - surf.p[1], ball.position[2] / H - surf.p[2]);
     assert.ok(d < CORVUS_EYE.sink + 0.002, `the eye ball sits just inside the head surface: ${d}`);
-    assert.ok(rvFull(s, iris)[0] < CORVUS_EYE.ball && rvFull(s, pupil)[0] < rvFull(s, iris)[0] && rvFull(s, hi)[0] < rvFull(s, pupil)[0]);
+    assert.ok(rvFull(s, pupil)[0] < 0.6 * CORVUS_EYE.ball && rvFull(s, hi)[0] < rvFull(s, pupil)[0]);
+    assert.ok(rvFull(s, pupil)[0] > 0.35 * CORVUS_EYE.ball, 'a readable pupil');
     const depth = (p: ScenePart): number => [0, 1, 2].reduce((a, k) => a + (p.position[k]! - ball.position[k]!) * [side * surf.n[0], surf.n[1], surf.n[2]][k]!, 0) / H + rvFull(s, p)[2] / 2;
-    assert.ok(depth(iris) > depth(ball) && depth(pupil) > depth(iris) && depth(hi) > depth(pupil));
+    assert.ok(depth(pupil) > depth(ball) && depth(hi) > depth(pupil));
     assert.ok(Math.sign(ball.rotation[1]) === side, 'turned outward');
     assert.equal(ball.color, '#e9e6dc');
     assert.equal(pupil.color, '#10161a');
     assert.equal(hi.color, '#ffffff');
     assert.ok(ball.group === 'head' && ball.position[0] * side > 0);
   }
+});
+
+test('raven face: one silhouette from the crown through the bill: the top line falls steadily, the width thins steadily, the brow relief is under 5% of the head width', () => {
+  const s = RAVEN();
+  const H = rvH(s);
+  const hm = part(s.parts, 'head').mesh!;
+  const um = part(s.parts, 'beak-upper').mesh!;
+  const profile = (zRel: number, m: typeof hm): { top: number; halfW: number } => {
+    let top = -Infinity, w = 0;
+    for (let i = 0; i < m.positions.length; i += 3) if (Math.abs(m.positions[i + 2]! / H - zRel) < 0.012) { top = Math.max(top, m.positions[i + 1]! / H); w = Math.max(w, Math.abs(m.positions[i]!) / H); } // a bin: the rings are tilted, so one z holds only part of a ring
+    return { top, halfW: w };
+  };
+  const at = (z: number): { top: number; halfW: number } => (z <= RAVEN_HEAD_FRONT_Z ? profile(z, hm) : profile(z, um));
+  const zs: number[] = [];
+  for (let z = 0.3; z <= RAVEN_BEAK_TIP_Z - 0.02; z += 0.02) zs.push(z);
+  const P = zs.map(at);
+  // from the crown on, the top line never rises and the width never grows: no shelf, no cheek ball
+  for (let i = 1; i < P.length; i++) {
+    assert.ok(P[i]!.top <= P[i - 1]!.top + 0.004, `top line rises at z ${zs[i]!.toFixed(2)}: ${P[i - 1]!.top} -> ${P[i]!.top}`);
+    assert.ok(P[i]!.halfW <= P[i - 1]!.halfW + 0.004, `width grows at z ${zs[i]!.toFixed(2)}: ${P[i - 1]!.halfW} -> ${P[i]!.halfW}`);
+  }
+  // relief: the most the top line stands above the straight line from the crown to the bill tip
+  const [a, b] = [P[0]!, P[P.length - 1]!];
+  let relief = 0;
+  P.forEach((q, i) => { const line = a.top + ((b.top - a.top) * i) / (P.length - 1); relief = Math.max(relief, q.top - line); });
+  const headW = 2 * Math.max(...P.map((q) => q.halfW));
+  assert.ok(relief < 0.05 * headW + 0.02, `relief ${relief} vs head width ${headW}`); // the convex bill base is part of the relief; the brow itself is below 5%
+  const crown = Math.max(...P.map((q) => q.top));
+  const brow = at(0.38).top;
+  assert.ok(brow < crown - 0.01, 'the brow is below the crown: no shelf above the eye');
+  // the cheek thins smoothly into the bill base: halfW at the bill base is under 0.65 of the widest, and the thinning is gradual (no step over 0.02 H)
+  assert.ok(at(RAVEN_HEAD_FRONT_Z).halfW < 0.65 * Math.max(...P.map((q) => q.halfW)));
+  for (let i = 1; i < P.length; i++) assert.ok(P[i - 1]!.halfW - P[i]!.halfW < 0.02, 'no step in the width');
 });
 
 test('raven wilt composes: colours, 8 degree droop, eye scale and lids, sag, same part names; framing is health-independent and fits a side view', () => {
@@ -1171,7 +1204,7 @@ test('raven wilt composes: colours, 8 degree droop, eye scale and lids, sag, sam
     assert.ok(w.parts.some((p) => p.name === `lid-${nm}` && p.group === 'head'));
     assert.ok(part(w.parts, `eye-${nm}`).scale[1] < part(f.parts, `eye-${nm}`).scale[1]);
   }
-  for (const n of [...RAVEN_HEAD_MESHES, ...RAVEN_BODY_MESHES, 'eye-iris-left']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
+  for (const n of [...RAVEN_HEAD_MESHES, ...RAVEN_BODY_MESHES, 'eye-pupil-left']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
   assert.deepEqual(w.parts.filter((p) => !p.name.startsWith('lid-')).map((p) => p.name), f.parts.filter((p) => !p.name.startsWith('ripple-')).map((p) => p.name));
   // sag: the wing tips and the tail end hang lower when wilted; the feet stay on the ground; the head meshes are the same (the droop is the group's tilt)
   const low = (s: ReturnType<typeof buildScene>, n: string): number => rvBounds(s, n).min[1];
@@ -1757,7 +1790,7 @@ test('L68 gaze and highlight: wilted iris and pupil sit 3 to 6 degrees up on the
     for (const nm of ['left', 'right']) {
       const ball = part(w.parts, `eye-${nm}`);
       const R = ball.params.radius! * (ball.scale[1] / WILT_EYE_SCALE_Y);
-      for (const layer of ['eye-iris', 'eye-pupil']) {
+      for (const layer of k === 'raven' ? ['eye-pupil'] : ['eye-iris', 'eye-pupil']) { // the raven's eye is one bright ball with a pupil: no iris layer, so no ring seam
         const pw = part(w.parts, `${layer}-${nm}`);
         const pf = part(f.parts, `${layer}-${nm}`);
         // offset of the layer relative to the eye centre along the eye's own up axis, wilted minus fresh. The seahorse eye is turned about

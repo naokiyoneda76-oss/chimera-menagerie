@@ -1734,19 +1734,17 @@ function buildOwlHead(add: AddPart, col: (hex: string) => string, head: Creature
 // 'mesh' part; only the eyes (and the wilted lids) stay primitives. Head-frame parts are relative to the neck pivot, which sits on the upper chest.
 export const CORVUS_BODY_WIDTH_PER_H = 0.56;
 export const CORVUS_EYE = {
-  z: 0.36, q: 24 * (Math.PI / 180), ball: 0.062, ballT: 0.03, iris: 0.044, irisT: 0.024, pupil: 0.026, pupilT: 0.018, highlight: 0.01,
-  sink: 0.008, irisDz: 0.007, pupilDz: 0.012, highlightDz: 0.018,
+  z: 0.38, q: 26 * (Math.PI / 180), ball: 0.064, ballT: 0.034, pupil: 0.032, pupilT: 0.02, highlight: 0.011,
+  sink: 0.011, pupilDz: 0.012, highlightDz: 0.02,
 } as const; // z: head-frame depth of the eye on the head surface; q: angle above the width axis; diameters in H; dz = offset along the surface normal
-export const CORVUS_IRIS_LIGHTNESS = 0.55; // iris = head secondary shade, darker still
+// One bright eye ball, a pupil and a highlight: no separate iris layer, so no concentric ring seam.
 // Colours: only the model's palettes. The body is exactly body.primary (the weather colour). The wings and the inner tail plates are the head
-// secondary (L69), the primaries and the outer plates its darker shade, the bib is the head primary with a fringe halfway to the weather colour.
-export const RAVEN_FRINGE_MIX = 0.5; // share of body.primary in the bib fringe (the one place the weather colour reaches the dark parts)
+// secondary (L69), the primaries and the outer plates its darker shade, the bib is the head primary. Nothing is mixed with the weather colour.
 export const RAVEN_LEG_HEAD_MIX = 0.25; // share of head.primary in the leg and toe colour (on the darkest beak shade)
 export function ravenBeakShade(primary: string): string {
   return bearNoseShade(primary); // the darkest shade of the head primary (lightness x0.3, capped at 0.14)
 }
 export const ravenLegColor = (head: CreatureModel['palettes']['head']): string => mixHex(ravenBeakShade(head.primary), head.primary, RAVEN_LEG_HEAD_MIX);
-export const ravenFringeColor = (head: CreatureModel['palettes']['head'], body: CreatureModel['palettes']['body']): string => mixHex(head.primary, body.primary, RAVEN_FRINGE_MIX);
 export function isRaven(model: CreatureModel): boolean {
   return model.headFamily === 'Aves' && model.genus === 'Corvus';
 }
@@ -1770,8 +1768,6 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
   const yaw = Math.atan2(surf.n[0], surf.n[2]);
   const pitch = -Math.atan2(surf.n[1], Math.hypot(surf.n[0], surf.n[2]));
   const eyeR = (E.ball / 2) * Hc;
-  const [ih, is, il] = rgbToHsl(head.secondary);
-  const irisHex = hslToRgb(ih, is, il * CORVUS_IRIS_LIGHTNESS);
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const rot = v3(pitch, side * yaw, 0);
@@ -1787,7 +1783,6 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
       });
     };
     layer(`eye-${nm}`, E.ball, E.ballT, 0, col(EYE_BALL_COLOR));
-    layer(`eye-iris-${nm}`, E.iris, E.irisT, E.irisDz, col(irisHex));
     layer(`eye-pupil-${nm}`, E.pupil, E.pupilT, E.pupilDz, col(EYE_COLOR));
     if (wilted) {
       // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
@@ -1810,14 +1805,12 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
 
 // The body-side shapes of the raven, in world units: the bib, two folded wings in three tiers each, the five-plate tail, and two legs with thighs and
 // four toes each. They are not part of the head group; they follow the body's lean and the wilt sag (wing tips and tail hang lower).
-function buildRavenBody(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], body: CreatureModel['palettes']['body'], rb: RavenBody): void {
+function buildRavenBody(add: AddPart, col: (hex: string) => string, head: CreatureModel['palettes']['head'], rb: RavenBody): void {
   const mesh = (name: string, m: MeshData, color: string): void =>
     add({ kind: 'mesh', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color, params: {}, mesh: m });
   const wing = col(head.secondary); // L69: the wings keep the head secondary
   const wingDark = col(headShade(head.secondary));
-  const bib = ravenBib(rb);
-  mesh('raven-bib-fringe', bib.fringe, col(ravenFringeColor(head, body)));
-  mesh('raven-bib', bib.bib, col(head.primary));
+  mesh('raven-bib', ravenBib(rb), col(head.primary));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const w = ravenWing(rb, side);
@@ -2182,7 +2175,7 @@ function buildSceneInner(model: CreatureModel, health: HealthState, nominalTop: 
     pivot[1] = r4(rp[1]);
     pivot[2] = r4(rp[2]);
     buildRavenHead(add, col, head, ravenHc, wilted, close);
-    buildRavenBody(add, col, head, body, rb);
+    buildRavenBody(add, col, head, rb);
   } else if (isButterfly(model)) {
     // L61 (v2.24): Insecta rebuilt in units of H (derived from the body width): four wings, a wide head fused with its cheeks, no neck part.
     const Hb = (2 * sx) / BUTTERFLY_BODY_WIDTH_PER_H;

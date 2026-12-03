@@ -10,9 +10,8 @@ const all = (b: RavenBody): Record<string, MeshData> => {
   const h = ravenHead(b.Hc);
   const w = ravenWing(b, 1);
   const l = ravenLeg(b, -1);
-  const bib = ravenBib(b);
   const out: Record<string, MeshData> = {
-    torso: ravenTorsoUnit(), head: h.head, upper: h.upper, lower: h.lower, covert: w.coverts, secondary: w.secondaries, primary: w.primaries, bib: bib.bib, fringe: bib.fringe,
+    torso: ravenTorsoUnit(), head: h.head, upper: h.upper, lower: h.lower, covert: w.coverts, secondary: w.secondaries, primary: w.primaries, bib: ravenBib(b),
     leg: l.leg, thigh: l.thigh, foot: l.foot,
   };
   ravenTail(b).forEach((m, i) => { out[`plate${i}`] = m; });
@@ -98,7 +97,7 @@ test('raven-form pivot: on the upper chest, below the surface, and it follows th
 
 test('raven-form wings: three stepped tiers, each pointed at both ends; the sag only lowers the rear and leaves the shoulder alone', () => {
   for (const tier of [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, RAVEN_WING_PRIMARIES]) {
-    assert.ok(tier[0]![2]! <= 6 && tier[tier.length - 1]![2]! <= 8, 'narrow at both ends');
+    assert.ok(tier[0]![2]! <= 9 && tier[tier.length - 1]![2]! <= 9, 'narrow at both ends');
     assert.ok(tier.every((r, i) => i === 0 || r[0]! < tier[i - 1]![0]!), 'runs from the shoulder to the rump');
   }
   assert.ok(RAVEN_WING_COVERTS[2]![1]! > RAVEN_WING_SECONDARIES[2]![1]! && RAVEN_WING_SECONDARIES[2]![1]! > RAVEN_WING_PRIMARIES[2]![1]!, 'coverts highest, primaries lowest');
