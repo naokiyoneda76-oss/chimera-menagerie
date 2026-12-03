@@ -5,7 +5,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, ravenLegColor, RAVEN_FRAMING_REACH, horizontalReach, CORVUS_BODY_WIDTH_PER_H, CORVUS_EYE, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
-import { RAVEN_BILL_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_HOOD, RAVEN_LIFT, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, hoodBase, hoodEdge, hoodOffset, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
+import { RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_HOOD, RAVEN_LIFT, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, hoodBase, hoodEdge, hoodOffset, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -1045,30 +1045,30 @@ test('raven R2 head: full and rounded, as wide as half the body, on a short neck
   }
 });
 
-test('raven R2 bill: medium, broad, dark and hooked: the tip turns down below the root, the lower mandible is short and tucked under', () => {
+test('raven R5 bill: a long corvid wedge tapering forward, a shallow hook (no curl, no needle, no thin plate), the lower mandible tucked under', () => {
   const s = RAVEN();
   const H = rvH(s);
   const bs = ravenBillStations();
   const [root, tip] = [bs[0]!, bs[bs.length - 1]!];
   const headFront = Math.max(...ravenHeadStations().map((q) => q.c[2] + q.rt));
   const visible = tip.c[2] - headFront;
-  assert.ok(visible > 0.12 && visible < 0.2, `medium bill: ${visible} H beyond the face`);
-  assert.ok(visible / RAVEN_HEAD_WIDTH > 0.4 && visible / RAVEN_HEAD_WIDTH < 0.65, 'medium relative to the head');
-  assert.ok(2 * root.ra > 0.3 * RAVEN_HEAD_WIDTH, 'broad at the base');
-  assert.ok(root.rt + root.rb > 0.1, 'deep at the base');
+  assert.ok(visible > 0.18 && visible < 0.24, `a long bill: ${visible} H beyond the face`);
+  assert.ok(visible / RAVEN_HEAD_WIDTH > 0.6 && visible / RAVEN_HEAD_WIDTH < 0.8, 'long relative to the head');
+  assert.ok(2 * root.ra > 0.3 * RAVEN_HEAD_WIDTH && root.rt + root.rb > 0.12, 'broad and deep at the base');
   assert.ok(bs.every((q) => q.ra <= q.rt + 1e-9), 'narrower than tall all along: from the front a wedge, not a disc');
-  // hook: the top line rises then falls, and the point is clearly below the base centre line
-  // a curved culmen: the slope of the top line falls steadily from the base to the point (convex, no straight cone)
+  assert.ok(bs.every((q) => q.ra >= 0.55 * q.rt || q.ra < 0.006), 'not a thin plate');
+  // tapers forward: every knot is further forward, narrower and shallower than the last
   const kn = RAVEN_BILL_KNOTS;
+  assert.ok(kn.every((k, i) => i === 0 || (k[2]! > kn[i - 1]![2]! && k[3]! < kn[i - 1]![3]! && k[4]! + k[5]! < kn[i - 1]![4]! + kn[i - 1]![5]!)), 'a steady forward taper');
+  // a shallow hook: the culmen falls gently, steepest at the end but never curling down
   const tops = kn.map((q) => q[1]! + q[4]!);
   const slopes = tops.slice(1).map((t, i) => (t - tops[i]!) / (kn[i + 1]![2]! - kn[i]![2]!));
-  assert.ok(slopes.every((k, i) => i === 0 || k < slopes[i - 1]!), `a curved culmen: slopes ${slopes.map((k) => k.toFixed(2))}`);
-  assert.ok(slopes[slopes.length - 1]! < -1.5 && slopes[0]! > -0.3, 'near level at the base, steep at the hook');
-  assert.ok(root.c[1] - tip.c[1] > 0.035 && root.c[1] - tip.c[1] < 0.06, `a moderate hook, not a curl: the tip turns down ${root.c[1] - tip.c[1]} H`);
-  const zs = bs.map((q) => q.c[2]);
-  const ys = bs.map((q) => q.c[1]);
-  const lastSlope = (ys[ys.length - 1]! - ys[ys.length - 3]!) / (zs[zs.length - 1]! - zs[zs.length - 3]!);
-  assert.ok(lastSlope < -0.5 && lastSlope > -1.5, `the last stretch points down, not back (slope ${lastSlope})`);
+  assert.ok(slopes.every((k, i) => i === 0 || k < slopes[i - 1]! + 1e-9), `a convex culmen: slopes ${slopes.map((k) => k.toFixed(2))}`);
+  assert.ok(slopes[slopes.length - 1]! > -1.1 && slopes[slopes.length - 1]! < -0.4, `a shallow hook at the point (slope ${slopes[slopes.length - 1]})`);
+  assert.ok(root.c[1] - tip.c[1] > 0.02 && root.c[1] - tip.c[1] < 0.045, `the point turns down only a little: ${root.c[1] - tip.c[1]} H`);
+  // not a needle: 0.03 H behind the point the bill is still at least 0.02 H deep
+  const nearTip = bs.reduce((a, q) => (Math.abs(q.c[2] - (tip.c[2] - 0.03)) < Math.abs(a.c[2] - (tip.c[2] - 0.03)) ? q : a));
+  assert.ok(nearTip.rt + nearTip.rb > 0.02, 'not a needle');
   const up = rvBounds(s, 'beak-upper');
   const lo = rvBounds(s, 'beak-lower');
   assert.ok(lo.max[2] < up.max[2] - 0.03 * H, 'the lower mandible is shorter');
@@ -1077,6 +1077,31 @@ test('raven R2 bill: medium, broad, dark and hooked: the tip turns down below th
     assert.equal(part(s.parts, n).color, ravenBeakShade(corvus().palettes.head.primary));
     assert.ok(hsl(part(s.parts, n).color)[2] <= 0.15);
   }
+});
+
+test('raven R5 forehead: the profile runs from the crown down the forehead onto the culmen without a vertical drop, and the crown is lower than R4', () => {
+  const st = ravenHeadStations();
+  const crown = st[st.length - 1]!;
+  assert.ok(crown.c[1] < 0.35, `crown height ${crown.c[1]} H (R4: 0.352)`);
+  // the head centre line is straight up (no backward shift, so no ring tilt bumps at the back of the head)
+  const zs = RAVEN_HEAD_KNOTS.slice(4).map((k) => k[2]!);
+  assert.ok(Math.max(...zs) - Math.min(...zs) < 0.006, 'the upper head keeps one centre line');
+  // the front profile of the head above the bill: z of the front (c + rt) at each station from the bill top up to the crown
+  const bill = RAVEN_BILL_KNOTS;
+  const billTopY = Math.max(...bill.map((k) => k[1]! + k[4]!));
+  const front = st.filter((q) => q.c[1] >= billTopY - 0.02).map((q) => ({ y: q.c[1], z: q.c[2] + q.rt }));
+  const at = (y: number): number => front.reduce((p, q) => (Math.abs(q.y - y) < Math.abs(p.y - y) ? q : p)).z;
+  // the dome no longer towers over the bill: the crown rises less than 0.07 H above the bill top (R4: 0.090), and the line from the bill top at the
+  // face to the front of the crown is under 33 degrees (R4: 38), so the forehead slopes onto the culmen instead of bulging above it
+  const crownY = st[st.length - 1]!.c[1];
+  assert.ok(crownY - billTopY < 0.07, `crown above the bill top: ${crownY - billTopY} H`);
+  const run = at(billTopY) - (st[st.length - 1]!.c[2] + st[st.length - 1]!.rt);
+  const angle = (Math.atan2(crownY - billTopY, run) * 180) / Math.PI;
+  assert.ok(angle < 33, `forehead slope ${angle.toFixed(1)} deg`);
+  // and the bill's top at the face front meets the forehead within 0.012 H (no step where the bill comes out of the face)
+  const headFrontAtBill = at(billTopY - 0.005);
+  const billAtFace = bill.reduce((a, k) => (Math.abs(k[2]! - headFrontAtBill) < Math.abs(a[2]! - headFrontAtBill) ? k : a));
+  assert.ok(Math.abs(billAtFace[1]! + billAtFace[4]! - billTopY) < 0.02, 'the bill top meets the forehead');
 });
 
 test('raven R3 wings: three broad layers flush on the torso; the top layer carries the shoulder volume and the wing thins downward', () => {

@@ -88,7 +88,7 @@ test('raven-form head: a short thick neck, a full round head, a closed crown; th
   assert.ok(RAVEN_HEAD_KNOTS.every((k, i) => i === 0 || k[1]! > RAVEN_HEAD_KNOTS[i - 1]![1]!), 'the head path runs up');
   const bill = RAVEN_BILL_KNOTS;
   assert.ok(bill.every((k, i) => i === 0 || (k[3]! < bill[i - 1]![3]! && k[2]! > bill[i - 1]![2]!)), 'the bill runs forward and tapers');
-  assert.ok(bill[0]![1]! - bill[bill.length - 1]![1]! > 0.035, 'the hook turns down');
+  assert.ok(bill[0]![1]! - bill[bill.length - 1]![1]! > 0.02, 'the point turns down a little (a shallow hook)');
   assert.ok(bill[bill.length - 1]![3]! <= 0.005, 'a point');
   const { p, n } = ravenHeadSurface(0.22, 0.6);
   assert.ok(p[0] > 0 && n[0] > 0 && Math.abs(Math.hypot(...n) - 1) < 1e-9, '+x side, unit normal');

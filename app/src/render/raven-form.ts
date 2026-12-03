@@ -252,29 +252,29 @@ export const RAVEN_HEAD_KNOTS: readonly (readonly number[])[] = [
   [0, 0.06, 0.02, 0.108, 0.11, 0.104],
   [0, 0.12, 0.03, 0.14, 0.145, 0.13], // jaw and cheek
   [0, 0.2, 0.035, 0.15, 0.155, 0.14], // the head at its fullest
-  [0, 0.27, 0.035, 0.137, 0.14, 0.128],
-  [0, 0.318, 0.032, 0.108, 0.11, 0.1],
-  [0, 0.342, 0.032, 0.07, 0.072, 0.066],
-  [0, 0.352, 0.032, 0.03, 0.031, 0.029], // the crown
+  [0, 0.268, 0.032, 0.137, 0.152, 0.128], // the forehead is fuller in front (the centre line stays put; only the front radius grows), so it
+  [0, 0.305, 0.032, 0.112, 0.13, 0.104], //   slopes down to the bill instead of falling straight
+  [0, 0.327, 0.032, 0.078, 0.09, 0.074],
+  [0, 0.34, 0.032, 0.036, 0.042, 0.034], // the crown: a little lower than R4 (0.352), so the head is less of a round ball
 ];
 export const RAVEN_HEAD_PER_SEG = 6;
 export const RAVEN_HEAD_WIDTH = 0.3; // full head width at its fullest (2 x 0.15)
 // The bill path: x, y, z, half width, half height above, half height below. Medium length, broad at the base, curved, the tip hooked down.
 export const RAVEN_BILL_KNOTS: readonly (readonly number[])[] = [
-  [0, 0.196, 0.12, 0.048, 0.066, 0.052], // inside the face; much narrower than tall, so from the front it reads as a wedge, not a disc
-  [0, 0.198, 0.19, 0.042, 0.058, 0.046],
-  [0, 0.194, 0.25, 0.031, 0.044, 0.034],
-  [0, 0.184, 0.3, 0.021, 0.029, 0.021],
-  [0, 0.168, 0.335, 0.011, 0.015, 0.01],
-  [0, 0.15, 0.35, 0.0045, 0.005, 0.0045], // a moderate hook: the point turns down without curling
+  [0, 0.2, 0.11, 0.05, 0.082, 0.052], // inside the face; its top rises to meet the forehead, narrower than tall (a wedge from the front)
+  [0, 0.205, 0.19, 0.045, 0.063, 0.044],
+  [0, 0.201, 0.26, 0.034, 0.046, 0.032],
+  [0, 0.192, 0.32, 0.022, 0.031, 0.021],
+  [0, 0.18, 0.37, 0.011, 0.016, 0.011],
+  [0, 0.168, 0.398, 0.0045, 0.006, 0.0045], // a long tapering corvid bill: a shallow hook at the point, no curl
 ];
 export const RAVEN_BILL_PER_SEG = 7;
 // Lower mandible: z, y of its centre line, half width, half height above, half height below. Short, tucked under the bill.
 export const RAVEN_LOWER_KNOTS: readonly (readonly number[])[] = [
-  [0.15, 0.17, 0.046, 0.016, 0.02],
-  [0.21, 0.168, 0.038, 0.013, 0.017],
-  [0.26, 0.165, 0.026, 0.009, 0.012],
-  [0.3, 0.16, 0.0045, 0.005, 0.0045],
+  [0.15, 0.172, 0.044, 0.016, 0.02],
+  [0.23, 0.172, 0.036, 0.013, 0.017],
+  [0.3, 0.17, 0.024, 0.009, 0.012],
+  [0.356, 0.166, 0.0045, 0.005, 0.0045],
 ];
 export function ravenHeadStations(): Station[] {
   return stationsOf(catmull(RAVEN_HEAD_KNOTS, RAVEN_HEAD_PER_SEG));
