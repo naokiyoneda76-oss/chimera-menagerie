@@ -4,7 +4,7 @@
 // Recipe: one signed distance field of a short egg (head and body are the same round volume), two short feet, two short arms bent forward, two round
 // ears at the sides of the crown and a short round muzzle, all joined by smooth unions whose radii are the fillets (0.04 to 0.06 u), with shallow
 // recesses for the inner ears and the eyes, cut flat at the ground (y = 0). The surface is extracted once with surface nets on a 0.04 u grid, then refined only where the surface needs it, projected
-// onto the field, welded, quantised, and stored with smooth normals and the colour regions (ear, inner ear, muzzle). Pure arithmetic: the same recipe
+// onto the field, welded, quantised, and stored with smooth normals and the colour regions (ear, inner ear, light patch, brow). Pure arithmetic: the same recipe
 // always bakes the same bytes. Units: u = total height of the bear (ground to the ear tops) = 1; x across, y up, z forward (the bear faces +z).
 
 export type P3 = [number, number, number];
@@ -61,7 +61,7 @@ function cap(p: P3, a: P3, b: P3, ra: number, rb: number): number {
 // ---- the recipe ----
 export const EAR = { c: [0.205, 0.895, -0.03] as P3, r: [0.112, 0.112, 0.07] as P3, turn: 0.42, tilt: -0.2 } as const; // round discs facing forward and out
 export const INNER_EAR = { offset: 0.074, r: [0.07, 0.07, 0.034] as P3 } as const; // the shallow dish on the ear front
-export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.132, 0.104, 0.096] as P3 } as const;
+export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
 const FOOT = { c: [0.17, 0.042, 0.09] as P3, r: [0.115, 0.078, 0.155] as P3 } as const; // low centres: a wide, flat sole; the toes a little ahead of the belly
 const ARM = { a: [0.26, 0.61, 0.02] as P3, b: [0.14, 0.43, 0.26] as P3, ra: 0.092, rb: 0.085 } as const; // short, inside the body's outline, bent forward and in: the hands rest on the front of the belly
@@ -138,19 +138,54 @@ function projectBase(p: P3): P3 {
   return q;
 }
 
-// colour regions (0 to 1): the ear, the dish of the inner ear and the muzzle; each fades out over a few cm, so there is no edge
+// colour regions (0 to 1): the ear, the dish of the inner ear, the light patch (the muzzle and a thin rim round each eye) and the brows; each fades out over a
+// few mm to cm, so there is no edge
 const sm01 = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-export function regionWeights(p: P3): [number, number, number] {
+export const REGION_COUNT = 4;
+const REGION_MIN = 6; // weights below 6 / 255 do not change a colour you can see
+// The eye rim: a thin light ring on the bowl's rim, round the eye's axis (from the eye's skin point, along the eye's facing direction).
+export const EYE_RIM = { r: 0.066, half: 0.006, soft: 0.008 } as const;
+// The brows: a short soft arc on the forehead above each eye (in the front view: from the inner end to the outer end, its middle a little higher), as a
+// colour on the surface, so it follows the forehead's curve and has no thickness of its own.
+export const BROW_ARC = { inner: [0.088, 0.836] as [number, number], outer: [0.152, 0.832] as [number, number], rise: 0.012, half: 0.006, soft: 0.009 } as const;
+let SKIN: { p: P3; n: P3 } | null = null;
+const eyeSkinAxis = (): { p: P3; n: P3 } => {
+  if (SKIN === null) {
+    const s = eyeSkin();
+    SKIN = { p: s.p, n: eyeAxis(s.n) };
+  }
+  return SKIN;
+};
+// distance (front view, x and y) from a point to the brow arc of the +x side: a quadratic curve from the inner end to the outer end through a raised middle
+function browDist(x: number, y: number): number {
+  const [a, b] = [BROW_ARC.inner, BROW_ARC.outer];
+  let best = Infinity;
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    const cx = a[0] + (b[0] - a[0]) * t;
+    const cy = a[1] + (b[1] - a[1]) * t + BROW_ARC.rise * 4 * t * (1 - t);
+    best = Math.min(best, Math.hypot(x - cx, y - cy));
+  }
+  return best;
+}
+export function regionWeights(p: P3): number[] {
   const q: P3 = [Math.abs(p[0]), p[1], p[2]];
   const eggD = egg(q);
   const earD = earDist(q, 1);
   const ear = sm01(0.004, 0.04, eggD) * sm01(0.045, 0.02, earD);
   const inner = sm01(0.02, 0.006, Math.abs(dentDist(q, 1))) * sm01(0.03, 0.01, earD);
   const muzzle = sm01(0.05, -0.012, ell(q, MUZZLE.c, MUZZLE.r)); // a cream patch with a wide soft edge (it fades into the cheeks), smoothed again over the mesh
-  return [ear, inner, muzzle];
+  const eye = eyeSkinAxis();
+  const d: P3 = [q[0] - eye.p[0], q[1] - eye.p[1], q[2] - eye.p[2]];
+  const along = d[0] * eye.n[0] + d[1] * eye.n[1] + d[2] * eye.n[2];
+  const rho = Math.hypot(d[0] - along * eye.n[0], d[1] - along * eye.n[1], d[2] - along * eye.n[2]);
+  const rim = sm01(EYE_RIM.half + EYE_RIM.soft, EYE_RIM.half, Math.abs(rho - EYE_RIM.r)) * sm01(0.04, 0.02, Math.abs(along));
+  const front = q[2] > 0.15 ? 1 : 0; // only the face, never the back of the head
+  const brow = front * sm01(BROW_ARC.half + BROW_ARC.soft, BROW_ARC.half, browDist(q[0], q[1]));
+  return [ear, inner, Math.max(muzzle, rim), brow];
 }
 
 // ---- surface nets ----
@@ -158,7 +193,7 @@ export interface Baked {
   positions: Int32Array; // x, y, z in 1 / BAKE_QUANT u
   indices: Uint16Array; // triangles, outward winding
   normals: Int8Array; // octahedral, two bytes per vertex
-  regions: Uint8Array; // ear, inner ear, muzzle weights (0..255), three bytes per vertex
+  regions: Uint8Array; // ear, inner ear, light patch (muzzle, eye rims), brow weights (0..255), REGION_COUNT bytes per vertex
   landmarks: { eye: Landmark; nose: Landmark; smile: P3[]; ear: Landmark };
 }
 
@@ -362,6 +397,8 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
     { c: [-EYE.x, EYE.y, eyeLandmark.p[2]], r: 0.08, edge: 0.013 },
     { c: [EYE.x, EYE.y + 0.075, eyeLandmark.p[2] - 0.015], r: 0.07, edge: 0.02 }, // the brow over each eye, where the forehead's fillet meets the bowl's rim
     { c: [-EYE.x, EYE.y + 0.075, eyeLandmark.p[2] - 0.015], r: 0.07, edge: 0.02 },
+    { c: [0.12, 0.838, eyeLandmark.p[2] - 0.02], r: 0.045, edge: 0.012 }, // the brow arcs: fine enough for a soft, even colour edge
+    { c: [-0.12, 0.838, eyeLandmark.p[2] - 0.02], r: 0.045, edge: 0.012 },
     { c: [0.06, 0.7, 0.34], r: 0.05, edge: 0.016 }, // the inner corners of the eyes, where the bowl, the brow and the muzzle meet
     { c: [-0.06, 0.7, 0.34], r: 0.05, edge: 0.016 },
   ];
@@ -448,7 +485,7 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   });
   const positions = new Int32Array(kept.length * 3);
   const normals = new Int8Array(kept.length * 2);
-  const regions = new Uint8Array(kept.length * 3);
+  const regions = new Uint8Array(kept.length * REGION_COUNT);
   kept.forEach((src, n) => {
     const p = pv[src]!;
     positions[n * 3] = Math.round(p[0] * BAKE_QUANT);
@@ -458,7 +495,7 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
     normals[n * 2] = a;
     normals[n * 2 + 1] = b;
     const w = regionWeights(p);
-    for (let c = 0; c < 3; c++) regions[n * 3 + c] = Math.round(w[c]! * 255);
+    for (let c = 0; c < REGION_COUNT; c++) regions[n * REGION_COUNT + c] = Math.round(w[c]! * 255);
   });
   const indices = Uint16Array.from(tris.map((t) => used[t]!));
   // The colour regions are sampled at the vertices, so their edges follow the mesh's edges and can look spiky. Two passes of averaging each vertex with its
@@ -473,14 +510,15 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   for (let pass = 0; pass < 2; pass++) {
     const next = Float64Array.from(regions);
     for (let i = 0; i < kept.length; i++) {
-      for (let c = 0; c < 3; c++) {
+      for (let c = 0; c < REGION_COUNT; c++) {
         let sum = 0;
-        for (const j of nbr[i]!) sum += regions[j * 3 + c]!;
-        next[i * 3 + c] = 0.5 * regions[i * 3 + c]! + (0.5 * sum) / Math.max(1, nbr[i]!.size);
+        for (const j of nbr[i]!) sum += regions[j * REGION_COUNT + c]!;
+        next[i * REGION_COUNT + c] = 0.5 * regions[i * REGION_COUNT + c]! + (0.5 * sum) / Math.max(1, nbr[i]!.size);
       }
     }
     for (let i = 0; i < next.length; i++) regions[i] = Math.round(next[i]!);
   }
+  for (let i = 0; i < regions.length; i++) if (regions[i]! < REGION_MIN) regions[i] = 0; // the invisible tails of the smoothing are not stored
   // Vertex order: by first use in the triangle list, so a triangle mostly uses a new vertex or a recent one, and neighbouring vertices are neighbours in the
   // stream (the index and position deltas are small).
   const order = new Int32Array(kept.length).fill(-1);
@@ -493,7 +531,7 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   };
   const positionsOrdered = reorder(positions, 3);
   const normalsOrdered = reorder(normals, 2);
-  const regionsOrdered = reorder(regions, 3);
+  const regionsOrdered = reorder(regions, REGION_COUNT);
   const indicesOrdered = Uint16Array.from(indices, (t) => order[t]!);
   // landmarks (the +x side): found by looking at the finished field from the front, so each lies where the surface is at that height and width
   const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
@@ -514,8 +552,8 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   };
   const smile: P3[] = [];
   for (let i = 0; i <= 8; i++) {
-    const x = ((i / 8) * 2 - 1) * 0.05;
-    smile.push(front(x, 0.567 + 2.4 * x * x + 900 * x ** 4).map(r4) as P3); // a shallow smile whose ends turn up a little: soft mouth corners
+    const x = ((i / 8) * 2 - 1) * 0.056; // as wide as the wider mouth area (+12%)
+    smile.push(front(x, 0.567 + 1.92 * x * x + 573 * x ** 4).map(r4) as P3); // a shallow smile whose ends turn up a little: soft mouth corners
   }
   const earSurface = project([EAR.c[0] + 0.0, EAR.c[1] + 0.05, EAR.c[2] + 0.1]);
   return {
@@ -558,14 +596,16 @@ export function encodeBaked(b: Baked): { bytes: Uint8Array; b64: string } {
     if (t > hw) hw = t;
   }
   for (const v of b.normals) out.push(v & 255);
-  for (let c = 0; c < 3; c++) {
+  for (let c = 0; c < REGION_COUNT; c++) {
     const entries: [number, number][] = [];
-    for (let i = 0; i < nv; i++) if (b.regions[i * 3 + c]! > 0) entries.push([i, b.regions[i * 3 + c]!]);
+    for (let i = 0; i < nv; i++) if (b.regions[i * REGION_COUNT + c]! > 0) entries.push([i, b.regions[i * REGION_COUNT + c]!]);
     pushVar(out, entries.length);
     let last = 0;
     for (const [i, v] of entries) {
-      pushVar(out, i - last);
-      out.push(v);
+      // the gap to the previous entry, doubled, plus 1 when the weight is full (255, then no weight byte follows); the varints are zigzag, so the doubled gap
+      // is stored as a non-negative number
+      pushVar(out, (i - last) * 2 + (v === 255 ? 1 : 0));
+      if (v !== 255) out.push(v);
       last = i;
     }
   }
@@ -580,7 +620,7 @@ export function bakedModule(b64: string, landmarks: Baked['landmarks']): string 
   const pt = (v: P3): string => `[${v.join(', ')}]`;
   return [
     '// GENERATED by scripts/bake-bear-mesh.ts from the recipe in scripts/bear-bake.ts. Do not edit; run `node scripts/bake-bear-mesh.ts` to rebuild.',
-    '// The baked plush bear: positions (1 / 512 u), triangle indices, octahedral normals and the ear / inner ear / muzzle colour regions, in base64, and the',
+    '// The baked plush bear: positions (1 / 512 u), triangle indices, octahedral normals and the ear / inner ear / light patch / brow colour regions, in base64, and the',
     '// landmark points of the eyes, the nose and the smile (the +x side; the -x side mirrors x).',
     'export const BEAR_MESH_B64: string = [',
     ...lines,

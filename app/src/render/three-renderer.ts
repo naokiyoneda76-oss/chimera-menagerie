@@ -194,7 +194,7 @@ function geometryFor(part: ScenePart): BufferGeometry {
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
     case 'surface': {
       // The bear: one baked surface. The buffers are owned by the BearSurface and rewritten in place when the body bends (Wilted, tap). Vertex colours mix
-      // the part colour (the body) with the head colour, the ear colour, the inner ear dish and the muzzle by the surface's weights (three's Color gives
+      // the part colour (the body) with the head colour, the ear colour, the inner ear dish, the light patch (muzzle, eye rims) and the brows by the surface's weights (three's Color gives
       // linear values, which is what a vertex colour attribute expects).
       const bear = new BearSurface(bearShapeOf(p), part.scale);
       const g = new BufferGeometry();
@@ -202,11 +202,11 @@ function geometryFor(part: ScenePart): BufferGeometry {
       g.setAttribute('normal', new BufferAttribute(bear.normals, 3));
       g.setIndex(new BufferAttribute(bear.indices, 1));
       const base = new Color(part.color);
-      const [head, ear, inner, muzzle] = [new Color(p.headRgb ?? 0), new Color(p.earRgb ?? 0), new Color(p.innerRgb ?? 0), new Color(p.muzzleRgb ?? 0)];
+      const [head, ear, inner, muzzle, brow] = [new Color(p.headRgb ?? 0), new Color(p.earRgb ?? 0), new Color(p.innerRgb ?? 0), new Color(p.muzzleRgb ?? 0), new Color(p.browRgb ?? 0)];
       const colors = new Float32Array(bear.vertexCount * 3);
       const c = new Color();
       for (let i = 0; i < bear.vertexCount; i++) {
-        c.copy(base).lerp(head, bear.headW[i]!).lerp(ear, bear.earW[i]!).lerp(inner, bear.innerW[i]!).lerp(muzzle, bear.muzzleW[i]!);
+        c.copy(base).lerp(head, bear.headW[i]!).lerp(ear, bear.earW[i]!).lerp(inner, bear.innerW[i]!).lerp(muzzle, bear.muzzleW[i]!).lerp(brow, bear.browW[i]!);
         colors[i * 3] = c.r;
         colors[i * 3 + 1] = c.g;
         colors[i * 3 + 2] = c.b;

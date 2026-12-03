@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BEAR_EYE, BEAR_EYE_AXIS, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_EYE, BEAR_EYE_AXIS, BEAR_NOSE, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 import { bearBaked, bearLandmarksRaw } from './bear-mesh.ts';
 import { BEAR_MESH_B64 } from './bear-mesh-data.ts';
 import { BAKE_QUANT, EYE_AXIS, bake, bakedModule, encodeBaked, eyeAxis } from '../../../scripts/bear-bake.ts';
@@ -18,7 +18,9 @@ export function bearMetrics(): Record<string, number> {
   const W = 2 * Math.max(...ids.map((i) => Math.abs(P(i)[0]!)));
   const H = Math.max(...ids.map((i) => P(i)[1]!));
   const ear = ids.filter((i) => b.ear[i]! > 0.5 && P(i)[0]! > 0);
-  const muzzle = ids.filter((i) => b.muzzle[i]! > 0.5);
+  const eyeP = bearLandmark(NEUTRAL, 'eye').p;
+  // the muzzle: the light patch away from the eyes (the same light tone also draws a thin rim round each eye)
+  const muzzle = ids.filter((i) => b.muzzle[i]! > 0.5 && Math.hypot(Math.abs(P(i)[0]!) - eyeP[0], P(i)[1]! - eyeP[1], P(i)[2]! - eyeP[2]) > 0.09);
   const sole = ids.filter((i) => P(i)[1]! < 0.004);
   const solesL = sole.filter((i) => P(i)[0]! > 0);
   const centreTop = Math.max(...ids.filter((i) => Math.abs(P(i)[0]!) < 0.03).map((i) => P(i)[1]!));
@@ -55,7 +57,8 @@ test('bear G0 form: one round plush body, ears at the sides of the crown, a shor
   assert.ok(Math.abs(m.widthToHeight! - 0.8) <= 0.05, `width / height ${m.widthToHeight}`);
   assert.ok(Math.abs(m.earCentreX! - 0.27) <= 0.05 && Math.abs(m.earCentreY! - 0.9) <= 0.05, `ear centre ${m.earCentreX}, ${m.earCentreY}`);
   assert.ok(m.earAboveHead! >= 0.04 && m.earAboveHead! <= 0.09, `the ears stand ${m.earAboveHead} above the head top`);
-  assert.ok(Math.abs(m.muzzleWidth! - 0.33) <= 0.05 && Math.abs(m.muzzleHeight! - 0.22) <= 0.05 && Math.abs(m.muzzleCentreY! - 0.64) <= 0.05, `muzzle ${m.muzzleWidth} x ${m.muzzleHeight} at ${m.muzzleCentreY}`);
+  // the mouth area: 10 to 15% wider than 747e045's 0.36 of the width (the comparison with the reference), into the cheeks
+  assert.ok(Math.abs(m.muzzleWidth! - 0.405) <= 0.02 && Math.abs(m.muzzleHeight! - 0.22) <= 0.05 && Math.abs(m.muzzleCentreY! - 0.64) <= 0.05, `muzzle ${m.muzzleWidth} x ${m.muzzleHeight} at ${m.muzzleCentreY}`);
   assert.ok(Math.abs(m.eyeSpacing! - 0.28) <= 0.03 && Math.abs(m.eyeHeight! - 0.74) <= 0.03, `eyes ${m.eyeSpacing} apart at ${m.eyeHeight}`);
   assert.ok(Math.abs(m.noseHeight! - 0.69) <= 0.05, `nose ${m.noseHeight}`);
   // the hands rest on the front of the belly (bent forward onto it, not beyond it: the arms stay inside the body's front and inside the stage)
@@ -125,7 +128,7 @@ test('bear baked mesh integrity: one closed manifold sphere-like surface with no
   }
   assert.equal(bad, 0, 'no triangle disagrees with its vertex normals');
   for (let v = 0; v < b.vertexCount; v++) assert.ok(Math.abs(Math.hypot(b.normals[3 * v]!, b.normals[3 * v + 1]!, b.normals[3 * v + 2]!) - 1) < 0.02, `normal ${v}`);
-  for (const w of [b.ear, b.inner, b.muzzle]) assert.ok(w.every((x) => x >= 0 && x <= 1));
+  for (const w of [b.ear, b.inner, b.muzzle, b.brow]) assert.ok(w.every((x) => x >= 0 && x <= 1));
 });
 
 test('bear payload: at most 6000 vertices, a payload of at most 50 KB (the data file at most 70 KB), and the data file is exactly what the recipe bakes', () => {
@@ -467,4 +470,37 @@ test('bear paws and feet read as parts: the paw stands off the belly beside it w
   }
   const [w, d] = [Math.max(...sx) - Math.min(...sx), Math.max(...sz) - Math.min(...sz)];
   assert.ok(w >= 0.15 && d >= 0.22, `a sole is ${w.toFixed(3)} wide and ${d.toFixed(3)} long`);
+});
+
+test('bear face marks: short soft brows on the forehead above each eye, a thin light rim round each eye, a broad nose on the wider mouth area', () => {
+  const b = bearBaked();
+  const P = (i: number): V3 => [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
+  const eye = bearLandmark(NEUTRAL, 'eye').p;
+  const fr = bearEyeFrame({ ...NEUTRAL, s: 1 }, 1);
+  for (const side of [-1, 1]) {
+    // the brows: only on the face, above the eye, short (not a band across the forehead)
+    const brow = Array.from({ length: b.vertexCount }, (_, i) => i).filter((i) => b.brow[i]! > 0.5 && Math.sign(P(i)[0]) === side);
+    assert.ok(brow.length >= 8, `brow vertices ${brow.length}`);
+    for (const i of brow) {
+      const [x, y, z] = P(i);
+      assert.ok(Math.abs(x) > 0.07 && Math.abs(x) < 0.17 && y > eye[1] + 0.06 && y < eye[1] + 0.12 && z > 0.15, `a brow vertex at ${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)}`);
+    }
+    // the rim: light all round the eye, just outside the bowl
+    const sectors = new Set<number>();
+    for (let i = 0; i < b.vertexCount; i++) {
+      if (b.muzzle[i]! < 0.5) continue;
+      const d: V3 = [Math.abs(P(i)[0]) - fr.p[0], P(i)[1] - fr.p[1], P(i)[2] - fr.p[2]];
+      const along = d[0] * fr.n[0] + d[1] * fr.n[1] + d[2] * fr.n[2];
+      const u = d[0] * fr.right[0] + d[1] * fr.right[1] + d[2] * fr.right[2];
+      const v = d[0] * fr.up[0] + d[1] * fr.up[1] + d[2] * fr.up[2];
+      const rho = Math.hypot(u, v);
+      if (Math.abs(along) < 0.04 && rho > 0.055 && rho < 0.08) sectors.add(Math.floor(((Math.atan2(v, u) + Math.PI) / (2 * Math.PI)) * 12) % 12);
+    }
+    assert.ok(sectors.size >= 10, `the light rim reaches ${sectors.size} of 12 sectors round the eye`);
+  }
+  // the nose: about 0.16 of the width, inside the mouth area
+  const W = 2 * Math.max(...Array.from({ length: b.vertexCount }, (_, i) => Math.abs(P(i)[0])));
+  const m = bearMetrics();
+  const nose = 2 * BEAR_NOSE.r[0];
+  assert.ok(nose / W > 0.14 && nose / W < 0.18 && nose / W < 0.5 * m.muzzleWidth!, `the nose is ${(nose / W).toFixed(3)} of the width`);
 });

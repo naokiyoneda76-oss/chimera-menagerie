@@ -1465,7 +1465,8 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     params: {
       ...bearShapeParams(sh),
       headRgb: hexNumber(col(head.primary)), earRgb: hexNumber(col(head.secondary)), innerRgb: hexNumber(col(lightPartTone(head.secondary))),
-      muzzleRgb: hexNumber(col(lightPartTone(head.primary))),
+      muzzleRgb: hexNumber(col(lightPartTone(head.primary))), // the muzzle and the thin rim round each eye
+      browRgb: hexNumber(col(headShade(head.primary))), // the brows: a deeper shade of the head colour
     },
   });
 
