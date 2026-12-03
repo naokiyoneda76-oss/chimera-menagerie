@@ -3,16 +3,16 @@
 //
 // Recipe: one signed distance field of a short egg (head and body are the same round volume), two short feet, two short arms bent forward, two round
 // ears at the sides of the crown and a short round muzzle, all joined by smooth unions whose radii are the fillets (0.04 to 0.06 u), with shallow
-// recesses for the inner ears and the eyes, cut flat at the ground (y = 0). The surface is extracted once with surface nets on a 0.036 u grid, projected
+// recesses for the inner ears and the eyes, cut flat at the ground (y = 0). The surface is extracted once with surface nets on a 0.04 u grid, then refined only where the surface needs it, projected
 // onto the field, welded, quantised, and stored with smooth normals and the colour regions (ear, inner ear, muzzle). Pure arithmetic: the same recipe
 // always bakes the same bytes. Units: u = total height of the bear (ground to the ear tops) = 1; x across, y up, z forward (the bear faces +z).
 
 export type P3 = [number, number, number];
 
-export const BAKE_STEP = 0.036; // grid step (u)
+export const BAKE_STEP = 0.04; // grid step (u)
 export const BAKE_QUANT = 512; // positions are stored in 1 / 512 u
-export const BAKE_ORIGIN: P3 = [-0.54, -0.054, -0.504]; // grid origin
-export const BAKE_DIMS: P3 = [31, 33, 29]; // grid points per axis
+export const BAKE_ORIGIN: P3 = [-0.52, -0.06, -0.5]; // grid origin
+export const BAKE_DIMS: P3 = [27, 30, 27]; // grid points per axis
 
 // ---- field helpers ----
 const smin = (a: number, b: number, k: number): number => {
@@ -38,6 +38,19 @@ function ell(p: P3, c: P3, r: P3, ry = 0, rx = 0): number {
   const k1 = Math.hypot(qx / r[0], qy / r[1], qz / r[2]);
   return k1 < 1e-9 ? -Math.min(r[0], r[1], r[2]) : (k0 * (k0 - 1)) / k1;
 }
+// An ellipsoid whose third axis is the unit vector n (its other axes: across, and n x across).
+function ellAlong(p: P3, c: P3, r: P3, n: P3): number {
+  let ax: P3 = [n[2], 0, -n[0]]; // (0, 1, 0) x n
+  const la = Math.hypot(ax[0], ax[1], ax[2]) || 1;
+  ax = [ax[0] / la, ax[1] / la, ax[2] / la];
+  const ay: P3 = [n[1] * ax[2] - n[2] * ax[1], n[2] * ax[0] - n[0] * ax[2], n[0] * ax[1] - n[1] * ax[0]];
+  const d: P3 = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+  const [x, y, z] = [d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2], d[0] * ay[0] + d[1] * ay[1] + d[2] * ay[2], d[0] * n[0] + d[1] * n[1] + d[2] * n[2]];
+  const [qx, qy, qz] = [x / r[0], y / r[1], z / r[2]];
+  const k0 = Math.hypot(qx, qy, qz);
+  const k1 = Math.hypot(qx / r[0], qy / r[1], qz / r[2]);
+  return k1 < 1e-9 ? -Math.min(r[0], r[1], r[2]) : (k0 * (k0 - 1)) / k1;
+}
 function cap(p: P3, a: P3, b: P3, ra: number, rb: number): number {
   const ab: P3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const ap: P3 = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
@@ -47,11 +60,11 @@ function cap(p: P3, a: P3, b: P3, ra: number, rb: number): number {
 
 // ---- the recipe ----
 export const EAR = { c: [0.205, 0.895, -0.03] as P3, r: [0.112, 0.112, 0.07] as P3, turn: 0.42, tilt: -0.2 } as const; // round discs facing forward and out
-export const INNER_EAR = { offset: 0.044, r: [0.066, 0.066, 0.034] as P3 } as const; // the shallow dish on the ear front
+export const INNER_EAR = { offset: 0.074, r: [0.07, 0.07, 0.034] as P3 } as const; // the shallow dish on the ear front
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.132, 0.104, 0.096] as P3 } as const;
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
 const FOOT = { c: [0.17, 0.054, 0.07] as P3, r: [0.115, 0.078, 0.155] as P3 } as const;
-const ARM = { a: [0.3, 0.63, 0.0] as P3, b: [0.19, 0.42, 0.35] as P3, ra: 0.097, rb: 0.088 } as const;
+const ARM = { a: [0.26, 0.61, 0.02] as P3, b: [0.14, 0.43, 0.26] as P3, ra: 0.092, rb: 0.085 } as const; // short, inside the body's outline, bent forward and in: the hands rest on the front of the belly
 
 // the egg: wider low, narrower at the top
 function egg(p: [number, number, number]): number {
@@ -86,13 +99,13 @@ function bearSdfBase(q: P3): number {
   d = smin(d, ell(p, FOOT.c, FOOT.r), 0.07); // short feet
   d = smin(d, cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb), 0.05); // short arms bent forward, rooted in the body
   d = smin(d, earDist(p, 1), 0.06); // round ears with filleted roots
-  d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), 0.045); // short round muzzle, one volume with the face
-  return smax(d, -dentDist(p, 1), 0.03); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
+  d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), 0.05); // short round muzzle, one volume with the face
+  return smax(d, -dentDist(p, 1), 0.045); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
 }
-const SEAT_R: P3 = [0.064, 0.064, 0.036]; // the eye seat: a bowl about 0.058 wide at the surface and 0.024 deep
+const SEAT_R: P3 = [0.06, 0.06, 0.036]; // the eye seat: a bowl about 0.054 wide at the surface and 0.024 deep, a little wider than the eyeball
 // the complete field: the base volumes, the eye seats (one shallow recess per eye, mirrored) and the flat ground
-export function bearSdf(q: P3, seat: P3): number {
-  const d = smax(bearSdfBase(q), -ell([Math.abs(q[0]), q[1], q[2]], seat, SEAT_R), 0.02);
+export function bearSdf(q: P3, seat: Landmark & { c: P3 }): number {
+  const d = smax(bearSdfBase(q), -ellAlong([Math.abs(q[0]), q[1], q[2]], seat.c, SEAT_R, seat.n), 0.02);
   return smax(d, -q[1], 0.01);
 }
 function projectBase(p: P3): P3 {
@@ -138,14 +151,32 @@ const oct = (n: P3): [number, number] => {
   return [Math.round(x * 127), Math.round(y * 127)];
 };
 
-export function bake(): Baked {
-  // each eye sits in a bowl cut into the surface where the eye is (found on the unseated field; the bowl's centre is 0.012 in front of the surface)
-  const eyeP = projectBase([EYE.x, EYE.y, 0.45]);
-  const seat: P3 = [eyeP[0], eyeP[1], eyeP[2] + 0.012];
-  return bakeField((q) => bearSdf(q, seat));
+// The skin level at the eye (before the bowl is cut): the point of the unbowled surface seen from the front at the eye's width and height, with its normal.
+function eyeSkin(): Landmark {
+  let z = 0.6;
+  while (z > -0.5 && bearSdfBase([EYE.x, EYE.y, z]) > 0) z -= 0.01;
+  let [lo, hi] = [z, z + 0.01];
+  for (let i = 0; i < 30; i++) {
+    const m = (lo + hi) / 2;
+    if (bearSdfBase([EYE.x, EYE.y, m]) > 0) hi = m;
+    else lo = m;
+  }
+  const p: P3 = [EYE.x, EYE.y, (lo + hi) / 2];
+  const e = 1e-3;
+  const g: P3 = [(bearSdfBase([p[0] + e, p[1], p[2]]) - bearSdfBase([p[0] - e, p[1], p[2]])) / (2 * e), (bearSdfBase([p[0], p[1] + e, p[2]]) - bearSdfBase([p[0], p[1] - e, p[2]])) / (2 * e), (bearSdfBase([p[0], p[1], p[2] + e]) - bearSdfBase([p[0], p[1], p[2] - e])) / (2 * e)];
+  const l = Math.hypot(g[0], g[1], g[2]) || 1;
+  const r4 = (v: number): number => Math.round(v * 1e4) / 1e4;
+  return { p: p.map(r4) as P3, n: [r4(g[0] / l), r4(g[1] / l), r4(g[2] / l)] };
 }
 
-function bakeField(field: (p: P3) => number): Baked {
+export function bake(): Baked {
+  // each eye sits in a bowl cut into the surface at the eye (its centre is 0.012 in front of the skin level there)
+  const skin = eyeSkin();
+  const seat = { p: skin.p, n: skin.n, c: [skin.p[0] + skin.n[0] * 0.012, skin.p[1] + skin.n[1] * 0.012, skin.p[2] + skin.n[2] * 0.012] as P3 };
+  return bakeField((q) => bearSdf(q, seat), skin);
+}
+
+function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
   const [nx, ny, nz] = BAKE_DIMS;
   const h = BAKE_STEP;
   const f = new Float64Array(nx * ny * nz);
@@ -283,50 +314,96 @@ function bakeField(field: (p: P3) => number): Baked {
     const tri = m1 > m2 + 1e-12 || (Math.abs(m1 - m2) <= 1e-12 && dist(a, c) <= dist(b, d)) ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]];
     for (const [x, y, z] of tri as [number, number, number][]) emit(x, y, z);
   }
-  // Local refinement: the places where the surface curls tightly (the ears and the arm tips) get one more level of edges:
-  // every edge whose midpoint is inside one of the spheres below and longer than 0.028 is split at its midpoint, which is moved onto the surface; the
-  // triangles around a split edge are re-cut (1, 2 or 3 split edges: 2, 3 or 4 triangles), so the mesh stays closed and no crack is possible.
-  const REFINE: [P3, number][] = [[[0.222, 0.92, -0.03], 0.15], [[-0.222, 0.92, -0.03], 0.15], [[0.19, 0.4, 0.36], 0.1], [[-0.19, 0.4, 0.36], 0.1]];
-  const inRegion = (p: P3): boolean => REFINE.some(([c, r]) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < r);
+  // Local refinement: the places where the surface curls tightly or carries a feature get finer edges, and nothing else does. Each region has the edge length
+  // it wants; every pass splits the edges that are longer than that at their midpoints (moved onto the surface), and the triangles around a split edge are
+  // re-cut (1, 2 or 3 split edges: 2, 3 or 4 triangles), so the mesh stays closed and no crack is possible. Up to three passes.
+  const dishC = (side: number): P3 => {
+    const f = earFront(side);
+    return [side * EAR.c[0] + f[0] * INNER_EAR.offset, EAR.c[1] + f[1] * INNER_EAR.offset, EAR.c[2] + f[2] * INNER_EAR.offset];
+  };
+  const REFINE: { c: P3; r: number; edge: number }[] = [
+    { c: [EAR.c[0] + 0.012, EAR.c[1] + 0.025, EAR.c[2]], r: 0.15, edge: 0.03 }, // the ears
+    { c: [-EAR.c[0] - 0.012, EAR.c[1] + 0.025, EAR.c[2]], r: 0.15, edge: 0.03 },
+    { c: dishC(1), r: 0.085, edge: 0.014 }, // the dish of the inner ear
+    { c: dishC(-1), r: 0.085, edge: 0.014 },
+    { c: [ARM.b[0], ARM.b[1], ARM.b[2] + 0.02], r: 0.1, edge: 0.026 }, // the hands
+    { c: [-ARM.b[0], ARM.b[1], ARM.b[2] + 0.02], r: 0.1, edge: 0.026 },
+    { c: [0, 0.64, 0.36], r: 0.13, edge: 0.018 }, // the muzzle, its edge and the nose
+    { c: [EYE.x, EYE.y, 0.25], r: 0.085, edge: 0.011 }, // the eyes: the lid is a fold of this surface
+    { c: [-EYE.x, EYE.y, 0.25], r: 0.085, edge: 0.011 },
+  ];
+  const wanted = (p: P3): number => {
+    let e = Infinity;
+    for (const g of REFINE) if (Math.hypot(p[0] - g.c[0], p[1] - g.c[1], p[2] - g.c[2]) < g.r) e = Math.min(e, g.edge);
+    return e;
+  };
   const quant = (p: P3): P3 => [Math.round(p[0] * BAKE_QUANT) / BAKE_QUANT, Math.abs(p[1]) < 0.004 ? 0 : Math.round(p[1] * BAKE_QUANT) / BAKE_QUANT, Math.round(p[2] * BAKE_QUANT) / BAKE_QUANT];
-  const split = new Map<string, number>();
   const edgeKey = (a: number, b: number): string => (a < b ? `${a}_${b}` : `${b}_${a}`);
-  for (let t = 0; t < tris.length; t += 3) {
-    for (let k = 0; k < 3; k++) {
-      const [a, b] = [tris[t + k]!, tris[t + (k + 1) % 3]!];
-      const key = edgeKey(a, b);
-      if (split.has(key)) continue;
-      const [A, B] = [pv[a]!, pv[b]!];
-      const mid: P3 = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2];
-      split.set(key, process.env.NOREFINE !== "1" && dist(a, b) > 0.028 && inRegion(mid) ? -2 : -1); // -2: to split
+  for (let pass = 0; pass < 3; pass++) {
+    const split = new Map<string, number>();
+    let any = false;
+    for (let t = 0; t < tris.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const [a, b] = [tris[t + k]!, tris[t + (k + 1) % 3]!];
+        const key = edgeKey(a, b);
+        if (split.has(key)) continue;
+        const [A, B] = [pv[a]!, pv[b]!];
+        const mid: P3 = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2];
+        const doSplit = dist(a, b) > wanted(mid) * 1.45; // an edge is split when it is clearly longer than wanted, so two halves are never too short
+        if (doSplit) any = true;
+        split.set(key, doSplit ? -2 : -1);
+      }
     }
+    if (!any) break;
+    for (const [key, v] of [...split.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+      if (v !== -2) continue;
+      const [a, b] = key.split('_').map(Number) as [number, number];
+      const m = project([(pv[a]![0] + pv[b]![0]) / 2, (pv[a]![1] + pv[b]![1]) / 2, (pv[a]![2] + pv[b]![2]) / 2]);
+      split.set(key, vertexId(quant(m)));
+    }
+    const refined: number[] = [];
+    for (let t = 0; t < tris.length; t += 3) {
+      const [a, b, c] = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
+      const mab = split.get(edgeKey(a, b))!;
+      const mbc = split.get(edgeKey(b, c))!;
+      const mca = split.get(edgeKey(c, a))!;
+      const has = [mab >= 0, mbc >= 0, mca >= 0];
+      const n = has.filter(Boolean).length;
+      if (n === 0) refined.push(a, b, c);
+      else if (n === 3) refined.push(a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca);
+      else if (n === 1) {
+        if (has[0]) refined.push(a, mab, c, mab, b, c);
+        else if (has[1]) refined.push(b, mbc, a, mbc, c, a);
+        else refined.push(c, mca, b, mca, a, b);
+      } else if (!has[0]) refined.push(b, mbc, mca, b, mca, a, mbc, c, mca); // split bc and ca
+      else if (!has[1]) refined.push(a, mab, mca, mab, b, c, mab, c, mca); // split ab and ca
+      else refined.push(a, mab, mbc, a, mbc, c, mab, b, mbc); // split ab and bc
+    }
+    tris.length = 0;
+    for (let i = 0; i < refined.length; i += 3) if (new Set([refined[i], refined[i + 1], refined[i + 2]]).size === 3) tris.push(refined[i]!, refined[i + 1]!, refined[i + 2]!);
   }
-  for (const [key, v] of [...split.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
-    if (v !== -2) continue;
-    const [a, b] = key.split('_').map(Number) as [number, number];
-    const m = project([(pv[a]![0] + pv[b]![0]) / 2, (pv[a]![1] + pv[b]![1]) / 2, (pv[a]![2] + pv[b]![2]) / 2]);
-    split.set(key, vertexId(quant(m)));
+  // Relaxation: refined meshes have uneven triangles (the splits are not Delaunay). In the refined regions each vertex moves 60% of the way to the mean of its
+  // neighbours and is put back on the surface, twice; this evens out the triangles and takes the facets out of the shading without changing the shape.
+  const adj: Set<number>[] = Array.from({ length: pv.length }, () => new Set<number>());
+  for (let t = 0; t < tris.length; t += 3) for (let k = 0; k < 3; k++) {
+    adj[tris[t + k]!]!.add(tris[t + (k + 1) % 3]!);
+    adj[tris[t + (k + 1) % 3]!]!.add(tris[t + k]!);
   }
-  const refined: number[] = [];
-  for (let t = 0; t < tris.length; t += 3) {
-    const [a, b, c] = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
-    const mab = split.get(edgeKey(a, b))!;
-    const mbc = split.get(edgeKey(b, c))!;
-    const mca = split.get(edgeKey(c, a))!;
-    const has = [mab >= 0, mbc >= 0, mca >= 0];
-    const n = has.filter(Boolean).length;
-    if (n === 0) refined.push(a, b, c);
-    else if (n === 3) refined.push(a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca);
-    else if (n === 1) {
-      if (has[0]) refined.push(a, mab, c, mab, b, c);
-      else if (has[1]) refined.push(b, mbc, a, mbc, c, a);
-      else refined.push(c, mca, b, mca, a, b);
-    } else if (!has[0]) refined.push(b, mbc, mca, b, mca, a, mbc, c, mca); // split bc and ca
-    else if (!has[1]) refined.push(a, mab, mca, mab, b, c, mab, c, mca); // split ab and ca
-    else refined.push(a, mab, mbc, a, mbc, c, mab, b, mbc); // split ab and bc
+  for (let it = 0; it < 2; it++) {
+    const moved: [number, P3][] = [];
+    adj.forEach((nb, i) => {
+      const p = pv[i]!;
+      if (nb.size === 0 || wanted(p) === Infinity || p[1] < 0.02) return; // only inside the refined regions, never the soles
+      let [mx, my, mz] = [0, 0, 0];
+      for (const j of nb) {
+        mx += pv[j]![0] / nb.size;
+        my += pv[j]![1] / nb.size;
+        mz += pv[j]![2] / nb.size;
+      }
+      moved.push([i, quant(project([p[0] + 0.6 * (mx - p[0]), p[1] + 0.6 * (my - p[1]), p[2] + 0.6 * (mz - p[2])]))]);
+    });
+    for (const [i, q] of moved) pv[i] = q;
   }
-  tris.length = 0;
-  for (let i = 0; i < refined.length; i += 3) if (new Set([refined[i], refined[i + 1], refined[i + 2]]).size === 3) tris.push(refined[i]!, refined[i + 1]!, refined[i + 2]!);
   const used = new Int32Array(pv.length).fill(-1);
   const kept: number[] = [];
   for (const t of tris) if (used[t] === -1) used[t] = 0;
@@ -411,7 +488,7 @@ function bakeField(field: (p: P3) => number): Baked {
   return {
     positions: positionsOrdered, indices: indicesOrdered, normals: normalsOrdered, regions: regionsOrdered,
     landmarks: {
-      eye: lm(EYE.x, EYE.y),
+      eye: eyeLandmark, // the skin level at the eye: the eyeball is placed from here
       nose: lm(0, 0.655),
       smile,
       ear: { p: earSurface.map(r4) as P3, n: normalAt(earSurface).map(r4) as P3 },

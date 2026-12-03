@@ -40,7 +40,7 @@ import {
 } from './scene3d.ts';
 import { BearSurface, bearShapeOf } from './bear-body.ts';
 import { bearAdvance, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
-import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
+import { applyDrag, BLINK_MIN_SCALE, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
@@ -533,21 +533,27 @@ function buildCreature(
   let bearTime = 0;
   let bearLast: number | null = null;
   let bearEarsWereMoving = false;
-  const applyBear = (headLift: number): number => {
+  const bearLid = bearSurfaces.length > 0 ? bearSurfaces[0]!.source.shape.lid : 0; // the Wilted closure, from the description
+  const applyBear = (headLift: number, tapEyeScaleY: number): number => {
     if (!isBear) return 0;
     const idle = bearIdle(bearTime, bearRates.amplitude);
     rig.rotation.set(idle.pitchX, 0, idle.rollZ);
     rig.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
     const theta = description.headGroup.tilt - headLift;
+    // The lids are a fold of the surface: the Wilted closure, the idle blink and the tap blink compose as three independent closings of the same eye (each leaves
+    // the share of the eye that the others leave open), so a blink always ends fully shut and a Wilted eye never opens wider than its resting lid.
+    const tapClose = Math.min(1, Math.max(0, (1 - tapEyeScaleY) / (1 - BLINK_MIN_SCALE)));
+    const lidClose = 1 - (1 - bearLid) * (1 - idle.blink) * (1 - tapClose);
     const [dl, dr] = [bearEarTwitch(bearTime, bearRates.amplitude, -1), bearEarTwitch(bearTime, bearRates.amplitude, 1)];
     const earsMoving = dl.some((v) => v !== 0) || dr.some((v) => v !== 0);
     for (const b of bearSurfaces) {
       const bent = b.source.update(theta);
-      if (bent || earsMoving || bearEarsWereMoving) {
+      const lidMoved = b.source.setLids(lidClose);
+      if (bent || lidMoved || earsMoving || bearEarsWereMoving) {
         b.source.twitch(-1, dl);
         b.source.twitch(1, dr);
         b.geometry.attributes.position!.needsUpdate = true;
-        if (bent) {
+        if (bent || lidMoved) {
           b.geometry.attributes.normal!.needsUpdate = true;
           b.geometry.computeBoundingSphere(); // raycasts follow the bent surface
         }
@@ -564,7 +570,7 @@ function buildCreature(
     group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
-    const bearBlink = applyBear(pose.headLift); // 0 for every species but the bear
+    const bearBlink = applyBear(pose.headLift, pose.eyeScaleY); // 0 for every species but the bear
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
       group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);

@@ -4,9 +4,10 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
-import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies, BEAR_LID_SCALE_Y, BEAR_LID_RADIUS } from './scene3d.ts';
+import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 import { BearSurface, bearShapeOf } from './bear-body.ts';
+import { orbitOffset, ORBIT_POLAR_MIN, ORBIT_POLAR_MAX, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR, REACTION_HEAD_LIFT_DEG } from './interaction.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
 const T = '2025-01-01T00:00:00Z';
@@ -651,6 +652,132 @@ test('bear weather path (as the old bear): the size follows bulk x posture heigh
   }
 });
 
+// The renderer's stage (three-renderer.ts): a square orthographic view of half size H / 0.8 / 2 around (0, H / 2, 0), the camera on the orbit sphere looking at it.
+const stageFit = (sc: ReturnType<typeof buildScene>, theta: number, azimuth: number, polar: number): { x: number; y: number } => {
+  const b = part(sc.parts, 'body');
+  const s = new BearSurface(bearShapeOf(b.params), b.scale);
+  s.update(theta);
+  const H = sc.framing.height;
+  const half = Math.max(H, 0.1) / 0.8 / 2;
+  const z = orbitOffset({ azimuth, polar }, 1);
+  const lx = Math.hypot(z[2], z[0]);
+  const x: Vec3 = [z[2] / lx, 0, -z[0] / lx];
+  const y: Vec3 = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  let [mx, my] = [0, 0];
+  for (const p of s.world()) {
+    const d: Vec3 = [p[0] + b.position[0], p[1] + b.position[1] - H / 2, p[2] + b.position[2]];
+    mx = Math.max(mx, Math.abs(d[0] * x[0] + d[1] * x[1] + d[2] * x[2]) / half);
+    my = Math.max(my, Math.abs(d[0] * y[0] + d[1] * y[1] + d[2] * y[2]) / half);
+  }
+  return { x: mx, y: my };
+};
+
+// The first hit of a ray with an ellipsoid part (sphere kind, radius x scale, XYZ Euler rotation as three's): the distance along the unit ray, or Infinity.
+const hitPart = (p: ScenePart, o: Vec3, d: Vec3): number => {
+  const [ax, ay, az] = p.rotation;
+  const inv = (v: Vec3): Vec3 => {
+    // R = Rx Ry Rz, so R^T v = Rz^T Ry^T Rx^T v
+    const [cx, sx, cy, sy, cz, sz] = [Math.cos(ax), Math.sin(ax), Math.cos(ay), Math.sin(ay), Math.cos(az), Math.sin(az)];
+    const a: Vec3 = [v[0], v[1] * cx + v[2] * sx, -v[1] * sx + v[2] * cx];
+    const b: Vec3 = [a[0] * cy - a[2] * sy, a[1], a[0] * sy + a[2] * cy];
+    return [b[0] * cz + b[1] * sz, -b[0] * sz + b[1] * cz, b[2]];
+  };
+  const sa = p.scale.map((k) => k * p.params.radius!) as Vec3;
+  const lo = inv([o[0] - p.position[0], o[1] - p.position[1], o[2] - p.position[2]]).map((x, i) => x / sa[i]!) as Vec3;
+  const ld = inv(d).map((x, i) => x / sa[i]!) as Vec3;
+  const A = ld[0] ** 2 + ld[1] ** 2 + ld[2] ** 2;
+  const B = 2 * (lo[0] * ld[0] + lo[1] * ld[1] + lo[2] * ld[2]);
+  const C = lo[0] ** 2 + lo[1] ** 2 + lo[2] ** 2 - 1;
+  const disc = B * B - 4 * A * C;
+  if (disc < 0) return Infinity;
+  const t = (-B - Math.sqrt(disc)) / (2 * A);
+  return t > 0 ? t : Infinity;
+};
+const hitSurface = (s: BearSurface, o: Vec3, d: Vec3): number => {
+  const P = s.world();
+  let best = Infinity;
+  for (let t = 0; t < s.triangleCount; t++) {
+    const [a, b2, c] = [P[s.indices[t * 3]!]!, P[s.indices[t * 3 + 1]!]!, P[s.indices[t * 3 + 2]!]!];
+    const e1 = [b2[0] - a[0], b2[1] - a[1], b2[2] - a[2]];
+    const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const pv = [d[1] * e2[2]! - d[2] * e2[1]!, d[2] * e2[0]! - d[0] * e2[2]!, d[0] * e2[1]! - d[1] * e2[0]!];
+    const det = e1[0]! * pv[0]! + e1[1]! * pv[1]! + e1[2]! * pv[2]!;
+    if (Math.abs(det) < 1e-12) continue;
+    const tv = [o[0] - a[0], o[1] - a[1], o[2] - a[2]];
+    const u = (tv[0]! * pv[0]! + tv[1]! * pv[1]! + tv[2]! * pv[2]!) / det;
+    if (u < 0 || u > 1) continue;
+    const qv = [tv[1]! * e1[2]! - tv[2]! * e1[1]!, tv[2]! * e1[0]! - tv[0]! * e1[2]!, tv[0]! * e1[1]! - tv[1]! * e1[0]!];
+    const v = (d[0] * qv[0]! + d[1] * qv[1]! + d[2] * qv[2]!) / det;
+    if (v < 0 || u + v > 1) continue;
+    const dist = (e2[0]! * qv[0]! + e2[1]! * qv[1]! + e2[2]! * qv[2]!) / det;
+    if (dist > 0 && dist < best) best = dist;
+  }
+  return best;
+};
+
+test('bear Wilted lid (end to end): above its edge the skin is in front of every eye part (ball, iris, pupil, highlight, with the Wilted gaze), below it the eye shows', () => {
+  for (const [bulk, posture, tilt] of [[1, 'hunched', 0], [1.2, 'upright', 12], [0.8, 'neutral', -12]] as const) {
+    const sc = buildScene(bearWith(bulk, posture, tilt), 'stale');
+    const b = part(sc.parts, 'body');
+    assert.ok(Math.abs(b.params.irisUp! - Math.sin((wiltGazeDeg(WILT_DROOP_DEG.bear) * Math.PI) / 180)) < 1e-9, 'the lid knows the Wilted gaze');
+    const s = new BearSurface(bearShapeOf(b.params), b.scale);
+    s.update(0); // the head turns the surface and the eye parts together: compare them unturned
+    for (const nm of ['left', 'right']) {
+      const ball = part(sc.parts, `eye-${nm}`);
+      const eyeParts = sc.parts.filter((p) => p.name.startsWith('eye') && p.name.endsWith(`-${nm}`));
+      const [pa, ya] = [ball.rotation[0], ball.rotation[1]];
+      const face: Vec3 = [Math.sin(ya), -Math.sin(pa) * Math.cos(ya), Math.cos(pa) * Math.cos(ya)];
+      const right: Vec3 = [Math.cos(ya), 0, -Math.sin(ya)];
+      const up: Vec3 = [face[1] * right[2] - face[2] * right[1], face[2] * right[0] - face[0] * right[2], face[0] * right[1] - face[1] * right[0]];
+      const R = ball.params.radius!;
+      const wy = ball.scale[1];
+      const edge = wy * (1 - 2 * WILT_LID_CLOSE.bear); // the lid edge (eye radii), on the squashed eye
+      let [lidRays, open] = [0, 0];
+      for (let a = -0.95; a <= 0.95; a += 0.1) {
+        for (let bb = -wy; bb <= wy; bb += 0.05) {
+          if (a * a + (bb / wy) ** 2 > 0.9) continue; // on the eye's face
+          const o: Vec3 = [0, 1, 2].map((i) => ball.position[i]! + right[i]! * a * R + up[i]! * bb * R + face[i]! * 3 * R) as Vec3;
+          const d: Vec3 = [-face[0], -face[1], -face[2]];
+          const skin = hitSurface(s, o, d);
+          const eye = Math.min(...eyeParts.map((p) => hitPart(p, o, d)));
+          if (bb >= edge + 0.2) {
+            lidRays++;
+            assert.ok(skin < eye, `${posture} ${nm}: an eye part shows through the lid at (${a.toFixed(2)}, ${bb.toFixed(2)})`);
+          } else if (bb <= edge - 0.25 && Math.abs(a) < 0.5 && eye < skin) open++;
+        }
+      }
+      assert.ok(lidRays > 20, `rays under the lid ${lidRays}`);
+      assert.ok(open > 10, `${posture} ${nm}: the lower eye shows (${open} rays)`);
+    }
+  }
+});
+
+test('bear stage fit: the arms and hands stay inside the stage for every weather, Wilted or Fresh, from every side, with the camera, the stage and the weather unchanged', () => {
+  const DEG = Math.PI / 180;
+  let [worstX, worstRest, worstDefault] = [0, 0, 0];
+  for (const posture of ['upright', 'neutral', 'hunched'] as const) {
+    for (const tilt of [-12, 0, 12]) {
+      for (const health of ['fresh', 'stale'] as HealthState[]) {
+        const sc = buildScene(bearWith(posture === 'hunched' ? 1.2 : 0.8, posture, tilt), health);
+        const lift = (health === 'fresh' ? REACTION_HEAD_LIFT_DEG.fresh : REACTION_HEAD_LIFT_DEG.wilted) * DEG;
+        for (let az = 0; az < 360; az += 15) {
+          for (const pol of [ORBIT_POLAR_MIN, 50 * DEG, ORBIT_POLAR_MAX]) {
+            const rest = stageFit(sc, sc.headGroup.tilt, az * DEG, pol);
+            const tap = stageFit(sc, sc.headGroup.tilt - lift, az * DEG, pol); // the tap's head lift turns the body back (the hop is vertical only)
+            worstX = Math.max(worstX, rest.x, tap.x);
+            worstRest = Math.max(worstRest, rest.x, rest.y);
+          }
+        }
+        const d = stageFit(sc, sc.headGroup.tilt, ORBIT_DEFAULT_AZIMUTH, ORBIT_DEFAULT_POLAR);
+        worstDefault = Math.max(worstDefault, d.x, d.y);
+      }
+    }
+  }
+  assert.ok(worstX <= 0.92, `the widest outline reaches ${worstX.toFixed(3)} of the half stage`);
+  assert.ok(worstDefault <= 0.92, `at the default view the outline reaches ${worstDefault.toFixed(3)} of the half stage`);
+  assert.ok(worstRest <= 0.97, `at rest the outline reaches ${worstRest.toFixed(3)} of the half stage`);
+});
+
 test('bear: the eyes, the nose and the smile stay on the surface for every weather and in Wilted (the eyes seated, the nose and the smile on the muzzle)', () => {
   for (const [bulk, posture, tilt] of [[0.8, 'hunched', 12], [1, 'neutral', 0], [1.2, 'upright', -12], [1.1, 'hunched', -7]] as const) {
     for (const health of ['fresh', 'stale'] as HealthState[]) {
@@ -695,25 +822,15 @@ test('bear: wilt composes (colours, droop angle, eye scale and lids), determinis
   assert.equal(f.framing.height, w.framing.height);
   assert.equal(w.wilted, true);
   assert.ok(Math.abs(w.headGroup.tilt - (10 * Math.PI) / 180) < 1e-9, 'L68: species droop 10 degrees');
-  assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')));
+  // the lid is a fold of the head's own skin (no lid part, the head colour by construction): the surface carries the closure, the eyes are squashed to eyeWy
+  assert.ok(!f.parts.some((p) => p.name.startsWith('lid-')) && !w.parts.some((p) => p.name.startsWith('lid-')));
+  assert.equal(part(f.parts, 'body').params.lid, 0);
+  assert.equal(part(w.parts, 'body').params.lid, WILT_LID_CLOSE.bear);
+  assert.equal(part(f.parts, 'body').params.eyeWy, 1);
   for (const nm of ['left', 'right']) {
-    const lid = part(w.parts, `lid-${nm}`);
-    assert.equal(lid.group, 'head');
-    assert.equal(lid.color, wiltColor(ursus().palettes.head.primary));
     assert.ok(part(w.parts, `eye-${nm}`).scale[1] < part(f.parts, `eye-${nm}`).scale[1]);
-    // the lid wraps the eye: concentric (no sideways offset along the eye's own x axis) and only a little wider than the ball
-    const ball = part(w.parts, `eye-${nm}`);
-    const wr = lid.params.radius! / ball.params.radius!;
-    assert.ok(wr > 1.0 && wr < 1.25, `lid radius ${wr} eye radii`);
-    const d = [0, 1, 2].map((i) => lid.position[i]! - ball.position[i]!);
-    const ya = ball.rotation[1];
-    assert.ok(Math.abs(d[0]! * Math.cos(ya) - d[2]! * Math.sin(ya)) < 0.05 * ball.params.radius!, 'no sideways offset');
-    // the lid never stands off the face: its front is at most 0.15 eye radii ahead of the ball front along the facing direction
-    const [pa] = [ball.rotation[0]];
-    const face: Vec3 = [Math.sin(ya), -Math.sin(pa) * Math.cos(ya), Math.cos(pa) * Math.cos(ya)];
-    const lidFront = d[0]! * face[0] + d[1]! * face[1] + d[2]! * face[2] + lid.params.radius! * lid.scale[2];
-    const ballFront = ball.params.radius! * ball.scale[2];
-    assert.ok(lidFront - ballFront < 0.15 * ball.params.radius!, `lid front ${lidFront - ballFront} ahead of the ball front`);
+    near(part(w.parts, `eye-${nm}`).scale[1] / part(f.parts, `eye-${nm}`).scale[1], part(w.parts, 'body').params.eyeWy!, 1e-9, 'the lid fold follows the squashed eye');
+    assert.equal(part(w.parts, `eye-${nm}`).group, 'head');
   }
   for (const n of ['nose', 'muzzle', 'body']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
   assert.deepEqual(f.parts.map((p) => p.name).sort(), BEAR('fresh').parts.map((p) => p.name).sort());
@@ -1636,9 +1753,15 @@ test('L68 eyelid closure: butterfly 25%, seahorse and raven 30%, octopus, owl, k
   assert.deepEqual(WILT_LID_CLOSE, { butterfly: 0.25, seahorse: 0.3, raven: 0.3, octopus: 0.35, owl: 0.35, koala: 0.35, bear: 0.35 });
   for (const [k, make] of SPECIES68) {
     const w = buildScene(make(), 'stale');
+    if (k === 'bear') {
+      // The bear's lid is not a part but a fold of its surface: the closure is carried by the surface parameter and measured on the mesh (bear-body.test.ts).
+      assert.equal(part(w.parts, 'body').params.lid, WILT_LID_CLOSE.bear);
+      assert.ok(!w.parts.some((p) => p.name.startsWith('lid-')));
+      continue;
+    }
     for (const nm of ['left', 'right']) {
       near(lidClosure(w, nm), WILT_LID_CLOSE[k as keyof typeof WILT_LID_CLOSE], 0.01, `${k} ${nm} closure`);
-      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' ? part(w.parts, `lid-${nm}`).scale[1] : k === 'bear' ? BEAR_LID_SCALE_Y : WILT_LID_SCALE_Y); // the bear's lid is a rounder cap over the eye's curve (BEAR_LID_SCALE_Y), the others the shared flat lens
+      assert.equal(part(w.parts, `lid-${nm}`).scale[1], k === 'octopus' ? part(w.parts, `lid-${nm}`).scale[1] : WILT_LID_SCALE_Y);
       assert.ok(part(w.parts, `lid-${nm}`).position[1] > part(w.parts, `eye-${nm}`).position[1], `${k} lid above the eye centre`);
     }
   }

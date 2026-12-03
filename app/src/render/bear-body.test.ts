@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_EYE, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 import { bearBaked } from './bear-mesh.ts';
 import { BEAR_MESH_B64 } from './bear-mesh-data.ts';
 import { BAKE_QUANT, bake, bakedModule, encodeBaked } from '../../../scripts/bear-bake.ts';
 
-const NEUTRAL: BearShape = { s: 1, fullness: 1, lean: 0, squash: [1, 1, 1] };
+const NEUTRAL: BearShape = { s: 1, fullness: 1, lean: 0, squash: [1, 1, 1], lid: 0, eyeWy: 1, irisUp: 0 };
 
 // ---- G0: measured proportions of the baked mesh against the reference drawing (u = the height of the bear; the drawing's values are read off the picture,
 // good to about +-0.03) ----
@@ -58,7 +58,8 @@ test('bear G0 form: one round plush body, ears at the sides of the crown, a shor
   assert.ok(Math.abs(m.muzzleWidth! - 0.33) <= 0.05 && Math.abs(m.muzzleHeight! - 0.22) <= 0.05 && Math.abs(m.muzzleCentreY! - 0.64) <= 0.05, `muzzle ${m.muzzleWidth} x ${m.muzzleHeight} at ${m.muzzleCentreY}`);
   assert.ok(Math.abs(m.eyeSpacing! - 0.28) <= 0.03 && Math.abs(m.eyeHeight! - 0.74) <= 0.03, `eyes ${m.eyeSpacing} apart at ${m.eyeHeight}`);
   assert.ok(Math.abs(m.noseHeight! - 0.69) <= 0.05, `nose ${m.noseHeight}`);
-  assert.ok(m.armAheadOfBelly! > 0.05 && m.armCount! > 60, `the arms reach ${m.armAheadOfBelly} ahead of the belly`);
+  // the hands rest on the front of the belly (bent forward onto it, not beyond it: the arms stay inside the body's front and inside the stage)
+  assert.ok(m.armAheadOfBelly! > -0.01 && m.armAheadOfBelly! < 0.03 && m.armCount! > 60, `the arms reach ${m.armAheadOfBelly} ahead of the belly`);
   assert.ok(m.soleWidthPerFoot! >= 0.12 && m.soleWidthPerFoot! <= 0.3, `foot width ${m.soleWidthPerFoot}`);
 });
 
@@ -155,7 +156,7 @@ test('bear bend: root-fixed. The feet never move, the surface never goes below t
     assert.ok(w >= prev - 1e-12 && w - prev < 0.06, `smooth at ${y}`);
     prev = w;
   }
-  const sh: BearShape = { s: 2.9, fullness: 1.1, lean: 0.1, squash: [1.02, 0.95, 1.02] };
+  const sh: BearShape = { s: 2.9, fullness: 1.1, lean: 0.1, squash: [1.02, 0.95, 1.02], lid: 0.35, eyeWy: 0.7, irisUp: 0.087 };
   const s = new BearSurface(sh, [1, 1, 1]);
   const rest = Array.from(s.positions);
   for (const deg of [-6, -3, 3, 6, 10]) {
@@ -259,4 +260,152 @@ test('bear world scale: the neutral bear keeps the L57 framing height; the ear t
   assert.ok(moved > 20 && nonEar === 0 && maxMove <= Math.hypot(0.05, 0.02, 0.05) * sh.s + 1e-6, `moved ${moved}`);
   s.twitch(1, [0, 0, 0]);
   assert.deepEqual(Array.from(s.positions), base);
+});
+
+// ---- the lid: a fold of the face ----
+// Ray cast against the surface (Moller-Trumbore): the distance to the first triangle hit, or Infinity.
+function rayHit(s: BearSurface, o: V3, d: V3): number {
+  let best = Infinity;
+  const [kx, ky, kz] = [1, 1, 1];
+  const P = (i: number): V3 => [s.positions[i * 3]! * kx, s.positions[i * 3 + 1]! * ky, s.positions[i * 3 + 2]! * kz];
+  for (let t = 0; t < s.triangleCount; t++) {
+    const [a, b2, c] = [P(s.indices[t * 3]!), P(s.indices[t * 3 + 1]!), P(s.indices[t * 3 + 2]!)];
+    const e1: V3 = [b2[0] - a[0], b2[1] - a[1], b2[2] - a[2]];
+    const e2: V3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const pv: V3 = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+    const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+    if (Math.abs(det) < 1e-12) continue;
+    const tv: V3 = [o[0] - a[0], o[1] - a[1], o[2] - a[2]];
+    const u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+    if (u < 0 || u > 1) continue;
+    const qv: V3 = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
+    const v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
+    if (v < 0 || u + v > 1) continue;
+    const dist = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+    if (dist > 0 && dist < best) best = dist;
+  }
+  return best;
+}
+// Which rows of the eyeball (top down, along its centre line) the surface covers: the eyeball front is sampled at every height, and a point is covered when
+// the surface passes in front of it (by 0.01 eye radii or more).
+function lidRows(shape: BearShape, closure: number): boolean[] {
+  const s = new BearSurface({ ...shape, lid: closure }, 1);
+  s.update(0);
+  const fr = bearEyeFrame(shape, 1);
+  const R = BEAR_EYE.r;
+  const hb = R * shape.eyeWy;
+  const centre: V3 = [fr.p[0] - fr.n[0] * 0.45 * R, fr.p[1] - fr.n[1] * 0.45 * R, fr.p[2] - fr.n[2] * 0.45 * R];
+  const covered: boolean[] = [];
+  const N = 40;
+  for (let i = 0; i <= N; i++) {
+    const b2 = hb - (2 * hb * i) / N; // from the top of the ball down
+    const depth = 0.5 * R * Math.sqrt(Math.max(0, 1 - (b2 / hb) ** 2));
+    const front: V3 = [centre[0] + fr.up[0] * b2 + fr.n[0] * depth, centre[1] + fr.up[1] * b2 + fr.n[1] * depth, centre[2] + fr.up[2] * b2 + fr.n[2] * depth];
+    const h = 0.2;
+    const o: V3 = [front[0] + fr.n[0] * h, front[1] + fr.n[1] * h, front[2] + fr.n[2] * h];
+    const t = rayHit(s, o, [-fr.n[0], -fr.n[1], -fr.n[2]]);
+    covered.push(h - t > 0.01 * R); // the surface at (h - t) along the normal is in front of the ball point
+  }
+  return covered;
+}
+function lidCoverage(shape: BearShape, closure: number): { share: number; open: boolean } {
+  const covered = lidRows(shape, closure);
+  const rest = lidRows(shape, 0);
+  const N = covered.length - 1;
+  let n = 0;
+  while (n < covered.length && covered[n]) n++; // contiguous from the top
+  // below the lid edge the eye must stay as open as it is with no lid at all (the lower rim of the bowl covers the ball's very bottom edge in both)
+  const below = covered.slice(n).some((x, i) => x && !rest[n + i]);
+  return { share: Math.max(0, n - 0.5) / N * (n === 0 ? 0 : 1), open: !below };
+}
+
+test('bear lid is a fold of the surface: it covers 35% of the eyeball when Wilted, nothing when open, all when shut, from the top down, and it leaves nothing open below its edge', () => {
+  const wilted: BearShape = { ...NEUTRAL, s: 1, lid: 0.35, eyeWy: 0.7, irisUp: 0.087 };
+  const fresh: BearShape = { ...NEUTRAL, lid: 0, eyeWy: 1, irisUp: 0 };
+  const w = lidCoverage(wilted, 0.35);
+  assert.ok(Math.abs(w.share - 0.35) <= 0.07 && w.open, `Wilted closure measured ${w.share}`);
+  assert.equal(lidCoverage(fresh, 0).share, 0, 'a Fresh eye is open');
+  for (const c of [0.15, 0.5, 0.75]) {
+    const m = lidCoverage(fresh, c);
+    assert.ok(Math.abs(m.share - c) <= 0.08 && m.open, `closure ${c} measured ${m.share}`);
+  }
+  assert.ok(lidCoverage(fresh, 1).share >= 0.93, 'a blink ends fully shut');
+});
+
+test('bear lid fold is local, bounded and reversible: only the eye regions move, by at most the bowl depth and the lift, and opening restores the rest surface exactly', () => {
+  const sh: BearShape = { ...NEUTRAL, s: 2.9, lid: 0, eyeWy: 0.7 };
+  const s = new BearSurface(sh, [1, 1, 1]);
+  const rest = Array.from(s.positions);
+  const restN = Array.from(s.normals);
+  assert.equal(s.setLids(0.35), true);
+  assert.equal(s.setLids(0.35), false);
+  const fr = [bearEyeFrame(sh, -1), bearEyeFrame(sh, 1)];
+  let moved = 0;
+  let maxMove = 0;
+  for (let i = 0; i < s.vertexCount; i++) {
+    const d = Math.hypot(s.positions[i * 3]! - rest[i * 3]!, s.positions[i * 3 + 1]! - rest[i * 3 + 1]!, s.positions[i * 3 + 2]! - rest[i * 3 + 2]!) / sh.s;
+    if (d > 1e-9) {
+      moved++;
+      maxMove = Math.max(maxMove, d);
+      const near = fr.some((f) => Math.hypot(rest[i * 3]! / sh.s - f.p[0], rest[i * 3 + 1]! / sh.s - f.p[1], rest[i * 3 + 2]! / sh.s - f.p[2]) < 2.6 * BEAR_EYE.r);
+      assert.ok(near, `vertex ${i} moved away from the eyes`);
+    }
+  }
+  assert.ok(moved > 30 && moved < 400, `moved ${moved}`);
+  assert.ok(maxMove <= 0.048, `largest displacement ${maxMove}`); // the bowl is 0.024 deep, the highlight stands 0.011 in front of the skin, the lift is 0.005, plus the clearance around the parts
+  // the shading follows: the normals of the moved vertices are unit and stay within 60 degrees of the baked ones (a fold, not a spike)
+  for (let i = 0; i < s.vertexCount; i++) {
+    const l = Math.hypot(s.normals[i * 3]!, s.normals[i * 3 + 1]!, s.normals[i * 3 + 2]!);
+    assert.ok(Math.abs(l - 1) < 1e-6);
+    assert.ok(s.normals[i * 3]! * restN[i * 3]! + s.normals[i * 3 + 1]! * restN[i * 3 + 1]! + s.normals[i * 3 + 2]! * restN[i * 3 + 2]! > Math.cos((60 * Math.PI) / 180), `normal ${i}`);
+  }
+  s.setLids(0);
+  assert.deepEqual(Array.from(s.positions), rest);
+  // the bend and the lid compose: the lid moves with the head
+  s.setLids(0.35);
+  s.update(0.15);
+  const bentLid = Array.from(s.positions);
+  const t = new BearSurface({ ...sh, lid: 0.35 }, [1, 1, 1]);
+  t.update(0.15);
+  assert.deepEqual(Array.from(t.positions), bentLid);
+});
+
+test('bear face shapes are smooth: the surface normals of the muzzle, the nose area and the inner ear change gently from one vertex to the next', () => {
+  const b = bearBaked();
+  const N = (i: number): V3 => [b.normals[i * 3]!, b.normals[i * 3 + 1]!, b.normals[i * 3 + 2]!];
+  const P = (i: number): V3 => [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
+  const regions: [string, V3, number, number][] = [['muzzle and nose', [0, 0.62, 0.36], 0.12, 40], ['inner ear', [0.19, 0.88, 0.03], 0.07, 45], ['hand', [0.14, 0.42, 0.3], 0.09, 45]];
+  const seen = new Set<string>();
+  for (const [name, c, r, limit] of regions) {
+    let worst = 0;
+    let count = 0;
+    for (let t = 0; t < b.indices.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const [a, d] = [b.indices[t + k]!, b.indices[t + (k + 1) % 3]!];
+        const key = `${name}${Math.min(a, d)}_${Math.max(a, d)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const mid: V3 = [(P(a)[0] + P(d)[0]) / 2, (P(a)[1] + P(d)[1]) / 2, (P(a)[2] + P(d)[2]) / 2];
+        const mirrored: V3 = [Math.abs(mid[0]), mid[1], mid[2]];
+        if (Math.hypot(mirrored[0] - c[0], mirrored[1] - c[1], mirrored[2] - c[2]) > r) continue;
+        const dot = N(a)[0] * N(d)[0] + N(a)[1] * N(d)[1] + N(a)[2] * N(d)[2];
+        worst = Math.max(worst, (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI);
+        count++;
+      }
+    }
+    assert.ok(count > 40, `${name}: ${count} edges`);
+    assert.ok(worst <= limit, `${name}: the normals turn by ${worst.toFixed(1)} degrees across one edge (limit ${limit})`);
+  }
+});
+
+test('bear arms are short and stay inside the body outline seen from the front, bent in toward the middle', () => {
+  const b = bearBaked();
+  let handX = 0;
+  let bodyX = 0;
+  for (let i = 0; i < b.vertexCount; i++) {
+    const [x, y, z] = [Math.abs(b.positions[i * 3]!), b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
+    if (y > 0.3 && y < 0.6) bodyX = Math.max(bodyX, x);
+    if (y > 0.3 && y < 0.5 && z > 0.3) handX = Math.max(handX, x);
+  }
+  assert.ok(handX < 0.85 * bodyX, `the hands reach x = ${handX} of the body's ${bodyX}`);
 });

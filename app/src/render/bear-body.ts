@@ -16,6 +16,23 @@ export const BEAR_BEND_FULL = 0.5; // from this height up the surface turns rigi
 export const BEAR_LEAN_RESPONSE = 0.5; // the old bear turned its body about its centre by the tilt (its top moved by sin(tilt) x half its height); with the feet fixed the same top shift is tan(tilt / 2) x its height
 export const BEAR_HEAD_FROM = 0.5; // the head colour fades in between these heights (one round volume, no colour seam)
 export const BEAR_HEAD_TO = 0.7;
+export const BEAR_LID_SOFT = 0.2; // the lid edge is a soft rim: it rises over this much (in eye radii) around the edge height
+export const BEAR_LID_LIFT = 0.1; // the lid's skin stands this far (in eye radii) in front of the eyeball's front, so it clears it
+export const BEAR_LID_CLEAR = 0.15; // the lid clears the iris, the pupil and the highlight as if they were this much (eye radii) wider
+export const BEAR_LID_NORMAL_PASSES = 2; // the lid's change of the normals is averaged over the neighbours this many times
+export const BEAR_LID_EDGE_SHIFT = 0.1; // the lid edge is set a little lower than the nominal closure, so the closure measured on the soft edge is the nominal one
+export const BEAR_EYE_CENTRE = -0.45; // the eyeball's centre, sunk this far (in eye radii) behind the skin level at the eye (along the eye's axis)
+export const BEAR_EYE_DEPTH = 0.5; // and its half depth: its front is 0.05 eye radii in front of the skin level
+// Eye layers: [name, radius factor of BEAR_EYE.r, depth semi axis factor, offset along the eye's facing direction in BEAR_EYE.r]. All layers share one
+// centre line, each front a little ahead of the one below, and the ball is sunk into the recess of the surface, so the eye is seated, not a decal.
+export const BEAR_EYE_LAYERS = [
+  ['eye', 1, BEAR_EYE_DEPTH, BEAR_EYE_CENTRE], // sunk in its bowl: its front is just in front of the skin level
+  ['eye-iris', 0.88, 0.3, -0.2], // the iris nearly fills the ball: only a thin dark rim of the ball shows
+  ['eye-pupil', 0.56, 0.2, -0.08],
+] as const;
+export const BEAR_GAZE = 0.08; // the iris and pupil sit this far (in eye radii) toward the nose: a parallel, slightly inward gaze
+// The highlight, in the eye's frame (eye radii): across (times the side), up (times the eye's height scale), forward; its radius and its depth scale.
+export const bearHighlight = (wilted: boolean): { a: number; b: number; d: number; r: number; zs: number } => ({ a: 0.32, b: wilted ? -0.25 : 0.34, d: 0.12, r: 0.17, zs: 0.6 });
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -27,10 +44,13 @@ export interface BearShape {
   fullness: number; // weather factor of the belly width and depth (the head, the ears, the face and the feet keep their size)
   lean: number; // posture tilt, radians (positive = the same sign as the old body rotation about z)
   squash: V3; // the Wilted body scale (x, y, z), about the ground: the old Wilted bear is a little shorter and wider (WILT_BODY_SCALE); [1, 1, 1] when fresh
+  lid: number; // the share of the eyeball's height the upper lid covers at rest (the Wilted closure, 0.35; 0 when fresh)
+  eyeWy: number; // the eyeball's height scale (the Wilted squash of the eye, 0.7; 1 when fresh)
+  irisUp: number; // how far (in eye radii) the Wilted gaze moves the iris and the pupil up on the eyeball (applyWiltEyes: sin of the gaze angle; 0 when fresh)
 }
 export const bearScale = (): number => BEAR_HEIGHT_WORLD / bearTopRaw();
-export const bearShapeOf = (p: Record<string, number>): BearShape => ({ s: p.s ?? bearScale(), fullness: p.fullness ?? 1, lean: p.lean ?? 0, squash: [p.wx ?? 1, p.wy ?? 1, p.wz ?? 1] });
-export const bearShapeParams = (sh: BearShape): Record<string, number> => ({ s: sh.s, fullness: sh.fullness, lean: sh.lean, wx: sh.squash[0], wy: sh.squash[1], wz: sh.squash[2] });
+export const bearShapeOf = (p: Record<string, number>): BearShape => ({ s: p.s ?? bearScale(), fullness: p.fullness ?? 1, lean: p.lean ?? 0, squash: [p.wx ?? 1, p.wy ?? 1, p.wz ?? 1], lid: p.lid ?? 0, eyeWy: p.eyeWy ?? 1, irisUp: p.irisUp ?? 0 });
+export const bearShapeParams = (sh: BearShape): Record<string, number> => ({ s: sh.s, fullness: sh.fullness, lean: sh.lean, wx: sh.squash[0], wy: sh.squash[1], wz: sh.squash[2], lid: sh.lid, eyeWy: sh.eyeWy, irisUp: sh.irisUp });
 
 let TOP: number | null = null;
 export function bearTopRaw(): number {
@@ -70,6 +90,30 @@ export function bearLandmark(sh: BearShape, name: 'eye' | 'nose' | 'ear', side =
   const l = bearLandmarksRaw[name];
   return { p: bearRest(sh, [l.p[0] * side, l.p[1], l.p[2]]), n: [l.n[0] * side, l.n[1], l.n[2]] };
 }
+// The frame of an eye in the scene unit frame: the point on the surface, the direction it faces (mostly forward, a little outward and up: the surface
+// normal with its up part reduced and a forward part added), the Euler angles that turn the eye's z axis to it (R = Rx(pitch) Ry(yaw)) and its right and up
+// axes. The eye parts and the lid fold are both built on this one frame.
+export interface BearEyeFrame {
+  p: V3;
+  n: V3;
+  yaw: number;
+  pitch: number;
+  right: V3;
+  up: V3;
+}
+export function bearEyeFrame(sh: BearShape, side: number): BearEyeFrame {
+  const f = bearLandmark(sh, 'eye', side);
+  const nl = Math.hypot(f.n[0] * 0.7, f.n[1] * 0.35, f.n[2] + 0.35) || 1;
+  const n: V3 = [(f.n[0] * 0.7) / nl, (f.n[1] * 0.35) / nl, (f.n[2] + 0.35) / nl];
+  const yaw = Math.asin(Math.max(-1, Math.min(1, n[0])));
+  const pitch = Math.asin(Math.max(-1, Math.min(1, -n[1] / Math.cos(yaw))));
+  const local = (x: number, y: number, z: number): V3 => {
+    const x1 = x * Math.cos(yaw) + z * Math.sin(yaw);
+    const z1 = -x * Math.sin(yaw) + z * Math.cos(yaw);
+    return [x1, y * Math.cos(pitch) - z1 * Math.sin(pitch), y * Math.sin(pitch) + z1 * Math.cos(pitch)];
+  };
+  return { p: f.p, n, yaw, pitch, right: local(1, 0, 0), up: local(0, 1, 0) };
+}
 export function bearSmile(sh: BearShape): V3[] {
   return bearLandmarksRaw.smile.map((q) => bearRest(sh, [q[0], q[1], q[2]]));
 }
@@ -87,12 +131,18 @@ export class BearSurface {
   readonly innerW: Float32Array;
   readonly muzzleW: Float32Array;
   readonly shape: BearShape;
-  private readonly rest: Float64Array; // scene unit frame rest positions (weather and lean applied)
-  private readonly restN: Float64Array; // rest normals in the same frame
+  private readonly cur: Float64Array; // scene unit frame positions before the bend: the rest surface, plus the lid fold around the eyes
+  private readonly curN: Float64Array; // their normals
+  private readonly rest: Float64Array; // the rest surface (weather, lean and the Wilted body scale applied), which the lid always starts from, so nothing accumulates
+  private readonly restN: Float64Array; // rest normals (weather and lean applied)
   private readonly bent: Float64Array; // positions after the bend, before the ear twitch
   private readonly earIds: [number[], number[]]; // ear vertices of the bear's right (-x) and left (+x) side
+  private readonly eyeLay: EyeLayer[][]; // the eye's front parts per eye (fixed for the shape), which the lid has to clear
+  private readonly eyes: { ids: number[]; a: number[]; b: number[]; dep: number[]; axis: V3; geomRest: number[]; tris: number[][]; ring: number[][] }[]; // the vertices the lid moves, per eye (ring: neighbours as local indices, -1 outside)
   private readonly k: [number, number, number];
+  private theta = 0;
   private drawn = Number.NaN;
+  private lidNow = Number.NaN;
 
   // k: the mesh is scaled by k in the scene (world = k x local, per axis); positions are written in local units.
   constructor(shape: BearShape, k: number | readonly number[]) {
@@ -103,8 +153,10 @@ export class BearSurface {
     this.vertexCount = n;
     this.triangleCount = b.triangleCount;
     this.indices = b.indices;
+    this.cur = new Float64Array(n * 3);
     this.rest = new Float64Array(n * 3);
     this.restN = new Float64Array(n * 3);
+    this.curN = new Float64Array(n * 3);
     this.bent = new Float64Array(n * 3);
     this.headW = new Float32Array(n);
     this.earW = b.ear;
@@ -114,7 +166,7 @@ export class BearSurface {
     for (let i = 0; i < n; i++) {
       const raw: V3 = [b.positions[i * 3]!, b.positions[i * 3 + 1]!, b.positions[i * 3 + 2]!];
       const p = bearRest(shape, raw);
-      this.rest.set(p, i * 3);
+      this.cur.set(p, i * 3);
       // the weather and the lean are smooth maps of the surface: the baked normal follows by the inverse transpose of their (local) Jacobian
       const f = 1 + (shape.fullness - 1) * bellyWeight(raw[1]);
       const tn = -Math.tan(shape.lean * BEAR_LEAN_RESPONSE) * smooth(0.1, 0.5, raw[1]);
@@ -129,42 +181,159 @@ export class BearSurface {
       this.headW[i] = smooth(BEAR_HEAD_FROM, BEAR_HEAD_TO, raw[1]);
       if (b.ear[i]! > 0.01) this.earIds[raw[0] < 0 ? 0 : 1].push(i);
     }
+    this.curN.set(this.restN);
+    this.rest.set(this.cur);
+    // the lid fold: the vertices within 2.6 eye radii of each eye, with their place in the eye's own frame (in eye radii), and the triangles around them
+    this.eyes = [];
+    this.eyeLay = [eyeLayersIn(shape, -1), eyeLayersIn(shape, 1)];
+    const tris: number[][] = Array.from({ length: n }, () => []);
+    for (let t = 0; t < b.triangleCount; t++) for (let k2 = 0; k2 < 3; k2++) tris[b.indices[t * 3 + k2]!]!.push(t);
+    for (const side of [-1, 1]) {
+      const fr = bearEyeFrame(shape, side);
+      const e = { ids: [] as number[], a: [] as number[], b: [] as number[], dep: [] as number[], axis: fr.n, geomRest: [] as number[], tris: [] as number[][], ring: [] as number[][] };
+      for (let i = 0; i < n; i++) {
+        const d: V3 = [this.cur[i * 3]! - fr.p[0], this.cur[i * 3 + 1]! - fr.p[1], this.cur[i * 3 + 2]! - fr.p[2]];
+        if (Math.hypot(...d) > 2.6 * BEAR_EYE.r) continue;
+        e.ids.push(i);
+        e.a.push((d[0] * fr.right[0] + d[1] * fr.right[1] + d[2] * fr.right[2]) / BEAR_EYE.r);
+        e.b.push((d[0] * fr.up[0] + d[1] * fr.up[1] + d[2] * fr.up[2]) / BEAR_EYE.r);
+        e.dep.push((d[0] * fr.n[0] + d[1] * fr.n[1] + d[2] * fr.n[2]) / BEAR_EYE.r);
+        e.tris.push(tris[i]!);
+      }
+      for (let j = 0; j < e.ids.length; j++) e.geomRest.push(...this.areaNormal(e.tris[j]!));
+      const local = new Map(e.ids.map((i, j) => [i, j] as const));
+      for (let j = 0; j < e.ids.length; j++) {
+        const nb = new Set<number>();
+        for (const t of e.tris[j]!) for (let k2 = 0; k2 < 3; k2++) nb.add(b.indices[t * 3 + k2]!);
+        nb.delete(e.ids[j]!);
+        e.ring.push([...nb].map((v) => local.get(v) ?? -1));
+      }
+      this.eyes.push(e);
+    }
     this.positions = new Float32Array(n * 3);
     this.normals = new Float32Array(n * 3);
     this.update(0);
+    this.setLids(shape.lid);
+  }
+
+  // The area-weighted normal (not normalised) of the triangles around a vertex, from the current (pre-bend) positions.
+  private areaNormal(ts: number[]): number[] {
+    const I = this.indices;
+    const P = this.cur;
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    for (const t of ts) {
+      const [a, c, d] = [I[t * 3]! * 3, I[t * 3 + 1]! * 3, I[t * 3 + 2]! * 3];
+      const [ux, uy, uz] = [P[c]! - P[a]!, P[c + 1]! - P[a + 1]!, P[c + 2]! - P[a + 2]!];
+      const [vx, vy, vz] = [P[d]! - P[a]!, P[d + 1]! - P[a + 1]!, P[d + 2]! - P[a + 2]!];
+      nx += uy * vz - uz * vy;
+      ny += uz * vx - ux * vz;
+      nz += ux * vy - uy * vx;
+    }
+    return [nx, ny, nz];
+  }
+
+  // Writes one vertex (bent position and normal) from the current pre-bend position and normal.
+  private writeVertex(i: number, theta: number): void {
+    const s = this.shape.s;
+    const [kx, ky, kz] = this.k;
+    const o = i * 3;
+    const y0 = this.cur[o + 1]!;
+    const a = theta * bearBendWeight(y0);
+    const [c, sn] = [Math.cos(a), Math.sin(a)];
+    const [x, y, z] = [this.cur[o]!, y0, this.cur[o + 2]!];
+    const qy = y * c - z * sn;
+    const qz = y * sn + z * c;
+    this.bent[o] = x;
+    this.bent[o + 1] = qy;
+    this.bent[o + 2] = qz;
+    this.positions[o] = (x * s) / kx;
+    this.positions[o + 1] = (qy * s) / ky;
+    this.positions[o + 2] = (qz * s) / kz;
+    // the normal turns with the surface; the local (k-scaled) mesh needs (n x k) renormalised, the renderer's normal matrix undoes it
+    const [nx, ny, nz] = [this.curN[o]!, this.curN[o + 1]!, this.curN[o + 2]!];
+    const my = ny * c - nz * sn;
+    const mz = ny * sn + nz * c;
+    const lx = nx * kx;
+    const ly = my * ky;
+    const lz = mz * kz;
+    const l = Math.hypot(lx, ly, lz) || 1;
+    this.normals[o] = lx / l;
+    this.normals[o + 1] = ly / l;
+    this.normals[o + 2] = lz / l;
   }
 
   // theta: the head angle (forward, about x): the Wilted droop minus the tap's head lift. Rewrites positions and normals in place; false when unchanged.
   update(theta: number): boolean {
     if (theta === this.drawn) return false;
     this.drawn = theta;
-    const s = this.shape.s;
-    const [kx, ky, kz] = this.k;
-    for (let i = 0; i < this.vertexCount; i++) {
-      const o = i * 3;
-      const y0 = this.rest[o + 1]!;
-      const a = theta * bearBendWeight(y0);
-      const [c, sn] = [Math.cos(a), Math.sin(a)];
-      const [x, y, z] = [this.rest[o]!, y0, this.rest[o + 2]!];
-      const qy = y * c - z * sn;
-      const qz = y * sn + z * c;
-      this.bent[o] = x;
-      this.bent[o + 1] = qy;
-      this.bent[o + 2] = qz;
-      this.positions[o] = (x * s) / kx;
-      this.positions[o + 1] = (qy * s) / ky;
-      this.positions[o + 2] = (qz * s) / kz;
-      // the normal turns with the surface; the local (k-scaled) mesh needs (n x k) renormalised, the renderer's normal matrix undoes it
-      const [nx, ny, nz] = [this.restN[o]!, this.restN[o + 1]!, this.restN[o + 2]!];
-      const my = ny * c - nz * sn;
-      const mz = ny * sn + nz * c;
-      const lx = nx * kx;
-      const ly = my * ky;
-      const lz = mz * kz;
-      const l = Math.hypot(lx, ly, lz) || 1;
-      this.normals[o] = lx / l;
-      this.normals[o + 1] = ly / l;
-      this.normals[o + 2] = lz / l;
+    this.theta = theta;
+    for (let i = 0; i < this.vertexCount; i++) this.writeVertex(i, theta);
+    return true;
+  }
+
+  // The upper lid, as a fold of the face: closure is the share of the eyeball's height the lid covers (0 = open). In the eye's frame the skin above the lid
+  // edge is moved forward along the eye's axis until it clears the front of the eyeball (which sits sunk in its bowl) by a small lift, with a soft edge and a fade
+  // to the cheek and the brow, so the lid is continuous with the face and has no outline of its own; below the edge the bowl and the eyeball stay open.
+  // Returns false when unchanged.
+  setLids(closure: number): boolean {
+    const c = Math.max(0, Math.min(1, closure));
+    if (c === this.lidNow) return false;
+    this.lidNow = c;
+    const sh = this.shape;
+    const edge = sh.eyeWy * (1 - 2 * c) - BEAR_LID_EDGE_SHIFT; // the lid edge height on the eye (in eye radii; the ball is squashed to eyeWy when Wilted)
+    const amount = smooth(0, 0.06, c);
+    const R = BEAR_EYE.r;
+    for (let side = 0; side < 2; side++) {
+      const e = this.eyes[side]!;
+      const lay = this.eyeLay[side]!;
+      for (let j = 0; j < e.ids.length; j++) {
+        const i = e.ids[j]!;
+        const [a, b2] = [e.a[j]!, e.b[j]!];
+        const rho2 = a * a + (b2 / sh.eyeWy) ** 2; // the place on the eyeball's face (1 = its rim)
+        const ra = (a / 1.55) ** 2 + ((b2 - 0.45) / 2.0) ** 2;
+        const w = amount * smooth(edge - BEAR_LID_SOFT, edge + BEAR_LID_SOFT, b2) * (1 - smooth(0.45, 1, ra));
+        // the depth (along the eye's axis, in eye radii) the lid's skin has to reach here: the eyeball's front plus the lift; outside the eyeball's face the skin
+        // only has to keep the level of the lift above the ball's centre plane, so it joins the face smoothly
+        const need = Math.max(BEAR_EYE_CENTRE + BEAR_EYE_DEPTH * Math.sqrt(Math.max(0, 1 - rho2)), frontOf(lay, a, b2)) + BEAR_LID_LIFT;
+        const d = w * Math.max(0, need - e.dep[j]!) * R;
+        for (let k2 = 0; k2 < 3; k2++) this.cur[i * 3 + k2] = this.rest[i * 3 + k2]! + e.axis[k2]! * d;
+      }
+      // normals: the baked normal plus the change of the area normal of the displaced surface (so the baked smoothness stays and the fold shades as a fold);
+      // the change is averaged over the neighbours twice, so the lid edge shades as a soft rim and not as a crease
+      const n = e.ids.length;
+      let delta = new Float64Array(n * 3);
+      for (let j = 0; j < n; j++) {
+        const g = this.areaNormal(e.tris[j]!);
+        const r0: V3 = [e.geomRest[j * 3]!, e.geomRest[j * 3 + 1]!, e.geomRest[j * 3 + 2]!];
+        const lr = Math.hypot(...r0) || 1;
+        const lg = Math.hypot(g[0]!, g[1]!, g[2]!) || 1;
+        for (let k2 = 0; k2 < 3; k2++) delta[j * 3 + k2] = g[k2]! / lg - r0[k2]! / lr;
+      }
+      for (let pass = 0; pass < BEAR_LID_NORMAL_PASSES; pass++) {
+        const next = new Float64Array(n * 3);
+        for (let j = 0; j < n; j++) {
+          const ring = e.ring[j]!;
+          let cnt = 1;
+          for (let k2 = 0; k2 < 3; k2++) next[j * 3 + k2] = delta[j * 3 + k2]!;
+          for (const q of ring) {
+            cnt++;
+            if (q >= 0) for (let k2 = 0; k2 < 3; k2++) next[j * 3 + k2] = next[j * 3 + k2]! + delta[q * 3 + k2]!; // a neighbour outside the eye region has no change
+          }
+          for (let k2 = 0; k2 < 3; k2++) next[j * 3 + k2] = next[j * 3 + k2]! / cnt;
+        }
+        delta = next;
+      }
+      for (let j = 0; j < n; j++) {
+        const i = e.ids[j]!;
+        const nx = this.restN[i * 3]! + delta[j * 3]!;
+        const ny = this.restN[i * 3 + 1]! + delta[j * 3 + 1]!;
+        const nz = this.restN[i * 3 + 2]! + delta[j * 3 + 2]!;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        this.curN.set([nx / l, ny / l, nz / l], i * 3);
+      }
+      for (const i of e.ids) this.writeVertex(i, this.theta);
     }
     return true;
   }
@@ -190,10 +359,37 @@ export class BearSurface {
     return out;
   }
 }
-
+// The front parts of the eye (the iris, the pupil, the highlight) as ellipsoids in the eye's frame (eye radii): the centre (across, up, forward) and the
+// semi axes. The Wilted gaze moves the iris and the pupil up in the scene (applyWiltEyes: along (0, cos pitch, sin pitch)), written here in the eye's frame.
+type EyeLayer = { c: V3; r: V3 };
+function eyeLayersIn(sh: BearShape, side: number): EyeLayer[] {
+  const fr = bearEyeFrame(sh, side);
+  const pitch = fr.pitch;
+  const g: V3 = [0, Math.cos(pitch) * sh.irisUp, Math.sin(pitch) * sh.irisUp];
+  const dot = (u: V3, v: V3): number => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const gaze: V3 = [dot(g, fr.right), dot(g, fr.up), dot(g, fr.n)];
+  const out: EyeLayer[] = [];
+  for (const [name, rf, zf, df] of BEAR_EYE_LAYERS) {
+    if (name === 'eye') continue;
+    out.push({ c: [-side * BEAR_GAZE + gaze[0], gaze[1], df + gaze[2]], r: [rf, rf * sh.eyeWy, zf] });
+  }
+  const h = bearHighlight(sh.eyeWy < 1); // Wilted: the eye is squashed and its highlight sits low
+  out.push({ c: [side * h.a, h.b * sh.eyeWy, h.d], r: [h.r, h.r * sh.eyeWy, h.r * h.zs] });
+  return out;
+}
+// The frontmost depth of the eye's front parts at (a, b) in the eye's frame (-Infinity where none is).
+function frontOf(lay: EyeLayer[], a: number, b: number): number {
+  let best = -Infinity;
+  for (const L of lay) {
+    // widened by BEAR_LID_CLEAR across the eye: the skin is flat between its vertices, so it has to clear a part's steep rim from a little outside it
+    const q = 1 - ((a - L.c[0]) / (L.r[0] + BEAR_LID_CLEAR)) ** 2 - ((b - L.c[1]) / (L.r[1] + BEAR_LID_CLEAR)) ** 2;
+    if (q > 0) best = Math.max(best, L.c[2] + L.r[2] * Math.sqrt(q));
+  }
+  return best;
+}
 // ---- face parts (sizes in u): small parts at the baked landmarks ----
-export const BEAR_EYE = { r: 0.045 } as const; // eye ball radius: a little larger than the drawing's (0.036), a calm, round eye seated in its bowl
-export const BEAR_NOSE = { r: [0.052, 0.036, 0.04] as V3, stand: 0.012 } as const; // a broad pad on the muzzle
+export const BEAR_EYE = { r: 0.05 } as const; // eye ball radius: larger than the drawing's (0.036), a calm, round eye seated in its bowl
+export const BEAR_NOSE = { r: [0.052, 0.036, 0.04] as V3, stand: 0.006 } as const; // a broad pad on the muzzle, mostly sunk in it (it is a round bump, not a stuck-on piece)
 export const BEAR_SMILE = { radius: 0.0036, lift: 0.0015, profile: [[0, 0.18], [0.15, 0.6], [0.5, 1], [0.85, 0.6], [1, 0.18]] as [number, number][] } as const; // a thin line on the muzzle, fading out at both ends
 // The contact shadow ellipse (1.25 x the part scale in x and z) must cover the body and the feet.
 export const BEAR_FOOTPRINT = { x: 0.4, z: 0.34 } as const;
