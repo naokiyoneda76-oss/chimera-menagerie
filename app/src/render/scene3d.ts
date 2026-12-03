@@ -1601,7 +1601,6 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
     const nm = side < 0 ? 'left' : 'right';
     const ry = r4(side * KOALA_EAR_TURN);
     const rot = v3(0, ry, r4(-side * KOALA_EAR_TILT));
-    const along = (dz: number): Vec3 => loc(side * E.x + dz * Math.sin(ry), E.y, E.z + dz * Math.cos(ry)); // the ear centre moved along its facing direction
     ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, earColor, rot);
     ell(`ear-root-${nm}`, loc(side * KOALA_EAR_ROOT.x, E.y + KOALA_EAR_ROOT.dy, E.z - 0.01), KOALA_EAR_ROOT.size, earColor, v3(0, r4(ry * 0.5), r4(-side * KOALA_EAR_TILT * 0.6)));
     // The interior: a smaller ellipsoid of the ear's own thickness, a little proud of the face, lower and toward the head (offset in the ear frame).
