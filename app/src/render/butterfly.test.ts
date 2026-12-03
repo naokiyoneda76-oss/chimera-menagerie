@@ -7,7 +7,7 @@ import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../type
 import {
   BUTTERFLY_ANTENNA, BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_FLAP_MAX, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
   advanceMotionTime, buildScene, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
-  butterflyRibbonUV, butterflyWingEdge, butterflyWingGround, butterflyWingPoint, butterflyWingTexture, composeButterflyPose, headShade, liftButterflySpine, motionRates, wiltColor,
+  butterflyRibbonUV, butterflyWingEdge, butterflyWingGround, butterflyWingPoint, butterflyWingTexture, composeButterflyPose, headShade, liftButterflySpine, motionRates, mouthInnerColor, wiltColor,
   type ButterflyWingKind, type MotionRates, type ScenePart, type Vec3,
 } from './scene3d.ts';
 import { ORBIT_POLAR_MAX, ORBIT_POLAR_MIN, orbitOffset, reactionPose } from './interaction.ts';
@@ -147,20 +147,17 @@ test('spine rest profile: one swept tube from the ground, slim segmented abdomen
   assert.ok(pts.every((q, i) => i === 0 || q[1] > pts[i - 1]![1]), 'rises monotonically');
   const rAt = (lo: number, hi: number): number => Math.max(...prof.filter((q) => q.t >= lo && q.t <= hi).map((q) => q.radius * k));
   const head = rAt(0.7, 0.9);
-  const abdomen = lowerRadius(s, 0.25);
-  const trunk = lowerRadius(s, 0.5);
-  assert.ok(abdomen < 0.55 * head, `short, rounded abdomen ${abdomen} vs head ${head}`);
-  assert.ok(trunk < 0.8 * head && trunk > abdomen, 'a compact trunk between the abdomen and the head, not a bulb');
-  // one continuous taper: below the head the radius never falls back by more than the faint abdomen rings (4%), so there is no waist and no step
-  let widest = 0;
-  for (const q of prof.filter((p) => p.t < 0.66)) {
-    assert.ok(q.radius * k >= 0.96 * widest, `no waist or step at t=${q.t}`);
-    widest = Math.max(widest, q.radius * k);
-  }
-  // the body below the head bottom is short
+  const abdomen = lowerRadius(s, 0.3);
+  const waist = lowerRadius(s, 0.54);
+  assert.ok(abdomen < 0.62 * head, `rounded abdomen ${abdomen} vs head ${head}: no pear`);
+  assert.ok(waist < abdomen && waist > 0.3 * head, 'a short narrow thorax: narrower than the abdomen, not a thread');
+  // the contour is smooth: no ring of the profile differs from its neighbours by more than 2% of the head radius outside the end caps
+  const rr = prof.map((q) => q.radius * k);
+  for (let i = 12; i < rr.length - 16; i += 4) assert.ok(Math.abs(rr[i + 4]! - rr[i]!) < 0.08 * head, `no step at t=${prof[i]!.t}`);
   const headBottom = Math.min(...prof.filter((q) => q.t > 0.5 && q.radius * k > 0.5 * head).map((q) => q.t));
   assert.ok(headBottom > 0.4);
-  assert.ok(head > trunk);
+  assert.ok(head > abdomen);
+  const trunk = abdomen;
   // the thorax is no wider than the shared body width (0.53H); the head is about the width of the head the eyes and antennae were laid out for
   const H = Hb(s);
   assert.ok((2 * trunk) / H < BUTTERFLY_BODY_WIDTH_PER_H * 0.75, 'slimmer than the old egg-shaped body');
@@ -576,8 +573,8 @@ test('essential features stay: both eyes layered white / iris / pupil / highligh
   const dims = (p: ScenePart): [number, number, number] => [(2 * p.params.radius! * p.scale[0]) / H, (2 * p.params.radius! * p.scale[1]) / H, (2 * p.params.radius! * p.scale[2]) / H];
   for (const nm of ['left', 'right']) {
     const ball = part(s.parts, `eye-${nm}`), iris = part(s.parts, `eye-iris-${nm}`), pupil = part(s.parts, `eye-pupil-${nm}`), hi = part(s.parts, `eye-highlight-${nm}`);
-    near(dims(ball)[0], 0.15, 0.002);
-    near(dims(ball)[1], 0.18, 0.002);
+    near(dims(ball)[0], 0.165, 0.002);
+    near(dims(ball)[1], 0.195, 0.002);
     assert.equal(iris.color, headShade(m.palettes.head.secondary));
     assert.equal(hi.color, '#ffffff');
     const front = (p: ScenePart): number => p.position[2] + p.params.radius! * p.scale[2] * Math.cos(p.rotation[1]);
@@ -900,7 +897,11 @@ test('fore and hind wings do not cut through each other outside the root, antenn
       for (const kind of ['fore', 'hind']) assert.ok(!frontTris(wingMesh(s, `${kind}wing-${side}`)).some((t) => around.some((p) => inTri(p, t))), `${side} antenna tip is in front of the ${kind}wing`);
       // the antenna starts on the head surface
       const root: Vec3 = [ant[0]![0] + pivot[0], ant[0]![1] + pivot[1], ant[0]![2] + pivot[2]];
-      assert.ok(Math.abs(clearanceTo(sr, root)) < 0.08 * H, `${side} antenna root sits on the head (${(clearanceTo(sr, root) / H).toFixed(3)} H)`);
+      const sp0 = spineOf(s);
+      const surf = butterflySpineMesh(sp0.points as Vec3[], sp0.radiusProfile!, 200, 24);
+      let dSurf = Infinity;
+      for (let v = 0; v < surf.positions.length / 3; v++) dSurf = Math.min(dSurf, Math.hypot(surf.positions[v * 3]! * sp0.scale[0] - root[0], surf.positions[v * 3 + 1]! * sp0.scale[0] - root[1], surf.positions[v * 3 + 2]! * sp0.scale[0] - root[2]));
+      assert.ok(dSurf < 0.03 * H, `${side} antenna root sits on the head surface (${(dSurf / H).toFixed(3)} H from the nearest vertex)`);
     }
     // each leg's top is inside the abdomen and its foot is on the ground
     for (const i of [0, 1]) {
@@ -918,7 +919,7 @@ const R1_LOWER = {
   hunched: { bulk: 1.3, posture: 'hunched' as const, eyeToTip: 2.251, r: [0.475, 0.605, 0.702] },
   upright: { bulk: 0.8, posture: 'upright' as const, eyeToTip: 1.735, r: [0.371, 0.473, 0.549] },
 };
-test('R2 lower body: 15 to 20% shorter below the eyes than R1, the radius in the lower half grows by at most 10%, no pear', () => {
+test('R2 lower body (kept): 15 to 20% shorter below the eyes than R1; R3: the radius profile has three masses and no pear', () => {
   for (const [name, ref] of Object.entries(R1_LOWER)) {
     const m = { ...butterfly(61, 20), bulk: ref.bulk, posture: ref.posture, postureTiltDeg: 0 };
     const s = buildScene(m, 'fresh');
@@ -927,12 +928,20 @@ test('R2 lower body: 15 to 20% shorter below the eyes than R1, the radius in the
     const eyeToTip = eye.position[1] + s.headGroup.pivot[1] - world(sp)[0]![1];
     const shortened = 1 - eyeToTip / ref.eyeToTip;
     assert.ok(shortened >= 0.15 && shortened <= 0.2, `${name}: body below the eyes ${(100 * shortened).toFixed(1)}% shorter`);
+    // three masses: a rounded abdomen (local maximum in the lower 15..45% of the eye-to-tip height), a slender waist, then the head
     const head = Math.max(...sp.radiusProfile!.map((q) => q.radius * sp.scale[0]));
-    [0.25, 0.4, 0.5].forEach((f, i) => {
-      const ratio = lowerRadius(s, f) / head / ref.r[i]!;
-      assert.ok(ratio >= 0.98 && ratio <= 1.1, `${name}: radius at ${f} of the height is ${ratio.toFixed(3)} x R1`);
-    });
-    assert.ok(lowerRadius(s, 0.5) < 0.8 * head, `${name}: no pear (trunk radius ${lowerRadius(s, 0.5) / head} of the head radius)`);
+    const fr = Array.from({ length: 41 }, (_, i) => 0.02 + (i * 1.2) / 40);
+    const rs = fr.map((f) => lowerRadius(s, f));
+    const iMax = rs.reduce((b, v, i) => (fr[i]! <= 0.5 && v > rs[b]! ? i : b), 0);
+    const abd = rs[iMax]!;
+    assert.ok(fr[iMax]! >= 0.15 && fr[iMax]! <= 0.45, `${name}: the abdomen is widest at ${fr[iMax]!.toFixed(2)} of the height`);
+    const iWaist = rs.reduce((b, v, i) => (i > iMax && fr[i]! <= 0.8 && v < rs[b]! ? i : b), iMax + 1);
+    assert.ok(rs[iWaist]! <= 0.92 * abd, `${name}: a slender waist (${(rs[iWaist]! / abd).toFixed(2)} of the abdomen radius)`);
+    assert.ok(rs[iWaist]! >= 0.3 * head, `${name}: the waist is not a thread`);
+    assert.ok(Math.max(...rs.filter((_, i) => i > iWaist)) > 1.3 * abd, `${name}: the head is clearly the largest mass`);
+    assert.ok(abd <= 0.66 * head, `${name}: no pear (no wider than the R2 trunk, 0.652 head radii in the fullest posture) (abdomen ${abd.toFixed(3)} vs head ${head.toFixed(3)})`);
+    // no step: the radius never changes by more than 16% of the head radius between samples 0.03 of the height apart (the round head dome rises by about 14%) (the round end cap of the tip, f < 0.1, is excluded)
+    for (let i = 4; i < rs.length; i++) assert.ok(Math.abs(rs[i]! - rs[i - 1]!) < 0.16 * head, `${name}: no step in the contour at ${fr[i]!.toFixed(2)}`);
   }
 });
 
@@ -986,6 +995,99 @@ test('R2 legs: short sturdy legs with rounded soles, feet on the ground, clear o
             const d = Math.hypot(q[0] - f.position[0], along, q[2] - f.position[2]) - r;
             assert.ok(d >= 0.02 * H, `${f.name} is ${(d / H).toFixed(3)} H from ${p.name}`);
           }
+        }
+      }
+    }
+  }
+});
+
+// ---- R3: round head with cheeks, one compact mouth, clean inset eyes, three masses ----
+test('R3 face: a round head wider than R2 with full cheeks, one compact mouth on the face in a derived colour, clear of the eyes; Fresh smiles and Wilted does not', () => {
+  for (const m of variants()) {
+    const fresh = buildScene(m, 'fresh');
+    const wilt = buildScene(m, 'emergency');
+    for (const s of [fresh, wilt]) {
+      const H = s.framing.height;
+      const mouths = s.parts.filter((p) => p.name.startsWith('mouth'));
+      assert.equal(mouths.length, 1, 'exactly one mouth');
+      const mouth = mouths[0]!;
+      assert.equal(mouth.kind, 'tube');
+      assert.equal(mouth.group, 'head');
+      const pts = mouth.points as Vec3[];
+      const pv = s.headGroup.pivot;
+      const w = Math.hypot(pts[pts.length - 1]![0] - pts[0]![0], pts[pts.length - 1]![1] - pts[0]![1]);
+      assert.ok(w > 0.08 * H && w < 0.15 * H, `compact mouth ${(w / H).toFixed(3)} H wide`);
+      // on the head surface (half sunk): within 0.02 H of a vertex of a fine copy of the spine surface (200 rings x 64 vertices)
+      const sp0 = spineOf(s);
+      const fine = butterflySpineMesh(sp0.points as Vec3[], sp0.radiusProfile!, 200, 64);
+      for (const q of pts) {
+        const wp: Vec3 = [q[0] + pv[0], q[1] + pv[1], q[2] + pv[2]];
+        let d = Infinity;
+        for (let v = 0; v < fine.positions.length / 3; v++) d = Math.min(d, Math.hypot(fine.positions[v * 3]! * sp0.scale[0] - wp[0], fine.positions[v * 3 + 1]! * sp0.scale[0] - wp[1], fine.positions[v * 3 + 2]! * sp0.scale[0] - wp[2]));
+        assert.ok(d < 0.02 * H, `mouth point on the face (${(d / H).toFixed(3)} H from the surface)`);
+      }
+      // clear of both eyes
+      for (const nm of ['left', 'right']) {
+        const eye = part(s.parts, `eye-${nm}`);
+        const er = eye.params.radius! * Math.max(eye.scale[0], eye.scale[1]);
+        for (const q of pts) assert.ok(Math.hypot(q[0] - eye.position[0], q[1] - eye.position[1], q[2] - eye.position[2]) > er + 0.008 * H, `mouth clear of the ${nm} eye`);
+      }
+      // derived colour: the head mouth colour through the wilt rule
+      const hp = m.palettes.head.primary;
+      assert.equal(mouth.color, s === fresh ? mouthInnerColor(hp) : wiltColor(mouthInnerColor(hp)));
+    }
+    const curve = (s: ReturnType<typeof buildScene>): number => {
+      const p = part(s.parts, 'mouth').points as Vec3[];
+      return (p[0]![1] + p[p.length - 1]![1]) / 2 - p[(p.length - 1) / 2]![1]; // ends minus centre: > 0 is a smile
+    };
+    assert.ok(curve(fresh) > 0.004 * fresh.framing.height, 'Fresh smiles (corners above the centre)');
+    assert.ok(curve(wilt) < 0.001 * wilt.framing.height, 'Wilted does not smile');
+    // the head is round and wide with full cheeks
+    const sp = spineOf(fresh);
+    const head = Math.max(...sp.radiusProfile!.map((q) => q.radius * sp.scale[0]));
+    near((2 * head) / Hb(fresh), 2 * Math.sqrt(BUTTERFLY_SKULL.semi[0] * BUTTERFLY_SKULL.semi[2]), 0.06, 'head width = skull width');
+    assert.ok(BUTTERFLY_SKULL.semi[0] / 0.2 >= 1.05, 'about 6% wider than R2');
+    const eyeY = part(fresh.parts, 'eye-right').position[1] + fresh.headGroup.pivot[1];
+    const cheekR = (() => { // radius 0.09 H below the eye line
+      const k = sp.scale[0];
+      const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 200, 24);
+      const y = eyeY - 0.09 * Hb(fresh);
+      let best = Infinity, r = 0;
+      for (let i = 0; i <= 200; i++) {
+        let cy = 0, mn = Infinity, mx = -Infinity;
+        for (let q = 0; q < 24; q++) { cy += (mesh.positions[(i * 24 + q) * 3 + 1]! * k) / 24; const x = mesh.positions[(i * 24 + q) * 3]! * k; mn = Math.min(mn, x); mx = Math.max(mx, x); }
+        if (Math.abs(cy - y) < best) { best = Math.abs(cy - y); r = (mx - mn) / 2; }
+      }
+      return r;
+    })();
+    assert.ok(cheekR > 0.9 * head, `full cheeks: ${(cheekR / head).toFixed(2)} of the head radius under the eyes`);
+  }
+});
+
+test('R3 determinism and clearances: the mouth, eyes and antennae never touch the wings through the whole flap, and the description is plain JSON', () => {
+  for (const m of variants()) {
+    for (const h of HEALTHS) {
+      const a = buildScene(m, h);
+      assert.deepEqual(JSON.parse(JSON.stringify(a)), a);
+      assert.deepEqual(buildScene(m, h), a);
+    }
+    const s = buildScene(m, 'fresh');
+    const H = s.framing.height;
+    const pv = s.headGroup.pivot;
+    const head = ['mouth', 'eye-left', 'eye-right', 'antenna-left', 'antenna-right'].flatMap((n) => {
+      const p = part(s.parts, n);
+      return p.points !== undefined ? (p.points as Vec3[]).map((q): Vec3 => [q[0] + pv[0], q[1] + pv[1], q[2] + pv[2]]) : [[p.position[0] + pv[0], p.position[1] + pv[1], p.position[2] + pv[2]] as Vec3];
+    });
+    for (const p of ribbons(s)) {
+      const mesh = wingMesh(s, p.name);
+      const hp = p.flap!.pivot;
+      for (const flap of [-BUTTERFLY_FLAP_MAX, 0, BUTTERFLY_FLAP_MAX]) {
+        const th = -p.flap!.side * flap;
+        for (let i = 0; i < mesh.vertices; i += 2) {
+          const v = vert(mesh, i);
+          const dx = v[0] - hp[0], dz = v[2] - hp[2];
+          const q: Vec3 = [hp[0] + Math.cos(th) * dx + Math.sin(th) * dz, v[1], hp[2] - Math.sin(th) * dx + Math.cos(th) * dz];
+          for (const f of head) assert.ok(Math.hypot(q[0] - f[0], q[1] - f[1], q[2] - f[2]) > 0.03 * H || Math.hypot(q[0] - hp[0], q[2] - hp[2]) < 0.7 * p.params.unit!, `${p.name} flap ${flap} is clear of the face parts`);
         }
       }
     }

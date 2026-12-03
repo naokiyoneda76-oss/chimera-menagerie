@@ -1913,7 +1913,7 @@ function buildRavenWings(add: AddPart, col: (hex: string) => string, head: Creat
 // breathe / sway / blink / flap). "Demo units" are the units of those sources. H = full height of the butterfly (ground to the antenna club tops),
 // derived from the shared body width as before: body width = BUTTERFLY_BODY_WIDTH_PER_H x H. Scene frame: x left/right, y up, +z front.
 export const BUTTERFLY_BODY_WIDTH_PER_H = 0.53;
-export const BUTTERFLY_SKULL = { semi: [0.2, 0.19, 0.19] } as const; // head size the eyes and antennae are laid out for (semi-axes, in H)
+export const BUTTERFLY_SKULL = { semi: [0.212, 0.19, 0.2] } as const; // head size the eyes and antennae are laid out for (semi-axes, in H)
 export const BUTTERFLY_HEAD_OVERLAP = 0.14; // the head centre sits this far above the egg-era body top (kept so the head, eyes and antennae stay where they were)
 // Antennae: a fine curve (x outward, y above the head centre, z forward) from the forehead, bowed up and outward, ending in a small club; the tip x is 1.5 x the head half width.
 export const BUTTERFLY_ANTENNA = {
@@ -1921,10 +1921,13 @@ export const BUTTERFLY_ANTENNA = {
 } as const;
 // Eyes: layered (white, iris, pupil, highlight), large and frontal. Diameters in H; dz = centre offset along the eye normal from the head surface point.
 export const BUTTERFLY_EYE = {
-  x: 0.085, y: 0.005, yawRad: (14 * Math.PI) / 180, ball: [0.15, 0.18, 0.07], iris: [0.134, 0.158, 0.04], pupil: [0.09, 0.114, 0.03], highlight: 0.03,
-  sinkDz: -0.018, // every eye layer (and the wilted lid) sits 12% of the ball diameter deeper in the face, so the eye meets the head from the side
+  x: 0.095, y: 0.012, yawRad: (14 * Math.PI) / 180, ball: [0.165, 0.195, 0.07], iris: [0.146, 0.172, 0.04], pupil: [0.1, 0.124, 0.03], highlight: 0.032,
+  sinkDz: -0.02, // every eye layer (and the wilted lid) sits 12% of the ball diameter deeper in the face, so the eye meets the head from the side
   ballDz: 0, irisDz: 0.02, pupilDz: 0.034, highlightDz: 0.05,
 } as const;
+// One compact mouth: a single dark curve on the face under the eyes (head frame, units of H). Fresh: a gentle smile (corners up); wilted: nearly flat
+// with the corners slightly down.
+export const BUTTERFLY_MOUTH = { y: -0.105, halfWidth: 0.042, smile: 0.022, wiltedSag: -0.009, radius: 0.0095, inset: 0.003, samples: 5 } as const;
 export function isButterfly(model: CreatureModel): boolean {
   return model.headFamily === 'Insecta';
 }
@@ -1940,9 +1943,9 @@ const BF_HEAD_Y = 1.88; // demo height of the head centre
 const BF_R1_YBOT = 0.5; // R1 abdomen tip height: the vertical scale and the wing roots keep their R1 values
 const BF_R1_LIFT_FRAC = 0.1;
 export const BUTTERFLY_BODY_BELOW_EYE_R1 = 1.88 - BF_R1_YBOT; // demo height from the eye line to the abdomen tip in R1
-const BF_YBOT = 0.73; // demo height of the abdomen tip: R2 shortens the body below the eyes by 17% (1.38 -> 1.15)
-const BF_YTOP = 2.4; // demo height of the crown
-const BF_HEAD_R = 0.66; // demo radius of the head (the size the eyes and antennae are laid out for, see BUTTERFLY_SKULL)
+const BF_YBOT = 0.74; // demo height of the abdomen tip: the body below the eyes is 15..20% shorter than in R1 (1.38 -> 1.14)
+const BF_YTOP = 2.43; // demo height of the crown
+const BF_HEAD_R = 0.7; // demo radius of the head (the size the eyes and antennae are laid out for, see BUTTERFLY_SKULL)
 export const BUTTERFLY_WING_FOLLOW = 0.5; // share of the head drop that the wing roots follow
 export const BUTTERFLY_WING_FLOOR = 0.035; // lowest hindwing point above the ground, as a share of the figure height
 export const BUTTERFLY_FOOT_SQUASH = 0.6; // height of the rounded foot sole relative to its width
@@ -1951,20 +1954,25 @@ const bfLobe = (y: number, c: number, h: number, R: number): number => {
   const u = (y - c) / h;
   return Math.abs(u) >= 1 ? 0 : R * Math.sqrt(1 - u * u);
 };
-export const BUTTERFLY_ABDOMEN_SEGMENTS = 5; // faint rings along the short abdomen
-// One continuous body: the head lobe, and under it a compact thorax and abdomen that taper steadily toward a rounded tip (no waist, no bulb), joined
-// by a smooth p-norm union and a very soft neck dip.
+export const BUTTERFLY_ABDOMEN_SEGMENTS = 5; // barely visible rings on the abdomen (0.8% of the radius)
+export const BUTTERFLY_ABDOMEN = { c: 1.08, h: 0.34, R: 0.4 } as const; // R3 abdomen: a rounded oval (demo units), its widest radius is no wider than the R2 trunk
+export const BUTTERFLY_WAIST_R = 0.31; // radius of the short narrow thorax between the abdomen and the head (demo units)
+export const BUTTERFLY_CHEEK_BAND = { y: 1.66, sigma: 0.14, extra: 0.045 } as const; // the head is fuller under the eyes by this share of its radius
+// Three masses (R3): a rounded abdomen, a short narrow thorax and a round head with full cheeks. The thorax is a soft collar at the waist radius that
+// fades into the head, the abdomen and the collar are joined by a p-norm union, and the head takes over from the body with a smooth weight, so the contour has
+// no crease and no neck ring.
 function bfRadius(y: number): number {
-  const top = 1.62;
-  const u = clamp01((y - BF_YBOT) / (top - BF_YBOT));
-  const taper = 0.8 + 0.2 * u;
+  const A = BUTTERFLY_ABDOMEN;
+  const u = clamp01((y - (A.c - A.h)) / (2 * A.h));
   const ring = 0.5 - 0.5 * Math.cos(2 * Math.PI * BUTTERFLY_ABDOMEN_SEGMENTS * u);
-  const ringEnv = bfStep(0.06, 0.2, u) * (1 - bfStep(0.55, 0.8, u));
-  const trunk = 0.5 * Math.sqrt(1 - (1 - u) ** 1.7) * taper * (1 - 0.035 * ring * ringEnv) * (1 - bfStep(top, top + 0.4, y)); // runs on under the head and fades out inside it: no crease
-  const head = bfLobe(y, BF_HEAD_Y, BF_YTOP - BF_HEAD_Y, BF_HEAD_R);
-  const P = 4;
-  const union = (trunk ** P + head ** P) ** (1 / P);
-  return union * (1 - 0.045 * Math.exp(-(((y - 1.5) / 0.15) ** 2)));
+  const ringEnv = bfStep(0.1, 0.25, u) * (1 - bfStep(0.7, 0.9, u));
+  const abdomen = bfLobe(y, A.c, A.h, A.R) * (1 - 0.008 * ring * ringEnv);
+  const collar = BUTTERFLY_WAIST_R * bfStep(1.2, 1.3, y);
+  const body = (abdomen ** 8 + collar ** 8) ** (1 / 8);
+  const cheek = BUTTERFLY_CHEEK_BAND;
+  const head = bfLobe(y, BF_HEAD_Y, BF_YTOP - BF_HEAD_Y, BF_HEAD_R) * (1 + cheek.extra * Math.exp(-(((y - cheek.y) / cheek.sigma) ** 2)));
+  const w = bfStep(1.3, 1.6, y);
+  return body * (1 - w) + head * w;
 }
 const BF_TABLE = ((): { y: number[]; r: number[]; z: number[] } => {
   const N = 240;
@@ -2137,7 +2145,7 @@ export function liftButterflySpine(rest: ArrayLike<number>, out: { [i: number]: 
 // roots are inserted into the body, and the angle between the two axes opens a wedge of background between them. The outline of each plate is
 // given in its own axis frame (x along the axis from the root, y across), as a leading (hi) and a trailing (lo) half width along the axis. --
 export const BUTTERFLY_WING_YAW = 0.5; // sweep of the wing planes back from the picture plane (depth in the oblique and side views)
-export const BUTTERFLY_HINGE: readonly [number, number] = [0.22, -0.16]; // demo x and z of the shared flap hinge (a vertical axis inside the thorax)
+export const BUTTERFLY_HINGE: readonly [number, number] = [0.17, -0.12]; // demo x and z of the shared flap hinge (a vertical axis inside the thorax)
 export const BUTTERFLY_WING_PLATES = {
   fore: { len: 1.75, roll: 0.56, hy: 1.4, hiW: 0.3, loW: 0.2, hiPeak: 0.62, loPeak: 0.46, thick: 0.075 },
   hind: { len: 1.05, roll: -0.62, hy: 1.17, hiW: 0.34, loW: 0.4, hiPeak: 0.5, loPeak: 0.55, thick: 0.07 },
@@ -2426,7 +2434,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     kind: 'spine', name: 'body', position: bv3(0, 0, 0), scale: bv3(k, k, k), rotation: bv3(0, 0, 0), color: col(body.primary), color2: col(head.primary),
     params: {
       radius: r4(maxR / k), rings: BUTTERFLY_SPINE_RINGS, segments: BUTTERFLY_SPINE_SEGMENTS, unit: r4(sw),
-      blendFrom: Math.round(fracAtY(1.3) * 1e6) / 1e6, blendTo: Math.round(fracAtY(1.85) * 1e6) / 1e6,
+      blendFrom: Math.round(fracAtY(1.15) * 1e6) / 1e6, blendTo: Math.round(fracAtY(1.85) * 1e6) / 1e6,
       liftFrom: Math.round(tPivot * 1e6) / 1e6, liftTo: Math.round(tHead * 1e6) / 1e6,
     },
     points: sp.ctrl.map((p): Vec3 => [Math.round((p[0] / k) * 1e6) / 1e6 + 0, Math.round((p[1] / k) * 1e6) / 1e6 + 0, Math.round((p[2] / k) * 1e6) / 1e6 + 0]),
@@ -2444,11 +2452,14 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   const A = BUTTERFLY_ANTENNA;
   const tipX = (A.tipSpacingPerHeadWidth * 2 * S[0]) / 2; // tip spacing = 1.7 x head width
   const shadeColor = col(headShade(head.primary));
+  // the antenna roots stand on the head surface (the head is rounder and wider in R3)
+  const rRoot = sp.radiusAtDemoY(BF_HEAD_Y + (A.root[1] * Hb) / sy);
+  const rootZ = Math.sqrt(Math.max(0, rRoot * rRoot - (A.root[0] * Hb) ** 2)) / Hb - 0.004;
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const pts = Array.from({ length: A.samples }, (_, i) => {
       const t = i / (A.samples - 1);
-      return loc(side * (A.root[0] + (tipX - A.root[0]) * t ** 1.7), A.root[1] + (A.tipY - A.root[1]) * (1 - (1 - t) ** 1.9), A.root[2] + (A.tipZ - A.root[2]) * t);
+      return loc(side * (A.root[0] + (tipX - A.root[0]) * t ** 1.7), A.root[1] + (A.tipY - A.root[1]) * (1 - (1 - t) ** 1.9), rootZ + (A.tipZ - rootZ) * t);
     });
     add({
       kind: 'tube', name: `antenna-${nm}`, position: bv3(0, 0, 0), scale: bv3(1, 1, 1), rotation: bv3(0, 0, 0), color: shadeColor,
@@ -2494,6 +2505,46 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     add({
       kind: 'sphere', name: `eye-highlight-${nm}`, position: at(E.highlightDz, (o.wilted ? -0.03 : 0.04) * wy),
       scale: bv3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4((E.highlight / 2) * Hb) }, ...head3,
+    });
+  }
+
+  // Face depth of the bent head: the z (head frame, units of H) at which the point (x, y) of the face lies on the surface of the bent spine, by bisection
+  // against the centre line and the radius profile (the head frame turns rigidly with the droop, the spine bends gradually below the head centre).
+  const surfaceZ = (x: number, y: number): number => {
+    const gap = (z: number): number => {
+      const P = loc(x, y, z);
+      let best = Infinity;
+      let radius = 0;
+      for (let i = 0; i <= 80; i++) {
+        const u = 0.4 + (0.6 * i) / 80;
+        const c = sp.bentPoint(u);
+        const d = Math.hypot(P[0] + pivot[0] - c[0], P[1] + pivot[1] - c[1], P[2] + pivot[2] - c[2]);
+        if (d < best) { best = d; radius = sp.radiusAtDemoY(sp.demoYAt(u)); }
+      }
+      return best - radius;
+    };
+    let lo = 0;
+    let hi = 0.6;
+    for (let i = 0; i < 24; i++) {
+      const m = (lo + hi) / 2;
+      if (gap(m) < 0) lo = m;
+      else hi = m;
+    }
+    return (lo + hi) / 2;
+  };
+  // --- Mouth: one dark curve laid on the head surface (derived colour: the head mouth colour through the wilt rule), half sunk into it.
+  {
+    const M = BUTTERFLY_MOUTH;
+    const curve = o.wilted ? M.wiltedSag : M.smile;
+    const pts: Vec3[] = Array.from({ length: M.samples }, (_, i) => {
+      const t = (2 * i) / (M.samples - 1) - 1; // -1 .. 1 across the mouth
+      const x = t * M.halfWidth;
+      const y = M.y + curve * t * t;
+      return loc(x, y, surfaceZ(x, y) - M.inset);
+    });
+    add({
+      kind: 'tube', name: 'mouth', position: bv3(0, 0, 0), scale: bv3(1, 1, 1), rotation: bv3(0, 0, 0), color: col(mouthInnerColor(head.primary)),
+      params: { radius: r4(M.radius * Hb) }, points: pts, ...head3,
     });
   }
 
