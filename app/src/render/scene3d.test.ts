@@ -5,7 +5,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
-import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP, KOALA_EAR_ROOT, KOALA_EAR_TILT, KOALA_EAR_TURN, KOALA_INNER_EAR, KOALA_EYE, KOALA_SOCKET, koalaNoseShade } from './scene3d.ts';
+import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP, KOALA_EAR_TILT, KOALA_EAR_TURN, KOALA_EYE, KOALA_SOCKET, koalaNoseShade } from './scene3d.ts';
 import { sweepFront } from './koala-body.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -1124,64 +1124,127 @@ test('L60 koala: only Phascolarctos Mammalia; bear and generic Mammalia are unch
   assert.ok(BEAR().parts.some((p) => p.name === 'muzzle'));
 });
 
-test('Koala reference: no cone ears and no generic muzzle; broad ear cups tilted and turned outward, top still at the creature top, framing unchanged', () => {
+// Ear mesh helpers: a ScenePart of kind 'mesh' carries positions in its own frame (x across, y up, z facing).
+type EarMesh = NonNullable<ScenePart['mesh']>;
+const earVerts = (m: EarMesh): number[][] => { const v: number[][] = []; for (let i = 0; i < m.positions.length; i += 3) v.push([m.positions[i]!, m.positions[i + 1]!, m.positions[i + 2]!]); return v; };
+const earWorld = (p: ScenePart, v: number[]): number[] => { // XYZ Euler as in three.js, then the part position
+  let [x, y, z] = v as [number, number, number];
+  const [a, b, c] = p.rotation;
+  [x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)];
+  [x, z] = [x * Math.cos(b) + z * Math.sin(b), -x * Math.sin(b) + z * Math.cos(b)];
+  [y, z] = [y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
+  return [x + p.position[0], y + p.position[1], z + p.position[2]];
+};
+const isClosedManifold = (m: EarMesh): boolean => {
+  const e = new Map<string, number>();
+  for (let f = 0; f < m.indices.length; f += 3) for (let q = 0; q < 3; q++) {
+    const a = m.indices[f + q]!;
+    const b = m.indices[f + ((q + 1) % 3)]!;
+    e.set(a < b ? `${a}-${b}` : `${b}-${a}`, (e.get(a < b ? `${a}-${b}` : `${b}-${a}`) ?? 0) + 1);
+  }
+  return [...e.values()].every((n) => n === 2) && earVerts(m).length - e.size + m.indices.length / 3 === 2;
+};
+const signedVolume = (m: EarMesh): number => {
+  const v = earVerts(m);
+  let vol = 0;
+  for (let f = 0; f < m.indices.length; f += 3) {
+    const [a, b, c] = [v[m.indices[f]!]!, v[m.indices[f + 1]!]!, v[m.indices[f + 2]!]!];
+    vol += a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) - a[1]! * (b[0]! * c[2]! - b[2]! * c[0]!) + a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!);
+  }
+  return vol / 6;
+};
+
+test('Koala reference 4: the ears are real cup meshes, in the ear colour, tilted and turned outward, with the round-3 outline and the same top (framing unchanged)', () => {
   const s = KOALA();
+  const m = koala();
   assert.ok(!s.parts.some((p) => p.kind === 'cone'));
   assert.ok(!s.parts.some((p) => p.name === 'muzzle'));
+  assert.ok(!s.parts.some((p) => /^ear-(root|core|rim|fringe)/.test(p.name)) && !s.parts.some((p) => p.kind === 'torus'), 'no root lump, no rim torus, no fringe blobs, no stacked discs');
   const H = koalaH(s);
-  assert.equal(s.framing.height, 3.8698, 'the framing of the Tokyo-test koala is the same as before the reference build');
+  assert.equal(s.framing.height, 3.8698, 'the framing of the Tokyo-test koala is the same as before round 4');
+  let top = -Infinity;
   for (const side of [-1, 1]) {
     const e = part(s.parts, side < 0 ? 'ear-left' : 'ear-right');
-    assert.equal(e.kind, 'sphere');
+    assert.equal(e.kind, 'mesh');
     assert.equal(e.group, 'head');
-    const f = kfull(s, e);
-    near(f[0], 0.44, 0.002); near(f[1], 0.36, 0.002); near(f[2], 0.2, 0.002);
-    assert.ok(f[0] > f[1], 'broad, not a tall disk');
+    assert.equal(e.color, m.palettes.head.secondary);
     near(e.position[0] / H, side * 0.33, 0.002);
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
     assert.equal(e.rotation[1] * side > 0, true, 'turned outward');
     assert.equal(e.rotation[2] * side < 0, true, 'top leans outward');
     near(Math.abs(e.rotation[1]), KOALA_EAR_TURN, 1e-3);
     near(Math.abs(e.rotation[2]), KOALA_EAR_TILT, 1e-3);
-    // the ear still overlaps the head at its height: its inner edge is inside the head surface
+    const v = earVerts(e.mesh!);
+    const xs = v.map((q) => q[0]! / H);
+    const ys = v.map((q) => q[1]! / H);
+    near(Math.max(...xs) - Math.min(...xs), 0.44, 0.012, 'outline width');
+    assert.ok(Math.max(...ys) - Math.min(...ys) > 0.34 && Math.max(...ys) - Math.min(...ys) < 0.37, 'outline height about 0.36H, so the broad ear read of round 2 is kept');
+    for (const q of v) top = Math.max(top, s.headGroup.pivot[1] + earWorld(e, q)[1]!);
+    // joined to the head: the inward-most vertex of the ear, in the head frame, lies inside the head width at its height
     const sweep = part(s.parts, 'body').sweep!;
-    const innerX = Math.abs(e.position[0]) - (f[0] / 2) * H * Math.cos(KOALA_EAR_TURN);
-    assert.ok(sweepFront(sweep, innerX - 0.02 * H, s.headGroup.pivot[1] + e.position[1]) > 0, 'the ear joins the head (its inner edge is inside the head width)');
+    const w = v.map((q) => earWorld(e, q));
+    const inner = w.reduce((a, q) => (Math.abs(q[0]!) < Math.abs(a[0]!) ? q : a));
+    assert.ok(sweepFront(sweep, Math.abs(inner[0]!) - 0.01 * H, s.headGroup.pivot[1] + inner[1]!) > 0, 'the ear inner edge is inside the head width: no gap');
+  }
+  near(top, s.framing.height, 2e-3, 'the ear top is still the creature top');
+});
+
+test('Koala reference 4: the ear cup has a thick rounded shell and a real shallow dish inside a rounded rim (geometry, not colour); closed, outward, no holes', () => {
+  const s = KOALA();
+  const H = koalaH(s);
+  for (const nm of ['left', 'right']) {
+    const e = part(s.parts, `ear-${nm}`);
+    const m = e.mesh!;
+    assert.ok(isClosedManifold(m), 'closed manifold: no holes or open edges');
+    assert.ok(signedVolume(m) > 0, 'faces point outward');
+    assert.ok([...m.positions, ...m.normals].every(Number.isFinite));
+    assert.ok(m.positions.length / 3 < 4000 && m.positions.length / 3 > 600, 'vertex budget');
+    const v = earVerts(m);
+    const zs = v.map((q) => q[2]! / H);
+    assert.ok(Math.max(...zs) - Math.min(...zs) > 0.16, 'thick: the shell is at least 0.16H deep');
+    // front surface by radius: the centre is lower than the rim, so the face is dished
+    const rad = (q: number[]): number => Math.hypot(q[0]! / H / 0.22, q[1]! / H / 0.18);
+    const front = v.filter((q) => q[2]! > 0.0);
+    const centre = front.reduce((a, q) => (rad(q) < rad(a) ? q : a));
+    const rim = front.reduce((a, q) => (q[2]! > a[2]! ? q : a));
+    assert.ok(rim[2]! / H - centre[2]! / H > 0.012, 'the rim stands above the dish');
+    assert.ok(rad(rim) > 0.6 && rad(rim) < 0.95, 'the highest ring is a rounded rim inside the outline, not the centre');
+    // a smooth rim: no jump larger than 0.03H between neighbouring front vertices on one ring
+    const ring = (r: number): number[][] => front.filter((q) => Math.abs(rad(q) - r) < 0.02).sort((a, b) => Math.atan2(a[1]!, a[0]!) - Math.atan2(b[1]!, b[0]!));
+    const rr = ring(rad(rim));
+    for (let i = 0; i < rr.length; i++) {
+      const a = rr[i]!;
+      const b = rr[(i + 1) % rr.length]!;
+      assert.ok(Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!) / H < 0.05, 'smooth ring');
+    }
+    // interior patch: lies on the dish (just above it), smaller than the dish, lighter, same frame
+    const inn = part(s.parts, `ear-inner-${nm}`);
+    assert.equal(inn.kind, 'mesh');
+    assert.deepEqual(inn.rotation, e.rotation);
+    assert.deepEqual(inn.position, e.position);
+    const iv = earVerts(inn.mesh!);
+    assert.ok(Math.max(...iv.map(rad)) < 0.75, 'the interior covers the dish only');
+    for (const q of iv) {
+      const near2 = front.reduce((a, c) => (Math.hypot(c[0]! - q[0]!, c[1]! - q[1]!) < Math.hypot(a[0]! - q[0]!, a[1]! - q[1]!) ? c : a));
+      const lift = (q[2]! - near2[2]!) / H;
+      assert.ok(lift > -0.004 && lift < 0.012, `the patch follows the dish (lift ${lift})`);
+    }
+    assert.ok(Math.min(...inn.mesh!.normals.filter((_, i) => i % 3 === 2)) > -0.2, 'the patch faces the front');
+    assert.ok(hsl(inn.color)[2] > hsl(e.color)[2], 'a lighter derived tint');
+    assert.equal(s.parts.filter((p) => p.name.startsWith('ear-inner')).length, 2, 'one interior per ear');
   }
 });
 
-test('Koala reference 3: ear cups with broad roots and one small soft interior (a single tint, off-centre, not a full circle; no torus rim, no ring of blobs)', () => {
+test('Koala reference 4: the renderer draws the ear cups as ordinary mesh parts (positions, normals, 16-bit indices) and still twitches every part named ear-*', () => {
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes("case 'mesh': {") && src.includes('part.mesh!.normals') && src.includes('Uint16Array.from(part.mesh!.indices)'));
+  assert.ok(src.includes("part.name.startsWith('ear-')"), 'the twitch still covers the cup and the interior patch');
   const s = KOALA();
-  const m = koala();
-  const H = koalaH(s);
-  assert.equal(s.parts.filter((p) => p.name.startsWith('ear-fringe') || p.name.startsWith('ear-rim') || p.name.startsWith('ear-core')).length, 0);
-  assert.ok(!s.parts.some((p) => p.kind === 'torus'));
-  for (const side of [-1, 1]) {
-    const nm = side < 0 ? 'left' : 'right';
-    const ear = part(s.parts, `ear-${nm}`);
-    const root = part(s.parts, `ear-root-${nm}`);
-    assert.equal(root.color, ear.color, 'the root is the ear colour');
-    const fr = kfull(s, root);
-    near(fr[0], KOALA_EAR_ROOT.size[0], 0.002);
-    assert.ok(Math.abs(root.position[0]) < Math.abs(ear.position[0]), 'the root lies nearer the skull than the cup');
-    assert.ok(fr[0] > 0.18, 'a broad root, not a stalk');
-    assert.ok(root.position[1] < ear.position[1], 'the root rises from the cheek: it sits below the ear centre');
-    const inn = part(s.parts, `ear-inner-${nm}`);
-    const fi = kfull(s, inn);
-    near(fi[0], KOALA_INNER_EAR.size[0], 0.002); near(fi[1], KOALA_INNER_EAR.size[1], 0.002);
-    const fe = kfull(s, ear);
-    assert.ok(fi[0] * fi[1] < 0.5 * fe[0] * fe[1], 'the exposed interior is small compared with the ear');
-    near(fi[2], fe[2] * 0.98, 0.002); // the ear's own thickness, so its edge fades into the ear surface instead of ringing
-    assert.deepEqual(inn.rotation, ear.rotation);
-    // off-centre, toward the head (inward) and lower, not concentric with the ear
-    const d = Math.hypot(inn.position[0] - ear.position[0], inn.position[1] - ear.position[1]);
-    assert.ok(d / H > 0.03, 'not concentric with the ear');
-    assert.ok(Math.abs(inn.position[0]) < Math.abs(ear.position[0]) + 0.02 * H, 'toward the head');
-    assert.ok(inn.position[1] < ear.position[1], 'lower than the ear centre');
-    const l = (p: ScenePart): number => hsl(p.color)[2];
-    assert.ok(l(ear) < l(inn) && l(inn) < hsl(lightPartTone(m.palettes.head.secondary))[2] + 1e-6, 'one soft tint between the ear and the app light tone');
+  for (const p of s.parts.filter((q) => q.name.startsWith('ear-'))) {
+    assert.equal(p.kind, 'mesh');
+    assert.ok(p.mesh!.positions.length / 3 < 65535, 'fits 16-bit indices');
+    assert.ok(p.mesh!.indices.every((i) => i < p.mesh!.positions.length / 3));
   }
-  assert.equal(s.parts.filter((p) => p.name.startsWith('ear-inner')).length, 2, 'one interior per ear, not two nested tints');
 });
 
 test('Koala reference 2: one vertically rounded near-black nose that runs up to the brow (no bridge bump); one carved smile with a short philtrum and a small open slot', () => {

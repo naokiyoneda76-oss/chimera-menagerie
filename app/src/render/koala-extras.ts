@@ -272,6 +272,106 @@ export function koalaLegMesh(input: KoalaBodyInput, side: -1 | 1): MeshData {
   return tubeMesh(pts, rad, KOALA_LEG_RADIAL, KOALA_LEG_CAP_RINGS);
 }
 
+// ---- ears (round 4) ----
+// One ear is a real cup, a closed mesh in the ear's own frame (x across, y up, z the facing direction, units of H, scaled by the caller): the outline is the
+// round-3 ellipse (0.44H x 0.36H), the back is a thick rounded shell, and the front is an ellipsoid-like face with a shallow wide dish pressed into it and a
+// rounded ridge (the rim) around the dish. A broad skirt lets the inner side of the back run on into the skull, so no separate root lump is needed. The
+// light interior is a thin patch that lies on the dish surface itself (it follows its curve and fades at the edge), not a disc stuck on the face.
+export const KOALA_EAR_CUP = {
+  a: 0.22, b: 0.18, thickness: 0.1, // half axes of the outline, half thickness of the shell (the front face reaches 0.1 before the dish is cut)
+  dish: 0.042, dishR: 0.72, // dish depth and its radius as a fraction of the outline radius
+  ridge: 0.026, ridgeAt: 0.82, ridgeW: 0.12, // the rounded rim around the dish
+  skirt: 0.07, // how far the inner back runs on into the head
+  innerR: 0.7, innerLift: 0.0055, innerEdgeLift: 0.0016, // the light interior: its radius (fraction) and its lift above the dish (centre, edge), in H
+  rings: 14, segs: 40, innerRings: 6,
+} as const;
+
+const earFront = (rho: number): number => {
+  const C = KOALA_EAR_CUP;
+  const base = C.thickness * Math.sqrt(Math.max(0, 1 - rho * rho));
+  const g = rho < C.dishR ? (1 - (rho / C.dishR) ** 2) ** 2 : 0;
+  const rim = C.ridge * Math.exp(-(((rho - C.ridgeAt) / C.ridgeW) ** 2)) * Math.sqrt(Math.max(0, 1 - rho * rho));
+  return base - C.dish * g + rim;
+};
+const earBack = (rho: number, inward: number): number => {
+  const C = KOALA_EAR_CUP;
+  const shell = -C.thickness * Math.sqrt(Math.max(0, 1 - rho * rho));
+  return shell - C.skirt * smoothstep(0, 0.9, inward / C.a) * (1 - rho ** 4);
+};
+
+export interface KoalaEarMeshes {
+  cup: MeshData; // closed, in the ear frame, positions in world units (H x heightUnit)
+  inner: MeshData; // the light interior patch on the dish, same frame
+}
+
+// side -1 / +1. The mirror image for the right ear is made by negating x, and the winding is fixed afterwards. The ring of vertices is rotated so
+// that one vertex sits exactly on the highest point of the outline once the ear is tilted, which keeps the ear top (and so the framing) exact.
+export function koalaEarMeshes(heightUnit: number, side: -1 | 1, tilt: number): KoalaEarMeshes {
+  const C = KOALA_EAR_CUP;
+  const H = heightUnit;
+  const S = C.segs;
+  const theta0 = Math.atan2(C.b * Math.cos(tilt), C.a * Math.sin(tilt)); // outline angle of the highest point of the tilted ear (in the inward frame)
+  const rho = (i: number): number => Math.sin((Math.PI / 2) * (i / C.rings));
+  const xy = (r: number, s: number): [number, number, number] => { // inward u, up v, and the u / a measure
+    const t = theta0 + (2 * Math.PI * s) / S;
+    return [C.a * r * Math.cos(t), C.b * r * Math.sin(t), r * Math.cos(t)];
+  };
+  const mx = side < 0 ? 1 : -1; // inward is +x for the left ear, -x for the right ear (matches the part rotations)
+  const positions: number[] = [];
+  const idx: number[] = [];
+  const push = (u: number, v: number, z: number): number => { positions.push(mx * u * H, v * H, z * H); return positions.length / 3 - 1; };
+  const front: number[][] = [];
+  const back: number[][] = [];
+  const fc = push(0, 0, earFront(0));
+  for (let i = 1; i <= C.rings; i++) {
+    const r = rho(i);
+    const row: number[] = [];
+    for (let s = 0; s < S; s++) { const [u, v] = xy(r, s); row.push(push(u, v, earFront(r))); }
+    front.push(row);
+  }
+  const bc = push(0, 0, earBack(0, 0));
+  for (let i = 1; i < C.rings; i++) {
+    const r = rho(i);
+    const row: number[] = [];
+    for (let s = 0; s < S; s++) { const [u, v, un] = xy(r, s); row.push(push(u, v, earBack(r, un * C.a))); }
+    back.push(row);
+  }
+  back.push(front[C.rings - 1]!); // the rim ring is shared
+  for (let s = 0; s < S; s++) idx.push(fc, front[0]![s]!, front[0]![(s + 1) % S]!);
+  for (let i = 0; i + 1 < C.rings; i++) for (let s = 0; s < S; s++) {
+    const [a, b, c, d] = [front[i]![s]!, front[i]![(s + 1) % S]!, front[i + 1]![s]!, front[i + 1]![(s + 1) % S]!];
+    idx.push(a, c, d, a, d, b);
+  }
+  for (let s = 0; s < S; s++) idx.push(bc, back[0]![(s + 1) % S]!, back[0]![s]!);
+  for (let i = 0; i + 1 < back.length; i++) for (let s = 0; s < S; s++) {
+    const [a, b, c, d] = [back[i]![s]!, back[i]![(s + 1) % S]!, back[i + 1]![s]!, back[i + 1]![(s + 1) % S]!];
+    idx.push(a, d, c, a, b, d);
+  }
+  const cup = finish(positions, idx);
+  // the light interior: rings on the dish, lifted along z (the dish faces forward), the lift fading toward its edge
+  const ip: number[] = [];
+  const ii: number[] = [];
+  const M = C.innerRings;
+  const lift = (f: number): number => C.innerLift + (C.innerEdgeLift - C.innerLift) * smoothstep(0, 1, f);
+  const ic = ((): number => { ip.push(0, 0, (earFront(0) + lift(0)) * H); return 0; })();
+  const irows: number[][] = [];
+  for (let j = 1; j <= M; j++) {
+    const f = j / M;
+    const r = C.innerR * f;
+    const row: number[] = [];
+    for (let s = 0; s < S; s++) { const [u, v] = xy(r, s); ip.push(mx * u * H, v * H, (earFront(r) + lift(f)) * H); row.push(ip.length / 3 - 1); }
+    irows.push(row);
+  }
+  for (let s = 0; s < S; s++) ii.push(ic, irows[0]![s]!, irows[0]![(s + 1) % S]!);
+  for (let j = 0; j + 1 < M; j++) for (let s = 0; s < S; s++) {
+    const [a, b, c, d] = [irows[j]![s]!, irows[j]![(s + 1) % S]!, irows[j + 1]![s]!, irows[j + 1]![(s + 1) % S]!];
+    ii.push(a, c, d, a, d, b);
+  }
+  const iindices = side < 0 ? ii : ii.map((_, i) => ii[i - (i % 3) + ((3 - (i % 3)) % 3)]!); // the mirror flips the winding
+  const ipos = ip.map(r4);
+  return { cup, inner: { positions: ipos, normals: meshNormals(ipos, iindices).map(r4), indices: iindices } };
+}
+
 export interface KoalaExtras {
   patch: MeshData;
   armLeft: MeshData;

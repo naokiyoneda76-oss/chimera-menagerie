@@ -2,7 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
-import { buildKoalaExtras, koalaArmControl, koalaLegControl, type MeshData } from './koala-extras.ts';
+import { buildKoalaExtras, koalaArmControl, koalaLegControl, koalaEarMeshes, type MeshData } from './koala-extras.ts';
 import { buildKoalaSweep, smoothstep as koalaSmoothstep, sweepFront, sweepTop, type SweepSpec } from './koala-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
@@ -1522,8 +1522,6 @@ export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the
 export const KOALA_EAR_TILT = 0.42; // rad, top leans outward
 export const KOALA_EAR_TURN = 0.6; // rad, face turns outward
 export const KOALA_EAR = { size: [0.44, 0.36, 0.2], x: 0.33, y: 0.38 - 0.5 * Math.hypot(0.44 * Math.sin(KOALA_EAR_TILT), 0.36 * Math.cos(KOALA_EAR_TILT)), z: -0.03 } as const; // y: the ear top (tilted ellipse reach) is 0.38 above the frame origin, as before
-export const KOALA_INNER_EAR = { size: [0.26, 0.22], dx: 0.045, dy: -0.03, lift: 0.005 } as const; // small exposed interior: a smaller copy of the ear's own thickness, lower and toward the head, so it fades into the ear surface (no full circle)
-export const KOALA_EAR_ROOT = { size: [0.2, 0.24, 0.16], x: 0.165, dy: -0.12 } as const; // broad root in the ear colour that carries the cup into the skull
 export const KOALA_BODY_TOP_PER_H = 0.565; // body top / H (it used to follow the ear top; the ears keep that top, so the value is unchanged)
 // Face (reference build 2). Heights are in H above the ground (the head frame origin is KOALA_SKULL_CENTRE_H). The nose is one vertically rounded
 // near-black form whose top sinks into the face and runs up to the brow (no separate bridge part). The mouth is one carved smile with a short
@@ -1591,26 +1589,19 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   };
   const prim = skin; // the lids are the skin they close over
 
-  // Ears: broad ellipsoid cups on the head sides, tilted and turned outward, each carried by a broad root in the ear colour that sinks into the skull.
-  // The interior is one soft inset: two nested ellipsoids in graded tints (outer a little lighter than the ear, core the lightest) that grade into each
-  // other instead of ringing, flush with the ear face and on the ear's rotation.
+  // Ears (round 4): each ear is one real cup mesh (koala-extras.ts: thick rounded shell, a shallow wide dish pressed into the face, a rounded rim around
+  // it, a skirt that runs the inner back on into the skull) tilted and turned outward, plus a thin light interior patch that lies on the dish itself.
+  // The cup keeps the round-3 outline (0.44H x 0.36H) and the same top, so the framing is unchanged; there is no separate root lump or disc.
   const E = KOALA_EAR;
-  const I = KOALA_INNER_EAR;
   const earColor = col(head.secondary);
-  for (const side of [-1, 1]) {
+  const innerColor = col(mixHex(head.secondary, lightPartTone(head.secondary), 0.5));
+  for (const side of [-1, 1] as const) {
     const nm = side < 0 ? 'left' : 'right';
-    const ry = r4(side * KOALA_EAR_TURN);
-    const rot = v3(0, ry, r4(-side * KOALA_EAR_TILT));
-    ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, earColor, rot);
-    ell(`ear-root-${nm}`, loc(side * KOALA_EAR_ROOT.x, E.y + KOALA_EAR_ROOT.dy, E.z - 0.01), KOALA_EAR_ROOT.size, earColor, v3(0, r4(ry * 0.5), r4(-side * KOALA_EAR_TILT * 0.6)));
-    // The interior: a smaller ellipsoid of the ear's own thickness, a little proud of the face, lower and toward the head (offset in the ear frame).
-    const ox = -side * I.dx;
-    const oy = I.dy;
-    const cz = Math.cos(-side * KOALA_EAR_TILT);
-    const sz = Math.sin(-side * KOALA_EAR_TILT);
-    const ex = ox * cz - oy * sz;
-    const ey = ox * sz + oy * cz;
-    ell(`ear-inner-${nm}`, loc(side * E.x + ex * Math.cos(ry), E.y + ey, E.z - ex * Math.sin(ry) + I.lift), [I.size[0], I.size[1], E.size[2] * 0.98], col(mixHex(head.secondary, lightPartTone(head.secondary), 0.5)), rot);
+    const rot = v3(0, r4(side * KOALA_EAR_TURN), r4(-side * KOALA_EAR_TILT));
+    const ear = koalaEarMeshes(Hk, side, KOALA_EAR_TILT);
+    const centre = loc(side * E.x, E.y, E.z);
+    add({ kind: 'mesh', name: `ear-${nm}`, position: centre, scale: v3(1, 1, 1), rotation: rot, color: earColor, params: {}, mesh: ear.cup, ...head3 });
+    add({ kind: 'mesh', name: `ear-inner-${nm}`, position: centre, scale: v3(1, 1, 1), rotation: rot, color: innerColor, params: {}, mesh: ear.inner, ...head3 });
   }
 
   // Nose: one vertically rounded near-black ellipsoid, narrow at the top, sunk into the face up to the brow. Centres follow the head
@@ -2228,7 +2219,22 @@ function partTop(p: ScenePart, pivotY: number): number {
   } else if (p.kind === 'sweep' && p.sweep !== undefined) {
     return sweepTop(p.sweep);
   } else if (p.kind === 'mesh' && p.mesh !== undefined) {
-    return Math.max(...p.mesh.positions.filter((_, i) => i % 3 === 1));
+    // A mesh part is in the scene frame (arms, legs, belly patch: position 0, no rotation) or, for the koala ears, in its own frame with a position and a
+    // rotation inside the head group: rotate each vertex by the part's XYZ Euler angles and add the position (and the head pivot for a head part).
+    const [rx, ry, rz] = p.rotation;
+    const base = p.position[1] + (p.group === 'head' ? pivotY : 0);
+    const pos = p.mesh.positions;
+    let top = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      let x = pos[i]!;
+      let y = pos[i + 1]!;
+      let z = pos[i + 2]!;
+      if (rz !== 0) [x, y] = [x * Math.cos(rz) - y * Math.sin(rz), x * Math.sin(rz) + y * Math.cos(rz)];
+      if (ry !== 0) [x, z] = [x * Math.cos(ry) + z * Math.sin(ry), -x * Math.sin(ry) + z * Math.cos(ry)];
+      if (rx !== 0) [y, z] = [y * Math.cos(rx) - z * Math.sin(rx), y * Math.sin(rx) + z * Math.cos(rx)];
+      top = Math.max(top, y + base);
+    }
+    return top;
   } else return -Infinity;
   return y + half;
 }
