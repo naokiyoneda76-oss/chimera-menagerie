@@ -1135,7 +1135,7 @@ test('Koala reference: no cone ears and no generic muzzle; broad ear cups tilted
     assert.equal(e.kind, 'sphere');
     assert.equal(e.group, 'head');
     const f = kfull(s, e);
-    near(f[0], 0.44, 0.002); near(f[1], 0.36, 0.002); near(f[2], 0.17, 0.002);
+    near(f[0], 0.44, 0.002); near(f[1], 0.36, 0.002); near(f[2], 0.2, 0.002);
     assert.ok(f[0] > f[1], 'broad, not a tall disk');
     near(e.position[0] / H, side * 0.33, 0.002);
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
@@ -1150,13 +1150,14 @@ test('Koala reference: no cone ears and no generic muzzle; broad ear cups tilted
   }
 });
 
-test('Koala reference 2: ear cups with broad roots, one soft interior of two graded tints (no torus rim, no ring of blobs)', () => {
+test('Koala reference 3: ear cups with broad roots and one small soft interior (a single tint, off-centre, not a full circle; no torus rim, no ring of blobs)', () => {
   const s = KOALA();
   const m = koala();
   const H = koalaH(s);
-  assert.equal(s.parts.filter((p) => p.name.startsWith('ear-fringe') || p.name.startsWith('ear-rim')).length, 0);
+  assert.equal(s.parts.filter((p) => p.name.startsWith('ear-fringe') || p.name.startsWith('ear-rim') || p.name.startsWith('ear-core')).length, 0);
   assert.ok(!s.parts.some((p) => p.kind === 'torus'));
-  for (const nm of ['left', 'right']) {
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
     const ear = part(s.parts, `ear-${nm}`);
     const root = part(s.parts, `ear-root-${nm}`);
     assert.equal(root.color, ear.color, 'the root is the ear colour');
@@ -1164,21 +1165,23 @@ test('Koala reference 2: ear cups with broad roots, one soft interior of two gra
     near(fr[0], KOALA_EAR_ROOT.size[0], 0.002);
     assert.ok(Math.abs(root.position[0]) < Math.abs(ear.position[0]), 'the root lies nearer the skull than the cup');
     assert.ok(fr[0] > 0.18, 'a broad root, not a stalk');
+    assert.ok(root.position[1] < ear.position[1], 'the root rises from the cheek: it sits below the ear centre');
     const inn = part(s.parts, `ear-inner-${nm}`);
-    const core = part(s.parts, `ear-core-${nm}`);
-    near(kfull(s, inn)[0], KOALA_INNER_EAR.size[0], 0.002);
-    assert.ok(kfull(s, core)[0] < kfull(s, inn)[0] && kfull(s, inn)[0] < kfull(s, ear)[0], 'nested inside the ear outline');
+    const fi = kfull(s, inn);
+    near(fi[0], KOALA_INNER_EAR.size[0], 0.002); near(fi[1], KOALA_INNER_EAR.size[1], 0.002);
+    const fe = kfull(s, ear);
+    assert.ok(fi[0] * fi[1] < 0.5 * fe[0] * fe[1], 'the exposed interior is small compared with the ear');
+    near(fi[2], fe[2] * 0.98, 0.002); // the ear's own thickness, so its edge fades into the ear surface instead of ringing
     assert.deepEqual(inn.rotation, ear.rotation);
-    assert.deepEqual(core.rotation, ear.rotation);
+    // off-centre, toward the head (inward) and lower, not concentric with the ear
+    const d = Math.hypot(inn.position[0] - ear.position[0], inn.position[1] - ear.position[1]);
+    assert.ok(d / H > 0.03, 'not concentric with the ear');
+    assert.ok(Math.abs(inn.position[0]) < Math.abs(ear.position[0]) + 0.02 * H, 'toward the head');
+    assert.ok(inn.position[1] < ear.position[1], 'lower than the ear centre');
     const l = (p: ScenePart): number => hsl(p.color)[2];
-    assert.ok(l(ear) < l(inn) && l(inn) < l(core), 'graded: ear, then a soft tint, then the lightest core');
-    assert.ok(l(core) <= hsl(lightPartTone(m.palettes.head.secondary))[2] + 1e-6, 'never lighter than the app light tone');
-    // the inset is flush with the ear face along the ear's own facing direction
-    const d = [0, 1, 2].map((i) => inn.position[i]! - ear.position[i]!);
-    const facing = [Math.sin(ear.rotation[1]), 0, Math.cos(ear.rotation[1])];
-    const along = (d[0]! * facing[0]! + d[2]! * facing[2]!) / H;
-    assert.ok(along > 0.06 && along < 0.09, `inset offset ${along}`);
+    assert.ok(l(ear) < l(inn) && l(inn) < hsl(lightPartTone(m.palettes.head.secondary))[2] + 1e-6, 'one soft tint between the ear and the app light tone');
   }
+  assert.equal(s.parts.filter((p) => p.name.startsWith('ear-inner')).length, 2, 'one interior per ear, not two nested tints');
 });
 
 test('Koala reference 2: one vertically rounded near-black nose that runs up to the brow (no bridge bump); one carved smile with a short philtrum and a small open slot', () => {
@@ -1293,7 +1296,7 @@ test('L60 koala: wilted keeps the same structure, colours go through the wilt ru
   assert.ok(w.parts.some((p) => p.name === 'lid-left') && w.parts.some((p) => p.name === 'lid-right'));
   assert.equal(part(w.parts, 'nose').color, wiltColor(part(f.parts, 'nose').color));
   assert.equal(part(w.parts, 'ear-inner-left').color, wiltColor(part(f.parts, 'ear-inner-left').color));
-  assert.equal(part(w.parts, 'ear-core-left').color, wiltColor(part(f.parts, 'ear-core-left').color));
+  assert.equal(part(w.parts, 'ear-inner-left').color, wiltColor(part(f.parts, 'ear-inner-left').color));
   assert.equal(w.framing.height, f.framing.height);
   assert.deepEqual(KOALA('stale' as HealthState), w);
 });

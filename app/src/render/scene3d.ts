@@ -1521,19 +1521,19 @@ export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the
 // outward (top away from the head) and turned about the vertical axis (face outward and forward), thick enough to read as fluffy from the side.
 export const KOALA_EAR_TILT = 0.42; // rad, top leans outward
 export const KOALA_EAR_TURN = 0.6; // rad, face turns outward
-export const KOALA_EAR = { size: [0.44, 0.36, 0.17], x: 0.33, y: 0.38 - 0.5 * Math.hypot(0.44 * Math.sin(KOALA_EAR_TILT), 0.36 * Math.cos(KOALA_EAR_TILT)), z: -0.03 } as const; // y: the ear top (tilted ellipse reach) is 0.38 above the frame origin, as before
-export const KOALA_INNER_EAR = { size: [0.3, 0.25, 0.03] } as const; // soft inset in the lightest head tint, flush with the ear face
-export const KOALA_EAR_ROOT = { size: [0.2, 0.24, 0.2], x: 0.18, dy: -0.1 } as const; // broad root in the ear colour that carries the cup into the skull
+export const KOALA_EAR = { size: [0.44, 0.36, 0.2], x: 0.33, y: 0.38 - 0.5 * Math.hypot(0.44 * Math.sin(KOALA_EAR_TILT), 0.36 * Math.cos(KOALA_EAR_TILT)), z: -0.03 } as const; // y: the ear top (tilted ellipse reach) is 0.38 above the frame origin, as before
+export const KOALA_INNER_EAR = { size: [0.26, 0.22], dx: 0.045, dy: -0.03, lift: 0.005 } as const; // small exposed interior: a smaller copy of the ear's own thickness, lower and toward the head, so it fades into the ear surface (no full circle)
+export const KOALA_EAR_ROOT = { size: [0.2, 0.24, 0.16], x: 0.165, dy: -0.12 } as const; // broad root in the ear colour that carries the cup into the skull
 export const KOALA_BODY_TOP_PER_H = 0.565; // body top / H (it used to follow the ear top; the ears keep that top, so the value is unchanged)
 // Face (reference build 2). Heights are in H above the ground (the head frame origin is KOALA_SKULL_CENTRE_H). The nose is one vertically rounded
 // near-black form whose top sinks into the face and runs up to the brow (no separate bridge part). The mouth is one carved smile with a short
 // philtrum and a small open slot. The eyes are large and recessed in a socket in a socket; the ball keeps its blink scaling.
 const KOALA_SKULL_CENTRE_H = KOALA_BODY_TOP_PER_H + 0.055; // the head frame origin (the former skull centre) in H above the ground, 0.62H
 export const KOALA_NOSE = { size: [0.17, 0.21, 0.11], y: 0.665 - KOALA_SKULL_CENTRE_H, front: 0.055 } as const; // front: how far the nose front stands out of the head surface (H)
-export const KOALA_SMILE = { y: 0.55 - KOALA_SKULL_CENTRE_H, halfWidth: 0.06, lift: 0.022, radius: 0.0085 } as const;
-export const KOALA_MOUTH_SLOT = { size: [0.05, 0.02, 0.03], y: 0.543 - KOALA_SKULL_CENTRE_H, front: 0.008 } as const; // the slightly open centre of the smile
-export const KOALA_SOCKET = { size: [0.128, 0.118, 0.06], dz: -0.03 } as const; // darker skin ring that recesses each eye
-export const KOALA_EYE = { x: 0.135, dy: 0.735 - 0.665, ball: [0.1, 0.092, 0.05], iris: [0.08, 0.078, 0.02], pupil: [0.05, 0.05, 0.014], highlight: 0.016 } as const; // dy: above the nose centre (eyes at 0.735H)
+export const KOALA_SMILE = { y: 0.55 - KOALA_SKULL_CENTRE_H, halfWidth: 0.045, lift: 0.018, radius: 0.0075 } as const;
+export const KOALA_MOUTH_SLOT = { size: [0.036, 0.016, 0.03], y: 0.544 - KOALA_SKULL_CENTRE_H, front: 0.008 } as const; // the slightly open centre of the smile
+export const KOALA_SOCKET = { size: [0.118, 0.108, 0.06], dz: -0.034 } as const; // darker skin ring that recesses each eye
+export const KOALA_EYE = { x: 0.135, dy: 0.735 - 0.665, ball: [0.098, 0.09, 0.05], iris: [0.08, 0.078, 0.02], pupil: [0.05, 0.05, 0.014], highlight: 0.016 } as const; // dy: above the nose centre (eyes at 0.735H)
 // Near-black nose: the head hue at lightness 0.07 and saturation at most 0.25, so it stays dark against any head and ear colour.
 export function koalaNoseShade(primary: string, lightness = 0.07): string {
   const [h, s] = rgbToHsl(primary);
@@ -1604,8 +1604,14 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
     const along = (dz: number): Vec3 => loc(side * E.x + dz * Math.sin(ry), E.y, E.z + dz * Math.cos(ry)); // the ear centre moved along its facing direction
     ell(`ear-${nm}`, loc(side * E.x, E.y, E.z), E.size, earColor, rot);
     ell(`ear-root-${nm}`, loc(side * KOALA_EAR_ROOT.x, E.y + KOALA_EAR_ROOT.dy, E.z - 0.01), KOALA_EAR_ROOT.size, earColor, v3(0, r4(ry * 0.5), r4(-side * KOALA_EAR_TILT * 0.6)));
-    ell(`ear-inner-${nm}`, along(E.size[2] / 2 + 0.003 - I.size[2] / 2), I.size, col(mixHex(head.secondary, lightPartTone(head.secondary), 0.4)), rot);
-    ell(`ear-core-${nm}`, along(E.size[2] / 2 + 0.007 - I.size[2] / 2), [I.size[0] * 0.66, I.size[1] * 0.66, I.size[2]], col(mixHex(head.secondary, lightPartTone(head.secondary), 0.85)), rot);
+    // The interior: a smaller ellipsoid of the ear's own thickness, a little proud of the face, lower and toward the head (offset in the ear frame).
+    const ox = -side * I.dx;
+    const oy = I.dy;
+    const cz = Math.cos(-side * KOALA_EAR_TILT);
+    const sz = Math.sin(-side * KOALA_EAR_TILT);
+    const ex = ox * cz - oy * sz;
+    const ey = ox * sz + oy * cz;
+    ell(`ear-inner-${nm}`, loc(side * E.x + ex * Math.cos(ry), E.y + ey, E.z - ex * Math.sin(ry) + I.lift), [I.size[0], I.size[1], E.size[2] * 0.98], col(mixHex(head.secondary, lightPartTone(head.secondary), 0.5)), rot);
   }
 
   // Nose: one vertically rounded near-black ellipsoid, narrow at the top, sunk into the face up to the brow. Centres follow the head
@@ -1630,7 +1636,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   };
   const crease = (name: string, pts: [number, number][], radius: number): void => {
     add({
-      kind: 'tube', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(koalaNoseShade(head.primary, 0.12)),
+      kind: 'tube', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(koalaNoseShade(head.primary, 0.16)),
       points: pts.map(([x, y]) => onBent(loc(x, y, surfaceAt(y, x) + 0.004))), params: { radius: r4(radius * Hk) }, ...head3,
     });
   };
@@ -1652,7 +1658,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   const eyeY = N.y + Ey.dy;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
   const zs = sweepFront(sweep, Ey.x * Hk, k.pivot[1] + cy + eyeY * Hk) / Hk; // on the unified surface at the eye's height (rest pose; the crown turns rigidly with the head)
-  const socketColor = col(mixHex(body.primary, headShade(body.primary), 0.4));
+  const socketColor = col(mixHex(body.primary, headShade(body.primary), 0.25));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, eyeY + dy * wy, zs + dz);
@@ -1663,7 +1669,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
       });
     };
     layer(`socket-${nm}`, KOALA_SOCKET.size, KOALA_SOCKET.dz, socketColor, 1);
-    layer(`eye-${nm}`, Ey.ball, -0.012, col(EYE_BALL_COLOR));
+    layer(`eye-${nm}`, Ey.ball, -0.016, col(EYE_BALL_COLOR));
     layer(`eye-iris-${nm}`, Ey.iris, 0.008, col(headShade(head.secondary)));
     layer(`eye-pupil-${nm}`, Ey.pupil, 0.015, col(EYE_COLOR));
     if (wilted) {
@@ -1674,7 +1680,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
       const lidDz = -lidSink(lidHy, lidTz);
       const sol = lidSolve(close, (Ey.ball[1] / 2) * Hk * WILT_EYE_SCALE_Y, (Ey.ball[2] / 2) * Hk, lidHy, lidTz, lidDz);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + sol.lift, (zs - 0.012) * Hk + lidDz),
+        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + sol.lift, (zs - 0.016) * Hk + lidDz),
         scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, 0, 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });

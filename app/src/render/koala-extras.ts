@@ -17,9 +17,10 @@ export interface MeshData {
 // Arm control points of the +x side: x, y, z, radius. The -x arm mirrors x. In #84 each arm is a field tube joined to the body
 // (same grey as the body), sampled with 20 segments.
 export const KOALA_REF_ARM_84: readonly (readonly [number, number, number, number])[] = [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]];
-// Reference build: four points. A thick root recessed in the chest, an upper arm that leaves the flank at the shoulder, then a forearm that turns
-// forward and in toward the belly and ends in a small paw that lies on the patch. The radius only falls along the arm (0.33 to 0.17).
-export const KOALA_REF_ARM: readonly (readonly [number, number, number, number])[] = [[0.55, 1.5, 0.1, 0.33], [0.84, 1.36, 0.48, 0.26], [0.74, 1.14, 0.84, 0.2], [0.52, 1.0, 0.98, 0.17]];
+// Reference build, round 3: five points, so the thickness runs as one continuous taper from the chest root through the shoulder and elbow to the paw
+// (0.34, 0.31, 0.26, 0.21, 0.17; it only falls). The root is recessed in the chest, the upper arm leaves the flank at the shoulder, and the forearm turns
+// forward and in toward the belly and ends in a small paw that lies on the patch. The overall length is about the same as round 2.
+export const KOALA_REF_ARM: readonly (readonly [number, number, number, number])[] = [[0.55, 1.5, 0.1, 0.34], [0.76, 1.42, 0.3, 0.31], [0.8, 1.26, 0.6, 0.26], [0.68, 1.1, 0.86, 0.21], [0.5, 1.0, 0.98, 0.17]];
 export const KOALA_REF_ARM_SAMPLES = 20;
 // The cream patch of #84's colorize(): on the front (z >= 0.1), inside the ellipse hypot(x / 0.77, (y - 0.95) / 0.57) < 1, and not within
 // 1.1 to 1.3 arm radii of an arm point (smoothstep feather, so 1.2 is its middle).
