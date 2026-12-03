@@ -5,7 +5,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, ravenLegColor, RAVEN_FRAMING_REACH, horizontalReach, CORVUS_BODY_WIDTH_PER_H, CORVUS_EYE, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
-import { RAVEN_BILL_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_LIFT, RAVEN_RUFF, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, ruffEdge, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
+import { RAVEN_BILL_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_HOOD, RAVEN_LIFT, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, hoodBase, hoodEdge, hoodOffset, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -900,8 +900,8 @@ const RAVEN = (h: HealthState = 'fresh', over: Partial<CreatureModel> = {}) => b
 // H = raven scale: the shared body width is CORVUS_BODY_WIDTH_PER_H of it. The body part carries the torso half extents as its scale.
 const rvH = (s: ReturnType<typeof buildScene>): number => (2 * part(s.parts, 'body').scale[0]) / CORVUS_BODY_WIDTH_PER_H;
 const rvFull = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 => [2 * p.params.radius * p.scale[0] / rvH(s), 2 * p.params.radius * p.scale[1] / rvH(s), 2 * p.params.radius * p.scale[2] / rvH(s)];
-const RAVEN_HEAD_MESHES = ['head', 'raven-cheek', 'beak-upper', 'beak-lower'];
-const RAVEN_BODY_MESHES = ['body', 'raven-ruff', 'folded-wing-left', 'folded-wing-right', 'wing-covert-left', 'wing-covert-right', 'wing-primary-left', 'wing-primary-right', 'tail-plate-0', 'tail-plate-1', 'tail-plate-2', 'tail-plate-3', 'tail-plate-4', 'leg-0', 'leg-1', 'thigh-0', 'thigh-1', 'foot-0', 'foot-1'];
+const RAVEN_HEAD_MESHES = ['head', 'beak-upper', 'beak-lower'];
+const RAVEN_BODY_MESHES = ['body', 'folded-wing-left', 'folded-wing-right', 'wing-covert-left', 'wing-covert-right', 'wing-primary-left', 'wing-primary-right', 'tail-plate-0', 'tail-plate-1', 'tail-plate-2', 'tail-plate-3', 'tail-plate-4', 'leg-0', 'leg-1', 'thigh-0', 'thigh-1', 'foot-0', 'foot-1'];
 // World vertices of a mesh part: scale, XYZ Euler rotation (x and z used), position; head-group meshes relative to the neck pivot (fresh: untilted group).
 const rvWorld = (s: ReturnType<typeof buildScene>, name: string): Vec3[] => {
   const p = part(s.parts, name);
@@ -955,8 +955,6 @@ test('raven: the body is exactly the weather colour (body.primary), fresh and wi
   for (const p of RAVEN().parts.filter((q) => q.kind === 'mesh')) assert.ok(allowed.has(p.color), `${p.name} ${p.color}`);
   assert.equal(part(RAVEN().parts, 'folded-wing-left').color, m.palettes.head.secondary, 'L69: wings keep the head secondary');
   assert.equal(part(RAVEN().parts, 'head').color, m.palettes.head.primary);
-  assert.equal(part(RAVEN().parts, 'raven-ruff').color, m.palettes.head.primary);
-  assert.equal(part(RAVEN().parts, 'raven-cheek').color, m.palettes.head.primary, 'the cheek and the ruff are the head colour: no colour seam where they overlap');
   assert.ok(!RAVEN().parts.some((p) => p.name.includes('fringe') || p.name.includes('sheen') || p.name === 'raven-bib'), 'no painted band, fringe or sticker stripe');
   // a different weather colour reaches the body and only the body
   const other = { ...m, palettes: { ...m.palettes, body: { primary: '#d0904a', secondary: '#c08040', accent: '#e0a060' } } };
@@ -978,7 +976,7 @@ test('raven: every silhouette part is a raven-local mesh with valid indices and 
   }
   const verts = [...RAVEN_HEAD_MESHES, ...RAVEN_BODY_MESHES].reduce((a, n) => a + part(s.parts, n).mesh!.positions.length / 3, 0);
   assert.ok(verts < 14000, `vertex budget ${verts}`);
-  for (const gone of ['raven-neck', 'neck-base', 'beak-gape', 'raven-tail', 'raven-bib', 'raven-bib-fringe', 'wing-sheen-left', 'eye-iris-left', 'raven-mantle-0', 'raven-mantle-1', 'bill-base']) assert.ok(!s.parts.some((p) => p.name === gone), gone);
+  for (const gone of ['raven-neck', 'neck-base', 'beak-gape', 'raven-tail', 'raven-bib', 'raven-bib-fringe', 'wing-sheen-left', 'eye-iris-left', 'raven-mantle-0', 'raven-mantle-1', 'bill-base', 'raven-ruff', 'raven-cheek']) assert.ok(!s.parts.some((p) => p.name === gone), gone);
   assert.ok(!s.parts.some((p) => p.name.startsWith('hackle-') || p.kind === 'cone' || p.kind === 'cylinder'), 'no pasted throat dabs, no generic limbs, sails or wing cones');
   assert.deepEqual(RAVEN().parts, s.parts);
   assert.deepEqual(JSON.parse(JSON.stringify(s)), s, 'round-trips as JSON');
@@ -1000,8 +998,9 @@ test('raven R2 torso: an upright egg, its axis within 20 degrees of vertical, ta
     assert.ok(meshVolume(b.mesh!) > 0);
     near(bb.min[1], RAVEN_LIFT * H, 0.004 * H, 'the belly rests RAVEN_LIFT above the ground');
     // the head sits over the body: the neck pivot is inside the torso's front-to-back range, the head centre over the front half
-    const head = rvBounds(s, 'head');
-    const headZ = (head.min[2] + head.max[2]) / 2;
+    // the head itself (its widest ring; the head mesh also carries the hood over the shoulders) is over the front half of the body
+    const widest = ravenHeadStations().reduce((a, q) => (q.ra > a.ra ? q : a));
+    const headZ = s.headGroup.pivot[2] + widest.c[2] * H;
     assert.ok(headZ > (bb.min[2] + bb.max[2]) / 2 && headZ < bb.max[2], 'the head is over the front of the body');
     assert.ok(s.headGroup.pivot[1] > bb.max[1] - 0.15 * tall, 'the neck base is on the shoulders');
   }
@@ -1118,55 +1117,91 @@ test('raven R3 wings: three broad layers flush on the torso; the top layer carri
   }
 });
 
-test('raven R3 ruff and cheek: one soft feather surface from the cheeks over the shoulders onto the upper chest, no ledge, no gap when the head moves', () => {
-  const R = RAVEN_RUFF;
-  // the edge: sunk at zero thickness, rising smoothly; lowest on the back, highest at the breast, gently scalloped
-  assert.ok(R.sink > 0 && R.t < 0.025, 'thin, and its edge starts inside the torso');
-  assert.ok(ruffEdge(Math.PI / 2) > 0.74 && ruffEdge((3 * Math.PI) / 2) < 0.4, 'upper chest in front, the back covered');
-  const edges = Array.from({ length: 360 }, (_, d) => ruffEdge((d * Math.PI) / 180));
-  assert.ok(Math.max(...edges.map((e, i) => Math.abs(e - edges[(i + 1) % 360]!))) < 0.006, 'a smooth edge line, no steps');
+test('raven R4 hood: head, neck and shoulder feathers are one mesh; its only edge lies on the breast as a few short rounded feather tips, no closed collar line', () => {
+  const R = RAVEN_HOOD;
+  const s = RAVEN();
+  const H = rvH(s);
+  // one mesh: the head part is a single connected closed shell, and there are no cheek, ruff or mantle parts
+  const hm = part(s.parts, 'head').mesh!;
+  const parent = Array.from({ length: hm.positions.length / 3 }, (_, k) => k);
+  const find = (k: number): number => (parent[k] === k ? k : (parent[k] = find(parent[k]!)));
+  for (let t = 0; t < hm.indices.length; t += 3) { parent[find(hm.indices[t]!)] = find(hm.indices[t + 1]!); parent[find(hm.indices[t + 1]!)] = find(hm.indices[t + 2]!); }
+  assert.equal(new Set(parent.map((_, k) => find(k))).size, 1, 'one connected surface from the crown to the edge');
+  assert.ok(meshVolume(hm) > 0);
+  assert.ok(!s.parts.some((p) => ['raven-ruff', 'raven-cheek', 'raven-mantle-0', 'raven-mantle-1'].includes(p.name)), 'no overlapping collar pieces');
+  // the edge: a few short rounded tips on the breast, a smooth base line elsewhere; lowest on the back, highest at the breast
+  assert.ok(R.tips >= 3 && R.tips <= 7, 'a few tips');
+  const deg = Array.from({ length: 3600 }, (_, i) => (i / 10) * (Math.PI / 180));
+  const depth = deg.map((phi) => hoodBase(phi) - hoodEdge(phi));
+  assert.ok(Math.max(...depth) <= R.tipDepth + 1e-9 && Math.max(...depth) > 0.04, 'short tips');
+  let tips = 0;
+  for (let i = 1; i < depth.length; i++) if (depth[i - 1]! <= 1e-9 && depth[i]! > 1e-9) tips++;
+  assert.ok(tips >= 1, 'the tip row starts somewhere');
+  const breast = deg.filter((phi) => Math.abs(phi - Math.PI / 2) < ((R.tipSpan / 2) * Math.PI) / 180);
+  const tipDepthAt = (phi: number): number => hoodBase(phi) - hoodEdge(phi); // how far below the smooth base line the edge hangs
+  const peaks = breast.filter((phi, i) => i > 0 && i < breast.length - 1 && tipDepthAt(phi) > tipDepthAt(breast[i - 1]!) && tipDepthAt(phi) >= tipDepthAt(breast[i + 1]!));
+  assert.equal(peaks.length, R.tips, `${R.tips} rounded tips on the breast`);
+  assert.ok(hoodBase(Math.PI / 2) > 0.74 && hoodBase((3 * Math.PI) / 2) < 0.3, 'upper chest in front, the back covered down to the tail');
+  // no ridges: above the tips the thickness follows the smooth base line, so two columns at the same base distance get the same offset
+  for (const ds of [0.12, 0.18, 0.25]) {
+    const offs = deg.filter((_, i) => i % 50 === 0).map((phi) => hoodOffset(hoodBase(phi) + ds, phi));
+    assert.ok(Math.max(...offs) - Math.min(...offs) < 0.0015, `the same thickness all round at ${ds} above the base line`);
+  }
+  // a soft edge: from sunk to t0 within edgeRise, then a slow rise to t, no step anywhere
+  assert.ok(R.t < 0.02 && R.t0 < R.t && R.sink > 0.02, 'thin, its edge starts well inside the torso');
+  for (const phi of [0, Math.PI / 2, Math.PI, 4.7]) {
+    let prev = hoodOffset(hoodEdge(phi), phi);
+    for (let k = 1; k <= 200; k++) {
+      const off = hoodOffset(hoodEdge(phi) + (k / 200) * 0.4, phi);
+      assert.ok(off >= prev - 1e-12 && off - prev < 0.004, 'the offset only rises, and gently');
+      prev = off;
+    }
+  }
+  // the hood lies on the torso from its edge up to the shoulders, for every posture, health and lean, and its edge stays crossing the torso surface
+  // (so no gap opens) at rest and on a tap lift (6 degrees fresh, 2 wilted)
   for (const over of RAVEN_VARIANTS) {
     for (const h of ['fresh', 'stale'] as HealthState[]) {
-      const s = RAVEN(h, over);
-      const rb = rvBody(s, h !== 'fresh');
-      const H = rb.Hc;
-      // the ruff lies on the torso: between sunk and its full thickness
-      const ruff = rvWorld(s, 'raven-ruff');
-      for (let i = 0; i < ruff.length; i += 5) {
-        const g = torsoGap(rb, ruff[i]!) / H;
-        assert.ok(g < R.t + 0.006 && g > -R.sink - 0.012, `ruff ${JSON.stringify(over)} ${h}: ${g}`);
-      }
-      // the cheek (a head part) starts under the ruff, and its lower edge (its first ring) stays under the ruff at rest, drooped, and on a tap
-      // lift (6 degrees fresh, 2 wilted), so the head can move without opening a gap or showing an edge
-      const cheek = part(s.parts, 'raven-cheek');
+      const sc = RAVEN(h, over);
+      const rb = rvBody(sc, h !== 'fresh');
+      const Hs = rb.Hc;
+      const m = part(sc.parts, 'head').mesh!;
+      const pv = sc.headGroup.pivot;
       const lift = (h === 'fresh' ? 6 : 2) * (Math.PI / 180);
-      for (const ang of [s.headGroup.tilt, s.headGroup.tilt - lift]) {
+      for (const ang of [sc.headGroup.tilt, sc.headGroup.tilt - lift]) {
         const [c, sn] = [Math.cos(ang), Math.sin(ang)];
-        const pv = s.headGroup.pivot;
+        let edgeWorst = -Infinity;
         for (let j = 0; j < R.radial; j++) {
-          const [x, y, z] = [cheek.mesh!.positions[3 * j]!, cheek.mesh!.positions[3 * j + 1]!, cheek.mesh!.positions[3 * j + 2]!];
-          const w: Vec3 = [x + pv[0], y * c - z * sn + pv[1], y * sn + z * c + pv[2]];
-          const g = torsoGap(rb, w) / H;
-          assert.ok(g < R.t - 0.001, `the cheek's lower edge comes out of the ruff: ${g} H vs ${R.t} (${JSON.stringify(over)} ${h} ${ang.toFixed(3)})`);
+          const [x, y, z] = [m.positions[3 * j]!, m.positions[3 * j + 1]!, m.positions[3 * j + 2]!];
+          const g = torsoGap(rb, [x + pv[0], y * c - z * sn + pv[1], y * sn + z * c + pv[2]]) / Hs;
+          edgeWorst = Math.max(edgeWorst, g);
         }
+        assert.ok(edgeWorst < -0.001, `the hood edge stays inside the torso (${JSON.stringify(over)} ${h} ${ang.toFixed(3)}): ${edgeWorst} H`);
+      }
+      // at rest, the torso part of the hood (rings 0..rings[0]) is within the designed offsets of the surface
+      const ang = sc.headGroup.tilt;
+      const [c, sn] = [Math.cos(ang), Math.sin(ang)];
+      for (let i = 0; i < (R.rings[0] + 1) * R.radial; i += 7) {
+        const [x, y, z] = [m.positions[3 * i]!, m.positions[3 * i + 1]!, m.positions[3 * i + 2]!];
+        const g = torsoGap(rb, [x + pv[0], y * c - z * sn + pv[1], y * sn + z * c + pv[2]]) / Hs;
+        assert.ok(g < R.t + 0.004 && g > -R.sink - 0.006, `hood on the torso ${JSON.stringify(over)} ${h}: ${g}`);
       }
     }
   }
-  // the cheek ends inside the head (on the widest ring pulled in), so the head surface takes over above it
-  const st = ravenHeadStations();
-  const widest = Math.max(...st.map((q) => q.ra));
-  assert.ok(R.headInset < 0.95 && R.headInset * widest < widest - 0.008, 'inside the head');
-  // the cheek is wider than the head's own neck: the silhouette runs from the shoulder to the cheek without a waist
-  const s = RAVEN();
-  const cb = meshBounds(part(s.parts, 'raven-cheek').mesh!);
-  const neckHalf = Math.min(...st.filter((q) => q.c[1] > 0 && q.c[1] < 0.12).map((q) => q.ra));
-  assert.ok(cb.max[0] / rvH(s) > 1.3 * neckHalf, 'no narrow neck stalk');
-  // the weather colour stays visible as the broad lower breast and flanks: the ruff stays on the upper part of the torso in front and on the sides
+  // the weather colour stays visible as the broad lower breast and flanks: in front the hood stays on the upper part of the torso
   const body = rvBounds(s, 'body');
   const tall = body.max[1] - body.min[1];
   const front = body.max[2];
-  const depth = body.max[2] - body.min[2];
-  for (const q of rvWorld(s, 'raven-ruff')) if (q[2] > front - 0.3 * depth) assert.ok(q[1] > body.min[1] + 0.55 * tall, 'the ruff stays on the upper chest in front');
+  const dep = body.max[2] - body.min[2];
+  const rb0 = rvBody(s);
+  for (const q of rvWorld(s, 'head')) {
+    if (q[2] < front - 0.3 * dep || torsoGap(rb0, q) <= 0) continue; // only the visible part of the hood counts (its edge is sunk in the torso)
+    assert.ok(q[1] > body.min[1] + 0.55 * tall, `the hood stays on the upper chest in front: ${(q[1] - body.min[1]) / tall}`);
+  }
+  // the silhouette from the cheek to the shoulder has no waist narrower than 0.6 of the head width
+  const ring = (k: number): number => { let r = 0; for (let j = 0; j < R.radial; j++) r = Math.max(r, Math.abs(hm.positions[3 * (k * R.radial + j)]!)); return r / H; };
+  let waist = Infinity;
+  for (let k = R.rings[0]; k <= R.rings[0] + R.rings[1]; k++) waist = Math.min(waist, ring(k));
+  assert.ok(2 * waist > 0.6 * RAVEN_HEAD_WIDTH, `no narrow neck stalk: ${2 * waist} H`);
 });
 
 test('raven R2 tail: five short plates recessed behind the lower body, reaching no more than about a quarter of the torso depth past the rump', () => {

@@ -2,7 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
-import { RAVEN_BODY_DEPTH_RATIO, RAVEN_BODY_HEIGHT_RATIO, RAVEN_LIFT, RAVEN_PITCH, ravenCentreY, ravenHead, ravenHeadSurface, ravenCheek, ravenLeg, ravenPivot, ravenRuff, ravenTail, ravenTorsoUnit, ravenWing, type MeshData, type RavenBody } from './raven-form.ts';
+import { RAVEN_BODY_DEPTH_RATIO, RAVEN_BODY_HEIGHT_RATIO, RAVEN_LIFT, RAVEN_PITCH, ravenCentreY, ravenHead, ravenHeadSurface, ravenHood, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, type MeshData, type RavenBody } from './raven-form.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1740,7 +1740,7 @@ export const CORVUS_EYE = {
   sink: 0.013, pupilDz: 0.013, highlightDz: 0.022, brow: { w: 0.11, h: 0.036, t: 0.02, up: 0.04, dz: 0.002, tilt: 0.12 },
 } as const; // y: head-frame height of the eye centre; q: angle from the width axis toward the front; diameters in H; dz = offset along the surface normal
 // Colours: only the model's palettes. The body is exactly body.primary (the weather colour). The wings and the inner tail plates are the head
-// secondary (L69), the primaries and the outer plates its darker shade, the ruff and the cheek are the head primary. Nothing is mixed with the weather colour.
+// secondary (L69), the primaries and the outer plates its darker shade, the hood (head, neck and shoulder feathers) is the head primary. Nothing is mixed with the weather colour.
 export const RAVEN_LEG_HEAD_MIX = 0.25; // share of head.primary in the leg and toe colour (on the darkest beak shade)
 export function ravenBeakShade(primary: string): string {
   return bearNoseShade(primary); // the darkest shade of the head primary (lightness x0.3, capped at 0.14)
@@ -1758,8 +1758,8 @@ function buildRavenHead(add: AddPart, col: (hex: string) => string, head: Creatu
   const beakColor = col(ravenBeakShade(head.primary));
   // One rounded swept head on a short neck; a broad hooked bill set into the face; a short lower mandible under it.
   const h = ravenHead(Hc);
-  mesh('head', h.head, prim);
-  mesh('raven-cheek', ravenCheek(rb, headTilt), prim); // from the shoulders into the head: moves with the head, so droop and tap never open a seam
+  // One mesh from the crown through the neck onto the shoulders and the upper chest (R4): no cheek or collar seam.
+  mesh('head', ravenHood(rb, headTilt), prim);
   mesh('beak-upper', h.upper, beakColor);
   mesh('beak-lower', h.lower, beakColor);
 
@@ -1819,7 +1819,6 @@ function buildRavenBody(add: AddPart, col: (hex: string) => string, head: Creatu
     add({ kind: 'mesh', name, position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color, params: {}, mesh: m });
   const wing = col(head.secondary); // L69: the wings keep the head secondary
   const wingDark = col(headShade(head.secondary));
-  mesh('raven-ruff', ravenRuff(rb), col(head.primary));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const w = ravenWing(rb, side);

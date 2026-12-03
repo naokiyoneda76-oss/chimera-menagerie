@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_PITCH, RAVEN_RUFF, RAVEN_TOES, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, bodyRot, bodyUnrot, catmull,
-  meshBounds, meshVolume, ravenCentreY, ravenCheek, ravenHead, ravenHeadStations, ravenHeadSurface, ravenLeg, ravenPivot, ravenRuff, ruffEdge, ravenTail, ravenTorsoUnit, ravenWing, torsoGap,
+  RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HOOD, RAVEN_PITCH, RAVEN_TOES, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, bodyRot, bodyUnrot, catmull,
+  hoodBase, hoodEdge, meshBounds, meshVolume, ravenCentreY, ravenHead, ravenHeadStations, ravenHeadSurface, ravenHood, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, torsoGap,
   torsoSurface, torsoUnit, type MeshData, type RavenBody,
 } from './raven-form.ts';
 
@@ -15,8 +15,8 @@ const all = (b: RavenBody): Record<string, MeshData> => {
   const w = ravenWing(b, 1);
   const l = ravenLeg(b, -1);
   const out: Record<string, MeshData> = {
-    torso: ravenTorsoUnit(), head: h.head, upper: h.upper, lower: h.lower, covert: w.coverts, secondary: w.secondaries, primary: w.primaries,
-    ruff: ravenRuff(b), cheek: ravenCheek(b), leg: l.leg, thigh: l.thigh, foot: l.foot,
+    torso: ravenTorsoUnit(), hood: ravenHood(b), hoodWilted: ravenHood(b, 0.14), upper: h.upper, lower: h.lower, covert: w.coverts, secondary: w.secondaries, primary: w.primaries,
+    leg: l.leg, thigh: l.thigh, foot: l.foot,
   };
   ravenTail(b).forEach((m, i) => { out[`plate${i}`] = m; });
   return out;
@@ -103,9 +103,11 @@ test('raven-form pivot: on the shoulders, inside the top of the torso, and it fo
   assert.ok(Math.abs(up[1] - p[1] - 1) < 1e-9);
 });
 
-test('raven-form ruff and wings: the ruff edge is lowest on the back and highest at the breast; three wing layers on the flank, each lower than the last', () => {
-  assert.ok(ruffEdge(Math.PI / 2) > ruffEdge(0) && ruffEdge(0) > ruffEdge((3 * Math.PI) / 2));
-  assert.ok(RAVEN_RUFF.sCheek < RAVEN_RUFF.sTop, 'the cheek starts under the ruff');
+test('raven-form hood and wings: the hood edge is lowest on the back and highest at the breast, tips only on the breast; three wing layers on the flank', () => {
+  assert.ok(hoodBase(Math.PI / 2) > hoodBase(0) && hoodBase(0) > hoodBase((3 * Math.PI) / 2));
+  for (const phi of [0, Math.PI, (3 * Math.PI) / 2]) assert.equal(hoodEdge(phi), hoodBase(phi), 'no tips on the flanks and the back');
+  assert.ok(hoodEdge(Math.PI / 2) <= hoodBase(Math.PI / 2));
+  assert.ok(RAVEN_HOOD.blendFrom < RAVEN_HOOD.sEnd && RAVEN_HOOD.sEnd < 0.97, 'the torso rings stop clear of the pole');
   const tiers = [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, RAVEN_WING_PRIMARIES];
   for (const tier of tiers) {
     assert.ok(tier.every((r, i) => i === 0 || r[0]! < tier[i - 1]![0]!), 'runs down from below the shoulder');

@@ -7,8 +7,8 @@
 //    contract (scale = half extents, centre, rotation), so breathing, wilt scale, the contact shadow and the framing keep working. The belly is under
 //    the neck, the breast is rounded, the weather colour shows as the broad lower breast and flanks.
 //  - head: a full rounded head on a short thick neck, one swept loft; a broad hooked bill with the tip turned down, a short lower mandible.
-//  - ruff (R3): one continuous soft feather surface from the cheeks over the shoulders onto the upper chest; it starts at zero thickness sunk in
-//    the torso (a scalloped edge, no band) and ends inside the head, so head, neck and chest read as one form.
+//  - hood (R4): the head, the neck and the feathers over the shoulders and the upper chest are ONE mesh, so there is no seam between the cheek and
+//    the neck or between the neck and the chest; its only edge lies on the breast as a few short rounded feather tips.
 //  - wings: three broad layers, built as shells ON the torso surface; the top layer carries the shoulder volume and every layer thins downward.
 //  - tail: five short plates recessed behind the lower body, hanging steeply.
 //  - legs: short, thick, with rounded solid toes lying on the ground.
@@ -258,7 +258,6 @@ export const RAVEN_HEAD_KNOTS: readonly (readonly number[])[] = [
   [0, 0.352, 0.032, 0.03, 0.031, 0.029], // the crown
 ];
 export const RAVEN_HEAD_PER_SEG = 6;
-export const RAVEN_HEAD_RADIAL = 40;
 export const RAVEN_HEAD_WIDTH = 0.3; // full head width at its fullest (2 x 0.15)
 // The bill path: x, y, z, half width, half height above, half height below. Medium length, broad at the base, curved, the tip hooked down.
 export const RAVEN_BILL_KNOTS: readonly (readonly number[])[] = [
@@ -283,18 +282,16 @@ export function ravenHeadStations(): Station[] {
 export function ravenBillStations(): Station[] {
   return stationsOf(catmull(RAVEN_BILL_KNOTS, RAVEN_BILL_PER_SEG));
 }
-export interface RavenHead { head: MeshData; upper: MeshData; lower: MeshData }
+// The bill (the head itself is part of the hood, ravenHood).
+export interface RavenHead { upper: MeshData; lower: MeshData }
 export function ravenHead(Hc: number): RavenHead {
-  const st = ravenHeadStations();
-  const mh = new MeshBuilder();
-  mh.loft(st, pathFrames(st.map((s) => s.c), [0, 0, 1]), RAVEN_HEAD_RADIAL, 0.2, 0.3);
   const bs = ravenBillStations();
   const mu = new MeshBuilder();
   mu.loft(bs, pathFrames(bs.map((s) => s.c), [0, 1, 0]), 20, 0.4, 0.7);
   const lo = catmull(RAVEN_LOWER_KNOTS, 6).map(([z, y, ra, rt, rb]): Station => ({ c: [0, y!, z!], ra: ra!, rt: rt!, rb: rb! }));
   const ml = new MeshBuilder();
   ml.loft(lo, pathFrames(lo.map((s) => s.c), [0, 1, 0]), 16, 0.4, 0.7);
-  return { head: mh.mesh(Hc), upper: mu.mesh(Hc), lower: ml.mesh(Hc) };
+  return { upper: mu.mesh(Hc), lower: ml.mesh(Hc) };
 }
 // A point and its outward normal on the head surface at height y (head frame, H), at the angle q from the width axis (+x side): q = 90 degrees is the front.
 export function ravenHeadSurface(y: number, q: number): { p: V3; n: V3 } {
@@ -333,74 +330,97 @@ function shellColumn(b: RavenBody, c: Col, side: number): V3[] {
 const colsOf = (rows: readonly (readonly number[])[], perSeg: number): Col[] =>
   catmull(rows, perSeg).map((r) => ({ s: r[0]!, phi: r[1]! * DEG, dphi: r[2]! * DEG, t: r[3]! }));
 
-// Ruff and cheek: one continuous feather surface from the cheeks over the shoulders onto the upper chest, built as two overlapping pieces of the
-// same head colour, so the head can droop or lift on a tap without opening a gap or pushing an edge out.
-//  - ruff (body side): rings on the torso from a scalloped edge (lowest on the back, highest at the breast) up to sTop, offset outward from zero
-//    thickness (sunk) to t, so its lower edge has no ledge;
-//  - cheek (head group): a loft from just inside the ruff at sCheek up into the head, ending well inside the head's widest ring (headY x
-//    headInset), so the head surface emerges from it below the jaw at a clear angle (no near-tangent flicker); its profile narrows monotonically.
-// The ruff reaches its full thickness within `rise` (in s) of its edge, so the visible edge is where the table puts it on every side.
-export const RAVEN_RUFF = { sTop: 0.93, sCheek: 0.88, front: 0.79, back: 0.32, scallop: 0.02, lobes: 9, t: 0.018, sink: 0.006, rise: 0.08, cheekIn: 0.012, cheekFront: 0.01, headY: 0.2, headInset: 0.9, rings: [18, 14], radial: 54 } as const;
-export const ruffEdge = (phi: number): number => {
-  const R = RAVEN_RUFF;
-  return (R.front + R.back) / 2 + ((R.front - R.back) / 2) * Math.sin(phi) - R.scallop * (0.5 + 0.5 * Math.cos(R.lobes * phi));
-};
+// Hood (R4): the head, the neck and the feathers over the shoulders and the upper chest as ONE closed mesh in the head group, so there is no
+// intersection line between the cheek and the neck or between the neck and the chest. From the bottom up its rings are:
+//  - on the torso: from the lower edge (sunk RAVEN_HOOD.sink under the torso surface) up the torso, rising slowly to RAVEN_HOOD.t above it; the
+//    edge carries a few short rounded feather tips on the breast instead of a closed line;
+//  - a blend from the torso rings into the head rings (both followed up together, so the surface turns smoothly from the shoulder into the cheek);
+//  - the head's own rings, from the jaw to the crown (the same stations the eyes and the bill are placed on).
+// The torso-side rings are placed for the head's resting tilt (0 fresh, the droop when wilted) and turned back into the head frame, so at rest they
+// lie on the torso; the sink covers the short tap lift (6 degrees), which moves the front edge outward by up to about 0.02 H.
+export const RAVEN_HOOD = {
+  front: 0.8, back: 0.27, // edge height (torso s) at the breast and on the back
+  sink: 0.028, edgeRise: 0.045, t0: 0.006, // the edge: sunk this far (H), rising within edgeRise (s) of the actual edge to t0 (H)
+  t: 0.014, rise: 0.2, // then a slow rise to t (H) over rise (s), measured from the smooth base line, so every column follows the same profile
+  tips: 5, tipSpan: 160, tipDepth: 0.07, // feather tips: count, the angular span they cover on the breast (deg), their length (in s)
+  blendFrom: 0.8, sEnd: 0.94, yFrom: 0.02, yJoin: 0.14, // the torso rings run up to sEnd (clear of the pole); the head rings are followed from yFrom to yJoin
+  rings: [18, 12], radial: 80,
+} as const;
+// The smooth base line of the edge at angle phi (0 = the right flank, pi/2 = the breast, 3 pi / 2 = the back): lowest on the back, highest at the breast.
+export const hoodBase = (phi: number): number => (RAVEN_HOOD.front + RAVEN_HOOD.back) / 2 + ((RAVEN_HOOD.front - RAVEN_HOOD.back) / 2) * Math.sin(phi);
+// The actual edge: the base line with a row of rounded tips on the breast (each a half circle, so the tips are round and the notches between them short).
+export function hoodEdge(phi: number): number {
+  const R = RAVEN_HOOD;
+  const base = hoodBase(phi);
+  const d = ((phi - Math.PI / 2 + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; // angle from the breast, -pi..pi
+  const span = (R.tipSpan * Math.PI) / 180;
+  if (Math.abs(d) >= span / 2) return base;
+  const w = span / R.tips;
+  const u = ((d + span / 2) % w) / w * 2 - 1; // -1..1 inside one tip
+  const fade = Math.cos((d / span) * Math.PI) ** 0.5; // the outer tips are shorter
+  return base - R.tipDepth * fade * Math.sqrt(Math.max(0, 1 - u * u));
+}
 const smooth = (a: number, b: number, x: number): number => {
   const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return u * u * (3 - 2 * u);
 };
-const ruffOffset = (s: number, phi: number): number => {
-  const R = RAVEN_RUFF;
-  return -R.sink + (R.t + R.sink) * smooth(0, R.rise, s - ruffEdge(phi)); // H
-};
-const RUFF_PHIS = Array.from({ length: RAVEN_RUFF.radial }, (_, j) => (2 * Math.PI * j) / RAVEN_RUFF.radial);
-export function ravenRuff(b: RavenBody): MeshData {
-  const R = RAVEN_RUFF;
-  const rings: V3[][] = [];
-  for (let k = 0; k <= R.rings[0]; k++) {
-    const u = k / R.rings[0];
-    rings.push(RUFF_PHIS.map((phi) => {
-      const s = ruffEdge(phi) + (R.sTop - ruffEdge(phi)) * u;
-      const { p, n } = torsoSurface(b, s, phi);
-      return toWorld(b, add(p, mul(n, ruffOffset(s, phi) * b.Hc)));
-    }));
-  }
-  const m = new MeshBuilder();
-  m.rings(rings, 0.2, 0.4); // the lower cap lies inside the torso, the upper one under the cheek
-  return m.mesh(1);
+// Offset above the torso surface (H) at height s and angle phi: a short rise from the actual edge (sunk) to t0 that draws the feather tips, plus a
+// slow rise to t that is measured from the smooth base line, so the thickness varies the same way in every column (no vertical ridges above the tips).
+export function hoodOffset(s: number, phi: number): number {
+  const R = RAVEN_HOOD;
+  const edge = -R.sink + (R.t0 + R.sink) * smooth(0, R.edgeRise, s - hoodEdge(phi));
+  return edge + (R.t - R.t0) * smooth(hoodBase(phi) - R.tipDepth, hoodBase(phi) + R.rise, s);
 }
-// The cheek, in the head frame (world units relative to the neck pivot, before the head group's tilt): it moves with the head group. Its lower ring
-// is placed on the body for the given resting tilt (0 fresh, the droop when wilted) and turned back into the head frame, so at rest it always sits
-// under the ruff; only the short tap lift moves it, and its sink covers that.
-export function ravenCheek(b: RavenBody, tilt = 0): MeshData {
-  const R = RAVEN_RUFF;
+const HOOD_PHIS = Array.from({ length: RAVEN_HOOD.radial }, (_, j) => (2 * Math.PI * j) / RAVEN_HOOD.radial);
+// A point of the head surface at height y (head frame, H) at the torso angle phi: the head ring's angle q = pi - phi puts x = cos(phi), z = sin(phi).
+function headRingPoint(st: readonly Station[], fr: readonly Frame[], y: number, phi: number): V3 {
+  let k = 0;
+  while (k < st.length - 2 && st[k + 1]!.c[1] < y) k++;
+  const [s0, s1] = [st[k]!, st[k + 1]!];
+  const f = Math.min(1, Math.max(0, (y - s0.c[1]) / (s1.c[1] - s0.c[1] || 1)));
+  const at = (q: Station, frm: Frame): V3 => {
+    const ang = Math.PI - phi;
+    const sn = Math.sin(ang);
+    return add(q.c, add(mul(frm.a, Math.cos(ang) * q.ra), mul(frm.b, sn * (sn >= 0 ? q.rt : q.rb))));
+  };
+  return add(mul(at(s0, fr[k]!), 1 - f), mul(at(s1, fr[k + 1]!), f));
+}
+// The hood in the head frame (world units relative to the neck pivot, before the head group's tilt).
+export function ravenHood(b: RavenBody, tilt = 0): MeshData {
+  const R = RAVEN_HOOD;
   const pivot = ravenPivot(b);
   const st = ravenHeadStations();
   const fr = pathFrames(st.map((q) => q.c), [0, 0, 1]);
-  let k0 = 0;
-  for (let i = 0; i < st.length; i++) if (Math.abs(st[i]!.c[1] - R.headY) < Math.abs(st[k0]!.c[1] - R.headY)) k0 = i;
-  const [hs, hf] = [st[k0]!, fr[k0]!];
-  const headPoint = (phi: number): V3 => {
-    // the head ring's angle q = pi - phi puts x = cos(phi), z = sin(phi) (the torso's own convention)
-    const q = Math.PI - phi;
-    const sn = Math.sin(q);
-    const r = sn >= 0 ? hs.rt : hs.rb;
-    return mul(add(hs.c, mul(add(mul(hf.a, Math.cos(q) * hs.ra), mul(hf.b, sn * r)), R.headInset)), b.Hc);
+  const onTorso = (s: number, phi: number): V3 => {
+    const { p, n } = torsoSurface(b, s, phi);
+    return rotX(sub(toWorld(b, add(p, mul(n, hoodOffset(s, phi) * b.Hc))), pivot), -tilt); // world units, head frame
   };
-  const base = (phi: number): V3 => {
-    const { p, n } = torsoSurface(b, R.sCheek, phi);
-    // sunk under the ruff, deeper at the front, where a tap lift (the head turning back about the pivot) moves the lower edge outward
-    const sink = R.cheekIn + R.cheekFront * Math.max(0, Math.sin(phi));
-    const w = sub(toWorld(b, add(p, mul(n, (ruffOffset(R.sCheek, phi) - sink) * b.Hc))), pivot);
-    return rotX(w, -tilt); // undo the head group's resting tilt
-  };
+  const head = (y: number, phi: number): V3 => mul(headRingPoint(st, fr, y, phi), b.Hc);
+  const edges = HOOD_PHIS.map(hoodEdge);
   const rings: V3[][] = [];
-  for (let k = 0; k <= R.rings[1]; k++) {
-    const e = smooth(0, 1, k / R.rings[1]);
-    rings.push(RUFF_PHIS.map((phi) => add(mul(base(phi), 1 - e), mul(headPoint(phi), e))));
+  const [K1, K2] = R.rings;
+  // the torso part, from the edge up to blendFrom
+  for (let k = 0; k <= K1; k++) {
+    const u = k / K1;
+    // denser near the edge, where the feather tips are drawn
+    const w = u * u * (3 - 2 * u) * 0.5 + u * 0.5;
+    rings.push(HOOD_PHIS.map((phi, j) => onTorso(edges[j]! + (R.blendFrom - edges[j]!) * w, phi)));
   }
+  // the blend: the torso followed on up to sEnd while the head is followed from yFrom to yJoin; the weight moves from the torso to the head
+  for (let k = 1; k <= K2; k++) {
+    const v = k / K2;
+    const e = smooth(0, 1, v);
+    rings.push(HOOD_PHIS.map((phi) => {
+      const t = onTorso(R.blendFrom + (R.sEnd - R.blendFrom) * v, phi);
+      const h = head(R.yFrom + (R.yJoin - R.yFrom) * v, phi);
+      return add(mul(t, 1 - e), mul(h, e));
+    }));
+  }
+  // the head's own rings above the join, to the crown
+  // (every other station: the head is smooth enough, and the crown station is always kept)
+  st.forEach((q, i) => { if (q.c[1] > R.yJoin + 1e-6 && (i % 2 === 0 || i === st.length - 1)) rings.push(HOOD_PHIS.map((phi) => head(q.c[1], phi))); });
   const m = new MeshBuilder();
-  m.rings(rings, 0.2, 0.2); // the lower cap lies inside the torso, the upper one inside the head
+  m.rings(rings, 0.2, 0.3); // the lower cap lies inside the torso; the upper one closes the crown
   return m.mesh(1);
 }
 
