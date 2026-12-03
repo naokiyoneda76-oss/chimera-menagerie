@@ -6,7 +6,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, lightPartTone, wiltColor, KOALA_BODY_TOP_PER_H } from './scene3d.ts';
 import type { ScenePart } from './scene3d.ts';
-import { KOALA_FLAT_Z, KOALA_REF_GROUND, SweepMesh, koalaProfile, koalaUnit, type KoalaBodyInput, type SweepSpec } from './koala-body.ts';
+import { KOALA_FLAT_Z, KOALA_REF_GROUND, SweepMesh, koalaProfile, koalaUnit, spline, type KoalaBodyInput, type SweepSpec } from './koala-body.ts';
 import {
   FrontCaster, KOALA_ARM_CAP_RINGS, KOALA_ARM_RADIAL, KOALA_PATCH_LIFT, KOALA_PATCH_RINGS, KOALA_PATCH_SEGMENTS, KOALA_REF_ARM, KOALA_REF_ARM_84, KOALA_REF_PATCH,
   koalaArmControl, koalaArmMesh, type MeshData,
@@ -64,10 +64,12 @@ test('arms: the neutral arm control points are the #84 ones (mirrored) at the ma
     assert.ok(c.points.every((p) => p[2] > 0), 'on the front');
   }
   assert.deepEqual(KOALA_REF_ARM_84, [[0.95, 1.5, 0.45, 0.19], [0.78, 1.28, 0.8, 0.21], [0.58, 1.06, 0.95, 0.2]]);
-  // polish round 1: the shoulder is thicker than the paw (taper), the hand reaches further and lower than #84
-  assert.ok(KOALA_REF_ARM[0]![3] > KOALA_REF_ARM[2]![3] * 1.5 && KOALA_REF_ARM[2]![1] < KOALA_REF_ARM_84[2]![1]);
-  const len = (a: readonly (readonly number[])[]): number => Math.hypot(a[2]![0]! - a[0]![0]!, a[2]![1]! - a[0]![1]!, a[2]![2]! - a[0]![2]!);
-  assert.ok(len(KOALA_REF_ARM) > len(KOALA_REF_ARM_84), 'a little more reach than #84');
+  // reference build: a thick root recessed in the chest, a radius that only falls along the arm, a forearm that turns forward and in, the hand lower than #84
+  const last = KOALA_REF_ARM.length - 1;
+  assert.ok(KOALA_REF_ARM[0]![3] > KOALA_REF_ARM[last]![3] * 1.6 && KOALA_REF_ARM[last]![1] < KOALA_REF_ARM_84[2]![1]);
+  for (let i = 1; i <= last; i++) assert.ok(KOALA_REF_ARM[i]![3] < KOALA_REF_ARM[i - 1]![3] + 0.005, 'radius never grows along the arm: no knob');
+  assert.ok(KOALA_REF_ARM[0]![2] < 0.15, 'the root is recessed behind the chest surface');
+  assert.ok(KOALA_REF_ARM[last]![2] > KOALA_REF_ARM[1]![2] && Math.abs(KOALA_REF_ARM[last]![0]) < Math.abs(KOALA_REF_ARM[1]![0]), 'the forearm turns forward and in');
   assert.ok(sw.scale > 0);
 });
 
@@ -79,11 +81,15 @@ test('arms: attached to the body surface in every state (root and hand spheres c
     const H = sw.heightUnit;
     for (const side of [-1, 1] as const) {
       const c = koalaArmControl(input, side);
-      for (const i of [0, 2]) {
+      for (const i of [0, c.points.length - 1]) {
         const [x, y, z] = c.points[i]!;
         const hit = caster.hit(x, y);
         assert.ok(hit !== null, `${name}: ${i} over the body`);
-        assert.ok(Math.abs(z - hit.z) < c.radii[i]!, `${name} side ${side} control ${i}: sphere crosses the surface (${z} vs ${hit.z}, r ${c.radii[i]})`);
+        if (i === 0) {
+          assert.ok(z + c.radii[i]! < hit.z, `${name} side ${side}: the recessed root stays inside the body (${z} + ${c.radii[i]} vs ${hit.z})`);
+          continue;
+        }
+        assert.ok(z - c.radii[i]! < hit.z + 0.03 * H, `${name} side ${side} control ${i}: the paw lies on the body (${z} vs ${hit.z}, r ${c.radii[i]})`);
         assert.ok(z + c.radii[i]! > hit.z + 0.02 * H, `${name}: the arm stands out of the surface`);
       }
     }
@@ -117,7 +123,7 @@ test('arms: under the headward bend and the tap head lift the surface under the 
   }
 });
 
-test('belly patch: the #84 ellipse (centre 0.95, semi-axes 0.77 x 0.57) in the matched frame, notched around the arms', () => {
+test('belly patch: the #84 ellipse (centre 0.95, semi-axes 0.77 x 0.57) in the matched frame, no notch, narrower toward the top (an egg that follows the torso)', () => {
   const { input, sw } = frameOf(koala(), 'fresh');
   const k = koalaUnit(input.heightUnit);
   const patch = part(buildScene(koala(), 'fresh').parts, 'belly-patch').mesh!;
@@ -129,9 +135,13 @@ test('belly patch: the #84 ellipse (centre 0.95, semi-axes 0.77 x 0.57) in the m
   assert.ok(Math.max(...xs) <= KOALA_REF_PATCH.rx + 0.01 && Math.min(...xs) >= -KOALA_REF_PATCH.rx - 0.01, 'never wider than the ellipse');
   // symmetric
   near(Math.max(...xs), -Math.min(...xs), 0.01, 'symmetric');
-  // the arms cut it: it is narrower than the ellipse where the arms come across (y 1.1 to 1.4)
-  const band = patch.positions.map((_, i) => i).filter((i) => i % 3 === 1 && patch.positions[i]! / k + KOALA_REF_GROUND > 1.15 && patch.positions[i]! / k + KOALA_REF_GROUND < 1.3);
-  assert.ok(Math.max(...band.map((i) => Math.abs(patch.positions[i - 1]!) / k)) < 0.62, 'notched at the arms');
+  // no arm notch; the upper half is narrower than the lower half and the outline is smooth (neighbouring rim points are close)
+  const wide = (lo: number, hi: number): number => Math.max(...patch.positions.map((_, i) => i).filter((i) => i % 3 === 1 && patch.positions[i]! / k + KOALA_REF_GROUND > lo && patch.positions[i]! / k + KOALA_REF_GROUND < hi).map((i) => Math.abs(patch.positions[i - 1]!) / k));
+  assert.ok(wide(1.2, 1.6) < wide(0.3, 0.7) * 0.97, 'narrower at the top');
+  assert.ok(wide(0.95, 1.1) > 0.7, 'full width at the middle, not notched by the arms');
+  const S = KOALA_PATCH_SEGMENTS;
+  const rim = (q: number): [number, number] => { const o = (1 + (KOALA_PATCH_RINGS - 1) * S + (q % S)) * 3; return [patch.positions[o]! / k, patch.positions[o + 1]! / k]; };
+  for (let q = 0; q < S; q++) assert.ok(Math.hypot(rim(q + 1)[0] - rim(q)[0], rim(q + 1)[1] - rim(q)[1]) < 0.3, 'no jagged rim jumps');
   // area of the full ellipse patch compared to the neutral body front: a belly patch, not a cap
   assert.ok(sw.rings.length > 0);
 });
@@ -222,10 +232,7 @@ test('arm mesh: closed, outward, finite; vertex budget and measured error', () =
       const p = [m.positions[v * 3]!, m.positions[v * 3 + 1]!, m.positions[v * 3 + 2]!];
       let best = Infinity;
       let q: number[] = [0, 0, 0];
-      for (let t = 0; t <= 40; t++) {
-        const u = t / 40;
-        const seg = u < 0.5 ? [c.points[0]!, c.points[1]!, u * 2] as const : [c.points[1]!, c.points[2]!, (u - 0.5) * 2] as const;
-        const s = [0, 1, 2].map((i) => seg[0][i]! + (seg[1][i]! - seg[0][i]!) * seg[2]);
+      for (const s of spline(c.points, 80)) {
         const d = Math.hypot(p[0]! - s[0]!, p[1]! - s[1]!, p[2]! - s[2]!);
         if (d < best) { best = d; q = s; }
       }
@@ -233,12 +240,12 @@ test('arm mesh: closed, outward, finite; vertex budget and measured error', () =
     }
     assert.equal(bad, 0, 'normals point outward');
   }
-  // cross-section error of the 16-gon, balanced inside / outside, as a fraction of H, at the widest arm radius (0.21 #84 units)
-  const rmax = 0.21 * sw.scale;
+  // cross-section error of the arm polygon, balanced inside / outside, as a fraction of H, at the widest arm radius (the recessed root, 0.33 #84 units)
+  const rmax = 0.33 * sw.scale;
   const err = (rmax * (1 / Math.cos(Math.PI / KOALA_ARM_RADIAL) - 1)) / 2 / sw.heightUnit;
   console.log(`# arm ${KOALA_ARM_RADIAL}-gon cross-section error: +-${(100 * err).toFixed(3)}% of H`);
   assert.ok(err < 0.001);
-  assert.ok(Number.isInteger(KOALA_ARM_RADIAL) && KOALA_PATCH_SEGMENTS === 48);
+  assert.ok(Number.isInteger(KOALA_ARM_RADIAL) && KOALA_PATCH_SEGMENTS === 64);
 });
 
 test('scene: the extras are three more JSON parts of the koala, framing unchanged, other species untouched', () => {
