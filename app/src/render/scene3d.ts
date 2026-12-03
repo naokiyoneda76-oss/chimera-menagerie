@@ -1921,9 +1921,9 @@ export const BUTTERFLY_ANTENNA = {
 } as const;
 // Eyes: layered (white, iris, pupil, highlight), large and frontal. Diameters in H; dz = centre offset along the eye normal from the head surface point.
 export const BUTTERFLY_EYE = {
-  x: 0.095, y: 0.012, yawRad: (19 * Math.PI) / 180, ball: [0.165, 0.195, 0.04], iris: [0.146, 0.172, 0.028], pupil: [0.1, 0.124, 0.022], highlight: 0.032,
-  sinkDz: -0.022, // every eye layer (and the wilted lid) sits 15% of the ball diameter deeper in the face, so the eye sits in the face and the wilted lid lies on it
-  ballDz: 0, irisDz: 0.012, pupilDz: 0.018, highlightDz: 0.02,
+  x: 0.095, y: 0.012, yawRad: (14 * Math.PI) / 180, ball: [0.165, 0.195, 0.07], iris: [0.146, 0.172, 0.04], pupil: [0.1, 0.124, 0.03], highlight: 0.032,
+  sinkDz: -0.02, // every eye layer (and the wilted lid) sits 12% of the ball diameter deeper in the face, so the eye meets the head from the side
+  ballDz: 0, irisDz: 0.024, pupilDz: 0.038, highlightDz: 0.054, // R3 values + 0.004 on the iris / pupil / highlight stack: the rim of the iris no longer dips into the face on the inner side
 } as const;
 // One compact mouth: a single dark curve on the face under the eyes (head frame, units of H). Fresh: a gentle smile (corners up); wilted: nearly flat
 // with the corners slightly down.
@@ -2472,6 +2472,43 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     });
   }
 
+  // Eyes: large, near the front, normal turned slightly outward. Layers white, iris (head secondary shade), pupil, highlight.
+  const E = BUTTERFLY_EYE;
+  const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
+  const rEye = sp.radiusAtDemoY(BF_HEAD_Y + (E.y * Hb) / sy); // head radius at the eye height
+  const zs = Math.sqrt(Math.max(0, rEye * rEye - (E.x * Hb) ** 2)) / Hb;
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const nrm = [side * Math.sin(E.yawRad), Math.cos(E.yawRad)] as const;
+    const rot = bv3(o.droopRad, side * E.yawRad, 0);
+    const at = (dz: number, up: number): Vec3 => loc(side * E.x + nrm[0] * (dz + E.sinkDz), E.y + up, zs + nrm[1] * (dz + E.sinkDz));
+    const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
+      add({
+        kind: 'sphere', name, position: at(dz, 0), scale: bv3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: rot, color,
+        params: { radius: r4((size[0]! / 2) * Hb) }, ...head3,
+      });
+    };
+    layer(`eye-${nm}`, E.ball, E.ballDz, col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, E.iris, E.irisDz, col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, E.pupil, E.pupilDz, col(EYE_COLOR));
+    if (o.wilted) {
+      const eyeR = (E.ball[0] / 2) * Hb;
+      // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
+      const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;
+      const lidDz = 0.02 - lidSink(lidHy, 0.02);
+      const sol = lidSolve(o.close, (E.ball[1] / 2) * WILT_EYE_SCALE_Y, E.ball[2] / 2, lidHy, 0.02, lidDz);
+      add({
+        kind: 'sphere', name: `lid-${nm}`, position: at(lidDz, sol.lift),
+        scale: bv3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball[0] / 2))), rotation: rot, color: prim,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
+      });
+    }
+    add({
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(E.highlightDz, (o.wilted ? -0.03 : 0.04) * wy),
+      scale: bv3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4((E.highlight / 2) * Hb) }, ...head3,
+    });
+  }
+
   // Face depth of the bent head: the z (head frame, units of H) at which the point (x, y) of the face lies on the surface of the bent spine, by bisection
   // against the centre line and the radius profile (the head frame turns rigidly with the droop, the spine bends gradually below the head centre).
   const surfaceZ = (x: number, y: number): number => {
@@ -2496,47 +2533,6 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     }
     return (lo + hi) / 2;
   };
-  // Eyes: large, near the front, normal turned slightly outward. Layers white, iris (head secondary shade), pupil, highlight.
-  const E = BUTTERFLY_EYE;
-  const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
-  const rEye = sp.radiusAtDemoY(BF_HEAD_Y + (E.y * Hb) / sy); // head radius at the eye height
-  const zs = Math.sqrt(Math.max(0, rEye * rEye - (E.x * Hb) ** 2)) / Hb;
-  for (const side of [-1, 1]) {
-    const nm = side < 0 ? 'left' : 'right';
-    const nrm = [side * Math.sin(E.yawRad), Math.cos(E.yawRad)] as const;
-    const rot = bv3(o.droopRad, side * E.yawRad, 0);
-    const at = (dz: number, up: number): Vec3 => loc(side * E.x + nrm[0] * (dz + E.sinkDz), E.y + up, zs + nrm[1] * (dz + E.sinkDz));
-    const layer = (name: string, size: readonly number[], dz: number, color: string): void => {
-      add({
-        kind: 'sphere', name, position: at(dz, 0), scale: bv3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: rot, color,
-        params: { radius: r4((size[0]! / 2) * Hb) }, ...head3,
-      });
-    };
-    layer(`eye-${nm}`, E.ball, E.ballDz, col(EYE_BALL_COLOR));
-    layer(`eye-iris-${nm}`, E.iris, E.irisDz, col(headShade(head.secondary)));
-    layer(`eye-pupil-${nm}`, E.pupil, E.pupilDz, col(EYE_COLOR));
-    if (o.wilted) {
-      const eyeR = (E.ball[0] / 2) * Hb;
-      // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
-      const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;
-      const lidDz0 = 0.02 - lidSink(lidHy, 0.02);
-      // The lid lies on the face: the head surface falls away above the eye, so the lid is sunk by that drop (the closure is solved with the sunk position,
-      // so the covered share of the eye stays the butterfly's 25%); the lid keeps the shared lid shape (radius 1.25 x the eye, squash 0.4).
-      const sol0 = lidSolve(o.close, (E.ball[1] / 2) * WILT_EYE_SCALE_Y, E.ball[2] / 2, lidHy, 0.02, lidDz0);
-      const lidDz = lidDz0 - Math.max(0, surfaceZ(side * E.x, E.y) - surfaceZ(side * E.x, E.y + sol0.lift));
-      const sol = lidSolve(o.close, (E.ball[1] / 2) * WILT_EYE_SCALE_Y, E.ball[2] / 2, lidHy, 0.02, lidDz);
-      add({
-        kind: 'sphere', name: `lid-${nm}`, position: at(lidDz, sol.lift),
-        scale: bv3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball[0] / 2))), rotation: rot, color: prim,
-        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
-      });
-    }
-    add({
-      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(E.highlightDz, (o.wilted ? -0.03 : 0.04) * wy),
-      scale: bv3(1, wy, 1), rotation: rot, color: EYE_HIGHLIGHT_COLOR, params: { radius: r4((E.highlight / 2) * Hb) }, ...head3,
-    });
-  }
-
   // --- Mouth: one dark curve laid on the head surface (derived colour: the head mouth colour through the wilt rule), half sunk into it.
   {
     const M = BUTTERFLY_MOUTH;
