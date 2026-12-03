@@ -480,27 +480,57 @@ function buildSeahorse(
     color: inner, params: { radiusTop: r4(0.74 * R), radiusBottom: r4(0.74 * R), height: r4(0.04 * R) }, ...head3,
   });
 
-  // --- Crown: five round-tipped knobs along the crest line and a low ridge.
+  // --- Crown (coronet): five tapering blade ridges that stand on one shared base ridge, so the crown reads as one joined coronet and not
+  // as separate beads. Tip positions and tip heights are the previous ones (crown proportions and the framing are unchanged); each blade is
+  // wide and buried at its foot (the feet of neighbours overlap) and narrow at the rounded tip, and is flattened sideways like a crest.
   const shade = col(crownShade(body.primary));
   const knobs: readonly (readonly [number, number, number])[] = [[19.6, 0.125, 0.15], [19.0, 0.14, 0.2], [18.35, 0.13, 0.22], [17.65, 0.115, 0.2], [16.85, 0.1, 0.17]];
   knobs.forEach(([idx, size, len], i) => {
     const sf = sp.surface(idx, Math.PI / 2, -0.07 * s);
     const dir = vnorm(vadd(sf.normal, sf.T, -0.3));
     const tip = vadd(sf.pos, dir, len * s);
-    const base = vadd(sf.pos, dir, -0.05 * s);
+    const base = vadd(sf.pos, dir, -SEAHORSE_CORONET_FOOT * s);
     const mid: Vec3 = [(base[0] + tip[0]) / 2, (base[1] + tip[1]) / 2, (base[2] + tip[2]) / 2];
     add({
-      kind: 'cylinder', name: `crest-stem-${i}`, position: v3(...hp(mid)), scale: v3(1, 1, 1), rotation: v3(...eulerFromQuat(quatFromTo([0, 1, 0], dir))),
-      color: shade, params: { radiusTop: r4(size * 0.55 * s), radiusBottom: r4(size * 0.8 * s), height: r4((len + 0.05) * s) }, ...head3,
+      kind: 'cylinder', name: `crest-stem-${i}`, position: v3(...hp(mid)), scale: v3(SEAHORSE_CORONET_BLADE, 1, 1), rotation: v3(...eulerFromQuat(quatFromTo([0, 1, 0], dir))),
+      color: shade, params: { radiusTop: r4(size * 0.72 * s), radiusBottom: r4(size * SEAHORSE_CORONET_FOOT_WIDTH[i]! * s), height: r4((len + SEAHORSE_CORONET_FOOT) * s) }, ...head3,
     });
-    add({ kind: 'sphere', name: `crest-${i}`, position: v3(...hp(tip)), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade, params: { radius: r4(size * 0.85 * s) }, ...head3 });
+    add({ kind: 'sphere', name: `crest-${i}`, position: v3(...hp(tip)), scale: v3(SEAHORSE_CORONET_BLADE, 1, 1), rotation: v3(0, 0, 0), color: shade, params: { radius: r4(size * 0.85 * s) }, ...head3 });
   });
   const ridge: Vec3[] = [];
-  for (let q = 0; q <= 8; q++) ridge.push(hp(sp.surface(20 - (20 - 16.5) * (q / 8), Math.PI / 2, -0.03 * s).pos));
+  for (let q = 0; q <= 8; q++) ridge.push(hp(sp.surface(20 - (20 - 16.5) * (q / 8), Math.PI / 2, -0.05 * s).pos));
   add({
     kind: 'tube', name: 'crest-ridge', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade,
-    params: { radius: r4(0.05 * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])), ...head3,
+    params: { radius: r4(SEAHORSE_CORONET_RIDGE * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])), ...head3,
   });
+
+  // --- Dorsal fin: one low, thin, half-buried fin on the back of the trunk (lighter derived tone), so the trunk reads apart from the narrow
+  // neck above it. Not in the tail sway range, so it needs no motion.
+  {
+    const sf = sp.surface(SEAHORSE_FIN_INDEX, Math.PI / 2, -SEAHORSE_FIN_BURY * s);
+    const q = quatFromTo([0, 1, 0], sf.T);
+    const out = rotateByQuat(q, [0, 0, 1]); // the ellipsoid's local z after the rotation; it must point away from the body (the back)
+    const flip = vdot(out, sf.normal) < 0 ? -1 : 1;
+    add({
+      kind: 'sphere', name: 'dorsal-fin', position: v3(...sf.pos), scale: v3(SEAHORSE_FIN_SHAPE[0], SEAHORSE_FIN_SHAPE[1], flip * SEAHORSE_FIN_SHAPE[2]),
+      rotation: v3(...eulerFromQuat(q)), color: col(mixHex(body.primary, lightPartTone(body.primary), SEAHORSE_FIN_TONE)), params: { radius: r4(SEAHORSE_FIN_RADIUS * s) },
+    });
+  }
+
+  // --- Tail bands: thin, nearly flush rings around the tail tube in a darker derived tone. They break up the coil so its overlapping turns
+  // read apart (from the front the coil plane is edge-on). Not separate anatomy: each ring sits on the tube surface and follows the tail sway
+  // (the renderer applies the same spine deformation to parts with params.tailAccent = 1).
+  {
+    const band = col(mixHex(body.primary, headShade(body.primary), 0.8));
+    SEAHORSE_TAIL_BANDS.forEach((idx, i) => {
+      const f = sp.frameAt(idx);
+      const tube = Math.max(0.006 * s, SEAHORSE_TAIL_BAND_TUBE * f.r);
+      add({
+        kind: 'torus', name: `tail-band-${i}`, position: v3(...f.P), scale: v3(1, 1, 1), rotation: v3(...eulerFromQuat(quatFromTo([0, 0, 1], f.T))),
+        color: band, params: { radius: r4(f.r - SEAHORSE_TAIL_BAND_SINK * tube), tube: r4(tube), tailAccent: 1 },
+      });
+    });
+  }
 
   // --- Smile (a thin tube on each cheek). No cheek blush: head.secondary can be any hue (lime for Tokyo) and read as a stain on the skin.
   const smileSpec: readonly (readonly [number, number])[] = [[21.3, -6], [20.6, -11], [20.0, -19], [19.55, -24], [19.2, -17]];
@@ -614,6 +644,24 @@ export function deformSeahorseSpine(rest: ArrayLike<number>, out: { [i: number]:
   }
 }
 const EYE_BALL_COLOR = '#e9e6dc';
+// Coronet (crown): blade flattening (x), buried foot depth and foot width (in source units / knob sizes), and the shared base ridge radius.
+export const SEAHORSE_CORONET_BLADE = 0.6;
+export const SEAHORSE_CORONET_FOOT = 0.2;
+// Foot radius / knob size per blade; the rearmost blade stands 0.8 index behind its neighbour (the others 0.6 to 0.7), so its foot is wider.
+export const SEAHORSE_CORONET_FOOT_WIDTH: readonly number[] = [1.7, 1.7, 1.7, 1.7, 2.4];
+export const SEAHORSE_CORONET_RIDGE = 0.085;
+// Dorsal fin on the back of the trunk: spine index, radius and ellipsoid shape (thin across, long along the spine, low out of the back).
+// (Correction after the first preview: at index 9.8, round and pale, it read as a pebble on the lower belly. It is now higher on the trunk,
+// long and low along the spine, and only a little lighter than the skin.)
+export const SEAHORSE_FIN_INDEX = 11.4;
+export const SEAHORSE_FIN_RADIUS = 0.36;
+export const SEAHORSE_FIN_SHAPE: readonly [number, number, number] = [0.1, 1.5, 0.42];
+export const SEAHORSE_FIN_BURY = 0.05;
+export const SEAHORSE_FIN_TONE = 0.45; // share of the light part tone mixed into the skin colour
+// Tail bands: spine indices along the tail (tip to coil start), ring tube / local radius, and how much of the tube sinks into the skin.
+export const SEAHORSE_TAIL_BANDS: readonly number[] = [1.2, 1.8, 2.4, 3.0, 3.6, 4.2, 4.8, 5.4, 6.0];
+export const SEAHORSE_TAIL_BAND_TUBE = 0.16;
+export const SEAHORSE_TAIL_BAND_SINK = 0.55;
 
 export const HEAD_WIDTH_RATIO = 0.4335; // head width / body width (L40: 0.51 x 0.85, skull radius 15% smaller)
 export const NECK_RADIUS_RATIO = 0.1; // of body height

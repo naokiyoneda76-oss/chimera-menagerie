@@ -66,7 +66,10 @@ test('earthquake: ripples on the ground when fresh with aura, never rings around
     assert.ok(Math.abs(r.rotation[0] + Math.PI / 2) < 1e-3); // lies flat on the ground
     assert.ok(r.params.outerRadius > r.params.innerRadius);
   }
-  assert.ok(!fresh.parts.some((p) => p.name.startsWith('aura') || (p.kind === 'torus' && p.name !== 'snout-lip'))); // the only torus is the seahorse mouth lip
+  // The only tori are the seahorse mouth lip and its tail bands (anatomy on the tail tube, identical with and without an aura).
+  assert.ok(!fresh.parts.some((p) => p.name.startsWith('aura') || (p.kind === 'torus' && p.name !== 'snout-lip' && !p.name.startsWith('tail-band-'))));
+  const tori = (s: ReturnType<typeof buildScene>): string => JSON.stringify(s.parts.filter((p) => p.kind === 'torus'));
+  assert.equal(tori(fresh), tori(buildScene({ ...m, aura: null }, 'fresh')), 'the aura adds no torus');
   // hasHalo no longer adds a ring.
   assert.equal(ripples(buildScene({ ...m, aura: aura(false) }, 'fresh').parts).length, rs.length);
 });

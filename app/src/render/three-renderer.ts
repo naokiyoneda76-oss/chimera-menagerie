@@ -17,6 +17,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  type Matrix4,
   OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
@@ -259,6 +260,9 @@ function buildCreature(
   let spineMesh: Mesh | null = null;
   let spineMotion: SpineMotion | null = null;
   let spineRest: Float32Array | null = null;
+  // Seahorse tail bands (params.tailAccent): rest vertices in the rig frame, deformed with the same tail sway as the spine each frame.
+  const tailAccents: { mesh: Mesh; rest: Float32Array; out: Float32Array; inverse: Matrix4 }[] = [];
+  const accentPoint = new Vector3();
   // Octopus only (empty otherwise): arm parts waved from cached rest data, and the mantle sweep lifted from its rest vertices.
   const octLift = description.parts.map(octopusLiftOf).find((l) => l !== null) ?? null;
   const octArms: { mesh: Mesh; arm: OctopusArmBinding; at: Vec3; rest: Float32Array | null; ringU: number[]; ring: number }[] = [];
@@ -287,6 +291,21 @@ function buildCreature(
     mesh.receiveShadow = !isRipple;
     (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2] });
+    if (part.params.tailAccent === 1 && part.group !== 'head') {
+      // Seahorse tail bands: their vertices in the rig frame (the body tube's frame) are cached, so the tail sway can move them with the tail.
+      mesh.updateMatrix();
+      const pos = geometry.getAttribute('position');
+      const rest = new Float32Array(pos.count * 3);
+      const v = new Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrix);
+        rest[i * 3] = v.x;
+        rest[i * 3 + 1] = v.y;
+        rest[i * 3 + 2] = v.z;
+      }
+      const k = spineMotion?.factor ?? 1; // the body tube comes first in the description, so its factor is known here
+      tailAccents.push({ mesh, rest: rest.map((x) => x / k), out: new Float32Array(rest.length), inverse: mesh.matrix.clone().invert() });
+    }
     if (part.name === 'body') {
       const spine = spineMotionOf(part, description.headGroup.pivot);
       if (spine !== null) {
@@ -515,6 +534,19 @@ function buildCreature(
       mesh.geometry.computeVertexNormals();
       mesh.geometry.computeBoundingSphere();
       mesh.geometry.computeBoundingBox();
+      // The tail bands follow the same absolute sway (rest in rig units divided by the factor, as the spine rest is).
+      const k = sm.factor;
+      const v = accentPoint;
+      for (const a of tailAccents) {
+        deformSeahorseSpine(a.rest, a.out, sm, motionTime, motion.amplitude, pose.headLift);
+        const pa = a.mesh.geometry.getAttribute('position');
+        for (let i = 0; i < pa.count; i++) {
+          v.set(a.out[i * 3]! * k, a.out[i * 3 + 1]! * k, a.out[i * 3 + 2]! * k).applyMatrix4(a.inverse);
+          pa.setXYZ(i, v.x, v.y, v.z);
+        }
+        pa.needsUpdate = true; // the rest normals are kept: a band is displaced almost rigidly (as the #85 octopus arms)
+        a.mesh.geometry.computeBoundingSphere();
+      }
     }
     tapRipple.visible = pose.rippleOpacity > 0;
     tapRipple.scale.set(Math.max(pose.rippleRadius, 1e-4), Math.max(pose.rippleRadius, 1e-4), 1);

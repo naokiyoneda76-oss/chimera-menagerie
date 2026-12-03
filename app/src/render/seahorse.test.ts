@@ -8,6 +8,7 @@ import {
   SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_RENDER_ARC_DIVISIONS, seahorseFromSource, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
   advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
   spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
+  SEAHORSE_CORONET_BLADE, SEAHORSE_TAIL_BANDS, SEAHORSE_FIN_INDEX, lightPartTone,
 } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -657,4 +658,139 @@ test('neutral and Tokyo silhouette metrics match #83: belly and neck diameter / 
   }
   assert.ok(worst < 2e-3, `ring radius error ${worst} source units`);
   near(spacing, REF_MAP.total / 48, 0.02, 'ring spacing is the arc length / 48 (the remaining mesh approximation)');
+});
+
+// ---- reference read from the normal app angles: joined coronet, restrained dorsal fin, banded tail that follows the sway ----
+const lightness = (hex: string): number => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  return (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
+};
+// Local axis of a part after its XYZ Euler rotation (three.js order: R = Rx Ry Rz).
+const axisOf = (r: readonly number[], v: Vec3): Vec3 => {
+  let [x, y, z] = v;
+  [x, y] = [x * Math.cos(r[2]!) - y * Math.sin(r[2]!), x * Math.sin(r[2]!) + y * Math.cos(r[2]!)];
+  [x, z] = [x * Math.cos(r[1]!) + z * Math.sin(r[1]!), -x * Math.sin(r[1]!) + z * Math.cos(r[1]!)];
+  [y, z] = [y * Math.cos(r[0]!) - z * Math.sin(r[0]!), y * Math.sin(r[0]!) + z * Math.cos(r[0]!)];
+  return [x, y, z];
+};
+
+test('coronet: five tapering blades on one base ridge, feet buried and overlapping (joined), rounded flattened tips above the skin, framing unchanged', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const stems = [0, 1, 2, 3, 4].map((i) => part(s.parts, `crest-stem-${i}`));
+    const tips = [0, 1, 2, 3, 4].map((i) => part(s.parts, `crest-${i}`));
+    for (const [i, st] of stems.entries()) {
+      assert.equal(st.kind, 'cylinder');
+      assert.ok(st.params.radiusBottom! > 1.8 * st.params.radiusTop!, `blade ${i} tapers`);
+      assert.equal(st.scale[0], SEAHORSE_CORONET_BLADE, 'flattened sideways like a crest');
+      assert.equal(tips[i]!.scale[0], SEAHORSE_CORONET_BLADE);
+      // Foot buried in the skin, tip sphere above it.
+      const axis = axisOf(st.rotation, [0, 1, 0]);
+      const c = world(s, st);
+      const foot: Vec3 = [c[0] - (axis[0] * st.params.height!) / 2, c[1] - (axis[1] * st.params.height!) / 2, c[2] - (axis[2] * st.params.height!) / 2];
+      assert.ok(skinGap(s, foot) < -0.03 * u, `blade ${i} foot is buried (${skinGap(s, foot) / u})`);
+      assert.ok(skinGap(s, world(s, tips[i]!)) > 0.03 * u, `tip ${i} stands above the skin`);
+      // Blade top meets the tip sphere: no neck between bead and blade.
+      assert.ok(st.params.radiusTop! < tips[i]!.params.radius! && st.params.radiusTop! > 0.75 * tips[i]!.params.radius!, `tip ${i} caps its blade`);
+      if (i > 0) {
+        const gap = len(sub(foot, (() => { const p = stems[i - 1]!; const a = axisOf(p.rotation, [0, 1, 0]); const q = world(s, p); return [q[0] - (a[0] * p.params.height!) / 2, q[1] - (a[1] * p.params.height!) / 2, q[2] - (a[2] * p.params.height!) / 2] as Vec3; })()));
+        assert.ok(gap < st.params.radiusBottom! + stems[i - 1]!.params.radiusBottom!, `feet ${i - 1} and ${i} overlap (joined)`);
+      }
+    }
+    const ridge = part(s.parts, 'crest-ridge');
+    assert.ok(ridge.params.radius! >= 0.08 * u, 'the shared base ridge is thick enough to join the feet');
+    for (const n of ['crest-ridge', 'crest-stem-0', 'crest-0']) assert.equal(part(s.parts, n).group, 'head', `${n} droops and lifts with the head`);
+    assert.equal(part(s.parts, 'crest-2').color, h === 'fresh' ? crownShade(base().palettes.body.primary) : wiltColor(crownShade(base().palettes.body.primary)));
+  }
+  // The crown top (framing) is the same for every health and is still the tip spheres.
+  assert.equal(SEA('stale').framing.height, SEA('fresh').framing.height);
+  const f = SEA();
+  const top = Math.max(...f.parts.filter((p) => /^crest-\d$/.test(p.name)).map((p) => f.headGroup.pivot[1] + p.position[1] + p.params.radius!));
+  near(f.framing.height, top, 0.02);
+});
+
+test('dorsal fin: one thin, low fin on the back of the trunk below the neck, half buried, derived tone between the skin and the light part tone, outside the tail sway', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const fins = s.parts.filter((p) => p.name.includes('fin'));
+    assert.deepEqual(fins.map((p) => p.name), ['dorsal-fin']);
+    const fin = fins[0]!;
+    assert.equal(fin.group, undefined, 'a trunk part, not in the head group');
+    const c = world(s, fin);
+    const at = ringAt(s, SEAHORSE_FIN_INDEX);
+    assert.ok(c[2] < at.p[2], 'on the back (-z), the creature faces +z');
+    assert.ok(Math.abs(c[0] - at.p[0]) < 0.05 * u, 'on the spine plane');
+    assert.ok(skinGap(s, c) < 0, 'centre inside the skin (half buried)');
+    const r = fin.params.radius!;
+    const out = Math.abs(fin.scale[2]) * r + skinGap(s, c); // how far the fin edge stands out of the skin
+    assert.ok(out > 0.03 * u && out < 0.25 * u, `restrained: stands out ${out / u}`);
+    assert.ok(Math.abs(fin.scale[0]) < 0.15 && fin.scale[1] > Math.abs(fin.scale[2]), 'thin across, long along the spine');
+    const along = axisOf(fin.rotation, [0, 1, 0]);
+    const t = tangentAt(s, SEAHORSE_FIN_INDEX);
+    assert.ok(Math.abs(along[0] * t[0] + along[1] * t[1] + along[2] * t[2]) / len(t) > 0.99, 'long axis along the spine');
+    assert.ok(c[1] < s.headGroup.pivot[1] && c[1] > ringAt(s, 9).p[1], 'on the upper trunk, below the neck base');
+    const m = spineMotionOf(part(s.parts, 'body'), s.headGroup.pivot)!;
+    assert.ok(c[1] - r * fin.scale[1] > m.tailY1, 'entirely above the tail sway range (needs no motion)');
+    const L = lightness(fin.color);
+    const bp = h === 'fresh' ? base().palettes.body.primary : wiltColor(base().palettes.body.primary);
+    const lp = h === 'fresh' ? lightPartTone(base().palettes.body.primary) : wiltColor(lightPartTone(base().palettes.body.primary));
+    assert.ok(L > lightness(bp) && L < lightness(lp), `derived tone between skin and light tone (${fin.color})`);
+  }
+});
+
+test('tail bands: thin rings flush on the tail tube, perpendicular to it, darker derived tone; they follow the tail sway with the skin', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const bands = s.parts.filter((p) => p.name.startsWith('tail-band-'));
+    assert.equal(bands.length, SEAHORSE_TAIL_BANDS.length);
+    assert.deepEqual(s.parts.filter((p) => p.params.tailAccent === 1).map((p) => p.name), bands.map((p) => p.name), 'only the bands carry the sway flag');
+    const body = part(s.parts, 'body');
+    for (const [i, b] of bands.entries()) {
+      const at = ringAt(s, SEAHORSE_TAIL_BANDS[i]!);
+      assert.equal(b.kind, 'torus');
+      assert.equal(b.group, undefined);
+      assert.ok(len(sub(b.position, at.p)) < 0.01 * u, `band ${i} centred on the tail centre line`);
+      const nrmAxis = axisOf(b.rotation, [0, 0, 1]);
+      const t = tangentAt(s, SEAHORSE_TAIL_BANDS[i]!);
+      assert.ok(Math.abs(nrmAxis[0] * t[0] + nrmAxis[1] * t[1] + nrmAxis[2] * t[2]) / len(t) > 0.97, `band ${i} wraps the tube`);
+      const outer = b.params.radius! + b.params.tube!;
+      assert.ok(outer > at.r && outer - at.r < 0.12 * at.r + 0.004 * u, `band ${i} is nearly flush (${(outer - at.r) / at.r})`);
+      assert.ok(b.params.radius! - b.params.tube! < at.r, 'its inner edge is inside the skin (no gap)');
+      assert.ok(lightness(b.color) < lightness(body.color), 'darker derived tone');
+    }
+    // Following the sway: the band vertices deformed with the same function move with the skin point under them.
+    const m = spineMotionOf(body, s.headGroup.pivot)!;
+    const k = m.factor;
+    for (const i of [1, 4, 7]) {
+      const b = bands[i]!;
+      const ax = axisOf(b.rotation, [1, 0, 0]);
+      const surfacePt: Vec3 = [b.position[0] + ax[0] * b.params.radius!, b.position[1] + ax[1] * b.params.radius!, b.position[2] + ax[2] * b.params.radius!];
+      const centre = ringAt(s, SEAHORSE_TAIL_BANDS[i]!).p;
+      const restArr = Float32Array.from([...surfacePt, ...centre].map((x) => x / k));
+      const out = new Float32Array(6);
+      deformSeahorseSpine(restArr, out, m, 2.3, 1, 0);
+      const dBand: Vec3 = [out[0]! * k - surfacePt[0], out[1]! * k - surfacePt[1], out[2]! * k - surfacePt[2]];
+      const dSkin: Vec3 = [out[3]! * k - centre[0], out[4]! * k - centre[1], out[5]! * k - centre[2]];
+      assert.ok(len(dSkin) > 0.01 * u, `band ${i} region sways`);
+      assert.ok(len(sub(dBand, dSkin)) < 0.35 * len(dSkin) + 0.01 * u, `band ${i} moves with the tail (${len(sub(dBand, dSkin)) / u} vs ${len(dSkin) / u})`);
+    }
+  }
+  // Renderer wiring (source): the bands are deformed by the same spine function in the existing frame code; no new loop.
+  const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('part.params.tailAccent === 1') && src.includes('deformSeahorseSpine(a.rest, a.out, sm, motionTime, motion.amplitude, pose.headLift)'));
+  assert.equal((src.match(/requestAnimationFrame\(/g) ?? []).length, 2);
+});
+
+test('the new accents are seahorse-only and leave the approved spine, pivot, droop and framing untouched', () => {
+  for (const f of ['Mammalia', 'Aves', 'Octopodidae', 'Insecta', 'Zzz']) {
+    const sc = buildScene({ ...base(), headFamily: f }, 'fresh');
+    assert.ok(!sc.parts.some((p) => /^(tail-band-|dorsal-fin)/.test(p.name) || p.params.tailAccent !== undefined), f);
+  }
+  const s = SEA();
+  const b = part(s.parts, 'body');
+  (b.points as Vec3[]).forEach((q, i) => assert.ok(len(sub(q, seahorseFromSource(SEAHORSE_SPINE[i]!, unitOf(s)))) < 2e-6, `knot ${i}`));
+  assert.equal(s.headGroup.tilt, 0);
 });
