@@ -59,12 +59,12 @@ function cap(p: P3, a: P3, b: P3, ra: number, rb: number): number {
 }
 
 // ---- the recipe ----
-export const EAR = { c: [0.205, 0.895, -0.03] as P3, r: [0.112, 0.112, 0.07] as P3, turn: 0.42, tilt: -0.2 } as const; // round discs facing forward and out
-export const INNER_EAR = { offset: 0.074, r: [0.07, 0.07, 0.034] as P3 } as const; // the shallow dish on the ear front
+export const EAR = { c: [0.19, 0.908, -0.03] as P3, r: [0.12, 0.0985, 0.07] as P3, turn: 0.42, tilt: -0.2, k: 0.08 } as const; // round discs facing forward and out: 12% lower and 7% wider than 747e045, nearly a circle in the front view, with a soft root
+export const INNER_EAR = { offset: 0.074, r: [0.075, 0.062, 0.03] as P3 } as const; // the shallow dish on the ear front (following the rounder ear)
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
-const FOOT = { c: [0.17, 0.042, 0.09] as P3, r: [0.115, 0.078, 0.155] as P3 } as const; // low centres: a wide, flat sole; the toes a little ahead of the belly
-const ARM = { a: [0.26, 0.61, 0.02] as P3, b: [0.14, 0.43, 0.26] as P3, ra: 0.092, rb: 0.085 } as const; // short, inside the body's outline, bent forward and in: the hands rest on the front of the belly
+const FOOT = { c: [0.16, 0.042, 0.09] as P3, r: [0.115, 0.078, 0.155] as P3 } as const; // low centres: a wide, flat sole; the toes a little ahead of the belly
+const ARM = { a: [0.26, 0.61, 0.02] as P3, b: [0.132, 0.415, 0.265] as P3, ra: 0.1, rb: 0.085 } as const; // short, inside the body's outline, bent forward and in: the hands rest on the front of the belly
 const ARM_K = { root: 0.05, hand: 0.011 } as const; // the arm's fillet with the body: soft at the shoulder, tight at the hand, so a shallow crease shows the paw on the belly
 const PAW = { r: 0.09 } as const; // the paw: a round ball at the arm's end, a little fuller than the forearm
 // The face: a broad, shallow forehead over the eyes, joined with a wide fillet, and the muzzle's own wide fillet below them (the shallow cheek plane), so the
@@ -116,9 +116,9 @@ function bearSdfBase(q: P3): number {
   d = smin(d, ell(p, FOOT.c, FOOT.r), 0.07); // short feet
   d = smin(d, ell(p, BROW.c, BROW.r), BROW.k); // the forehead over the eyes
   d = smin(d, armDist(p), armK(p)); // short arms bent forward, rooted in the body with a soft shoulder and a tight crease at the paw
-  d = smin(d, earDist(p, 1), 0.06); // round ears with filleted roots
+  d = smin(d, earDist(p, 1), EAR.k); // round ears with soft, filleted roots
   d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), MUZZLE_K); // short round muzzle grown out of the face: its wide fillet is the shallow cheek plane
-  return smax(d, -dentDist(p, 1), 0.045); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
+  return smax(d, -dentDist(p, 1), 0.05); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
 }
 const SEAT_R: P3 = [0.06, 0.06, 0.036]; // the eye seat: a bowl about 0.054 wide at the surface and 0.024 deep, a little wider than the eyeball
 // the complete field: the base volumes, the eye seats (one shallow recess per eye, mirrored) and the flat ground
@@ -583,18 +583,31 @@ export function encodeBaked(b: Baked): { bytes: Uint8Array; b64: string } {
   const nt = b.indices.length / 3;
   pushVar(out, nv);
   pushVar(out, nt);
+  // The position deltas and the index offsets (most of them small) are 4-bit varints: 3 value bits and a continuation bit per nibble, two nibbles per byte
+  // (high first), zigzag as the byte varints; the section is padded to a whole byte.
+  const nib: number[] = [];
+  const pushNib = (v: number): void => {
+    let n = zig(v);
+    while (n >= 8) {
+      nib.push((n & 7) | 8);
+      n = Math.floor(n / 8);
+    }
+    nib.push(n);
+  };
   const prev = [0, 0, 0];
   for (let i = 0; i < nv; i++) {
     for (let a = 0; a < 3; a++) {
-      pushVar(out, b.positions[i * 3 + a]! - prev[a]!);
+      pushNib(b.positions[i * 3 + a]! - prev[a]!);
       prev[a] = b.positions[i * 3 + a]!;
     }
   }
   let hw = -1; // high-water mark: each index is stored as how far below (the highest index so far + 1) it is; a new vertex is 0
   for (const t of b.indices) {
-    pushVar(out, hw + 1 - t);
+    pushNib(hw + 1 - t);
     if (t > hw) hw = t;
   }
+  if (nib.length % 2 === 1) nib.push(0);
+  for (let i = 0; i < nib.length; i += 2) out.push(nib[i]! * 16 + nib[i + 1]!);
   for (const v of b.normals) out.push(v & 255);
   for (let c = 0; c < REGION_COUNT; c++) {
     const entries: [number, number][] = [];

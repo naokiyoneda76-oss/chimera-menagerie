@@ -34,21 +34,45 @@ export function bearBaked(): BearBaked {
   };
   const nv = next();
   const nt = next();
+  // the position deltas and the index offsets: 4-bit varints (3 value bits and a continuation bit), two per byte, high first, padded to a whole byte
+  let half = 0; // 0: the high nibble of the byte at `at` is next, 1: the low one
+  const nib = (): number => {
+    const byte = bin.charCodeAt(at);
+    if (half === 0) {
+      half = 1;
+      return byte >> 4;
+    }
+    half = 0;
+    at++;
+    return byte & 15;
+  };
+  const nextNib = (): number => {
+    let n = 0;
+    let mul = 1;
+    for (;;) {
+      const v = nib();
+      n += (v & 7) * mul;
+      if (v < 8) break;
+      mul *= 8;
+    }
+    return n % 2 === 0 ? n / 2 : -(n + 1) / 2;
+  };
   const positions = new Float32Array(nv * 3);
   const prev = [0, 0, 0];
   for (let i = 0; i < nv; i++) {
     for (let a = 0; a < 3; a++) {
-      prev[a] = prev[a]! + next();
+      prev[a] = prev[a]! + nextNib();
       positions[i * 3 + a] = prev[a]! / BEAR_MESH_QUANT;
     }
   }
   const indices = new Uint16Array(nt * 3);
   let hw = -1; // high-water mark: each index is stored as how far below (the highest index so far + 1) it is; a new vertex is 0
   for (let i = 0; i < indices.length; i++) {
-    const t = hw + 1 - next();
+    const t = hw + 1 - nextNib();
     indices[i] = t;
     if (t > hw) hw = t;
   }
+  if (half === 1) at++; // the padding nibble
   const normals = new Float32Array(nv * 3);
   for (let i = 0; i < nv; i++) {
     const s8 = (v: number): number => (v > 127 ? v - 256 : v);
