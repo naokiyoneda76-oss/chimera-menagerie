@@ -572,7 +572,7 @@ test('bear: derived colours are the app palette: surface = body primary, head, l
   assert.equal(w.params.headRgb, parseInt(wiltColor(m.palettes.head.primary).slice(1), 16));
 });
 
-test('bear: small face landmarks on the head: dark seated eyes mirrored and level, small ears on the rear skull, nose at the muzzle tip, a lip line', () => {
+test('bear: small face landmarks on the head: dark seated eyes mirrored and level, round ears at the upper skull corners, a nose pad at the muzzle end', () => {
   const s = BEAR();
   const m = ursus();
   const l = part(s.parts, 'eye-left');
@@ -588,9 +588,9 @@ test('bear: small face landmarks on the head: dark seated eyes mirrored and leve
   assert.ok(nose.position[2] > Math.max(l.position[2], part(s.parts, 'ear-left').position[2]), 'the nose is the most forward landmark');
   assert.ok(nose.position[1] < l.position[1], 'the nose is below the eyes (a nose-down head)');
   assert.ok(part(s.parts, 'ear-left').position[1] > l.position[1], 'the ears are above the eyes');
-  assert.ok((part(s.parts, 'ear-left').params.radius ?? 0) < 0.2 * s.framing.height * 0.5, 'small ears');
-  assert.equal(part(s.parts, 'mouth').kind, 'tube');
+  assert.ok(Math.abs(part(s.parts, 'ear-left').position[0]) > Math.abs(l.position[0]) * 0.8, 'the ears are at the sides of the skull, not behind the eyes on the centre line');
   assert.equal(part(s.parts, 'muzzle').color, lightPartTone(m.palettes.head.primary));
+  assert.ok(!s.parts.some((p) => p.name === 'mouth' || p.name === 'mouth-philtrum' || p.name.startsWith('brow') || p.name.startsWith('cheek')), 'add-on mouth stripe, brow bars and cheek buttons are gone');
   assert.equal(part(s.parts, 'tail').group, undefined);
 });
 
