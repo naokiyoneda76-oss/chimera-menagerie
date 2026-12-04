@@ -2487,30 +2487,45 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   // dome travels over the eye along stored key poses (`blink`); at t = 1 the eye is a closed skin surface. The renderer only applies the keys.
   const E = BUTTERFLY_EYE;
   const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
+  // (R8) The framing pass (nominalHeight: nominalTop 0, always Fresh) only reads the tops of the rest poses: it skips the blink keys (sink depths, lid keys and
+  // their turn search). The only rest pose that depends on them is the hidden Fresh lid, which lies 0.01 H under the skin and is never the top.
+  const restOnly = o.nominalTop === 0;
   const rEye = sp.radiusAtDemoY(BF_HEAD_Y + (E.y * Hb) / sy); // head radius at the eye height
   const zs = Math.sqrt(Math.max(0, rEye * rEye - (E.x * Hb) ** 2)) / Hb;
   // Signed distance of a point of the head frame (relative to the neck base, scene units) to the head surface: the distance to the spine centre line minus the
   // radius profile at the nearest place (negative inside).
+  // (R8) The nearest place on the centre line is searched exactly as in R7 (41 coarse samples, then 5 halving steps of +-step from the best one), but the
+  // centre point and the radius of every sample u are computed once per scene and reused, and squared distances choose the sample (the distance itself is
+  // taken once): the same u values and the same nearest sample as R7, so the same results.
+  const centreAt = new Map<number, Vec3>();
+  const radiusAt = new Map<number, number>();
+  const centre = (u: number): Vec3 => {
+    let c = centreAt.get(u);
+    if (c === undefined) { c = sp.bentPoint(u); centreAt.set(u, c); }
+    return c;
+  };
+  const coarse: Vec3[] = [];
+  for (let i = 0; i <= 40; i++) coarse.push(centre(0.4 + (0.6 * i) / 40));
   const faceGap = (P: Vec3): number => {
-    const dist = (u: number): number => {
-      const c = sp.bentPoint(u);
-      return Math.hypot(P[0] + pivot[0] - c[0], P[1] + pivot[1] - c[1], P[2] + pivot[2] - c[2]);
-    };
+    const px = P[0] + pivot[0], py = P[1] + pivot[1], pz = P[2] + pivot[2];
+    const d2 = (c: Vec3): number => (px - c[0]) ** 2 + (py - c[1]) ** 2 + (pz - c[2]) ** 2;
     let bu = 0.4;
     let best = Infinity;
     for (let i = 0; i <= 40; i++) {
-      const u = 0.4 + (0.6 * i) / 40;
-      const d = dist(u);
-      if (d < best) { best = d; bu = u; }
+      const d = d2(coarse[i]!);
+      if (d < best) { best = d; bu = 0.4 + (0.6 * i) / 40; }
     }
     for (let step = 0.015; step > 0.0005; step /= 2) {
       for (const u of [bu - step, bu + step]) {
         if (u < 0.4 || u > 1) continue;
-        const d = dist(u);
+        const d = d2(centre(u));
         if (d < best) { best = d; bu = u; }
       }
     }
-    return best - sp.radiusAtDemoY(sp.demoYAt(bu));
+    const c = centre(bu);
+    let r = radiusAt.get(bu);
+    if (r === undefined) { r = sp.radiusAtDemoY(sp.demoYAt(bu)); radiusAt.set(bu, r); }
+    return Math.hypot(px - c[0], py - c[1], pz - c[2]) - r;
   };
   const eulerXYZ = (q: Vec3, r: Vec3): Vec3 => {
     const cz = Math.cos(r[2]), sz = Math.sin(r[2]);
@@ -2574,9 +2589,9 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
       const scale = bv3(1, (l.size[1]! / l.size[0]!) * wy, l.size[2]! / l.size[0]!);
       const ax: Vec3 = [(l.size[0]! / 2) * Hb, (l.size[1]! / 2) * Hb * wy, (l.size[2]! / 2) * Hb];
       const pos = at(l.dz, l.up);
-      const gaps = capPoints(pos, ax, l.rv).map((p) => faceGap(p));
-      let sink = Math.max(0, 1.25 * Math.max(...gaps) + 0.004 * Hb) / Hb; // depth (H) that puts the whole front cap inside the head
-      while (sink < 0.3 && capPoints(at(l.dz - sink, l.up), ax, l.rv).some((p) => faceGap(p) > -0.002 * Hb)) sink += 0.005; // (curved faces: go on until it is)
+      const gaps = restOnly ? [] : capPoints(pos, ax, l.rv).map((p) => faceGap(p));
+      let sink = restOnly ? 0 : Math.max(0, 1.25 * Math.max(...gaps) + 0.004 * Hb) / Hb; // depth (H) that puts the whole front cap inside the head
+      while (!restOnly && sink < 0.3 && capPoints(at(l.dz - sink, l.up), ax, l.rv).some((p) => faceGap(p) > -0.002 * Hb)) sink += 0.005; // (curved faces: go on until it is)
       return { ...l, hl, scale, ax, pos, closed: at(l.dz - sink, l.up) };
     });
     const eyeCentre = at(E.ballDz, 0);
@@ -2594,10 +2609,11 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     const halfAt = (t: number): number => 0.06 + 0.035 * clamp01((t - HOLD_T) / (1 - HOLD_T));
     const lidScale = (bl: number, d: number, xf: number = E.lidWidth): Vec3 => bv3(xf, bl / Rl, d / Rl);
     const lidAxes = (bl: number, d: number, xf: number = E.lidWidth): Vec3 => [xf * Rl * Hb, bl * Hb, d * Hb];
-    const lidKey = (t: number, R: Vec3 = lidRot): { t: number; position: Vec3; scale: Vec3 } => { // (absolute here, turned into offsets below)
-      const bl = halfAt(t);
-      const yc = edgeAt(t) + bl;
-      // the layer samples at this blink amount that stand out of the face under the lid footprint must lie inside the lid
+    // the layer samples at blink amount t that stand out of the face under the lid footprint must lie inside the lid (independent of the lid turn: once per t)
+    const needMemo = new Map<number, Vec3[]>();
+    const needAt = (t: number, bl: number): Vec3[] => {
+      const hit = needMemo.get(t);
+      if (hit !== undefined) return hit;
       const need: Vec3[] = [];
       for (const l of specs) {
         for (const p of capPoints(posAt(l, t), l.ax, l.rv)) {
@@ -2606,6 +2622,13 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
           if (v[1] / Hb >= edgeAt(t) + 0.3 * bl) need.push(p); // (the lid's own lower rim is too thin to hold anything)
         }
       }
+      needMemo.set(t, need);
+      return need;
+    };
+    const lidKey = (t: number, R: Vec3 = lidRot): { t: number; position: Vec3; scale: Vec3 } => { // (absolute here, turned into offsets below)
+      const bl = halfAt(t);
+      const yc = edgeAt(t) + bl;
+      const need = needAt(t, bl);
       // the thinnest dome (depth d) that holds them; its centre moves along the lid's own axis from the face point at the lid height, only as far out as the
       // apex needs to clear the face by 0.009 Hb (the tap lift moves the skin about 0.008 H out at the eye)
       const base = at(0, yc);
@@ -2628,16 +2651,27 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
       return fallback!;
     };
     // refine the lid turn per eye (posture lean and bulk change the skin around the eye): coordinate descent on the largest rim height of the closing lid
-    const rimHeight = (R: Vec3): number => {
+    // (R8) A turn is only compared with the best one so far, and the best only goes down: the measurement of a turn stops as soon as its height reaches the
+    // current best (it cannot win, now or later), so every decision and the chosen turn are the ones of R7. Turns already measured are not measured again.
+    const rimMemo = new Map<string, number>(); // (a lower bound when the measurement stopped early: still not below any later best)
+    const rimHeight = (R: Vec3, bound = Infinity): number => {
+      const key = `${R[0]},${R[1]},${R[2]}`;
+      const hit = rimMemo.get(key);
+      if (hit !== undefined) return hit;
       let worst = -Infinity;
       for (const t of [0.7, 1]) {
         const k = lidKey(t, R);
         const ax: Vec3 = [k.scale[0] * Rl * Hb, k.scale[1] * Rl * Hb, k.scale[2] * Rl * Hb];
-        for (const q of capPoints(k.position, ax, R)) worst = Math.max(worst, faceGap(q));
+        for (const q of capPoints(k.position, ax, R)) {
+          worst = Math.max(worst, faceGap(q));
+          if (worst >= bound) break;
+        }
+        if (worst >= bound) break;
       }
+      rimMemo.set(key, worst);
       return worst;
     };
-    {
+    if (!restOnly) {
       let best = rimHeight(lidRot);
       for (const step of [8, 4, 2].map((d) => (d * Math.PI) / 180)) {
         for (let moved = true, n = 0; moved && n < 6; n++) {
@@ -2645,13 +2679,13 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
           for (const [i, sgn] of [[0, 1], [0, -1], [1, 1], [1, -1]] as const) {
             const R: Vec3 = [lidRot[0], lidRot[1], 0];
             R[i] = R[i]! + sgn * step;
-            const h = rimHeight(bv3(R[0], R[1], 0));
+            const h = rimHeight(bv3(R[0], R[1], 0), best - 1e-6);
             if (h < best - 1e-6) { best = h; lidRot = bv3(R[0], R[1], 0); moved = true; }
           }
         }
       }
     }
-    const lidKeys = [0.4, 0.7, 1].map((t) => lidKey(t));
+    const lidKeys = restOnly ? [] : [0.4, 0.7, 1].map((t) => lidKey(t));
     type Keys = { keys: { t: number; offset: Vec3; scale: Vec3 }[] };
     const off = (p: Vec3, rest: Vec3): Vec3 => bv3(p[0] - rest[0], p[1] - rest[1], p[2] - rest[2]);
     const held = (rest: Vec3, scale: Vec3): Keys => ({ keys: [{ t: HOLD_T, offset: [0, 0, 0], scale }, ...lidKeys.map((k) => ({ t: k.t, offset: off(k.position, rest), scale: k.scale }))] });
