@@ -9,7 +9,7 @@ import { owlPartPose } from './owl-motion.ts';
 import { REACTION_MS, reactionPose } from './interaction.ts';
 import {
   OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface, OwlWing,
-  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlLobeRho, owlFeatherLayout, owlFeatherLayouts, owlHemY, owlLoftAxis, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
+  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlLobeRho, OWL_MANTLE_HEM_ROLL, owlFeatherLayout, owlFeatherLayouts, owlHemY, owlLoftAxis, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
   owlTuftFeather, type OwlLoftSpec, type OwlShape,
 } from './owl-body.ts';
 
@@ -182,8 +182,12 @@ test('owl folded wing and mantle (R4, R5, R7): one wing mass per side from the u
   assert.equal(caps.length, 1, 'one covert cap');
   const cap = caps[0]!;
   assert.ok(cap.pathTop === vol.top && cap.pathBottom === vol.bottom && cap.axis0 === vol.axis0 && cap.axis1 === vol.axis1 && cap.bend === vol.bend, 'on the wing path');
-  assert.ok(Math.abs(cap.top - vol.top) < 0.05 && cap.bottom > 1.1, `from the shoulder (${cap.top}) to above the lower flank (${cap.bottom})`);
-  assert.ok(cap.half >= 0.55 && cap.thick <= 0.04 && cap.edgePow >= 1.5, 'broad, thin, softening toward the outline');
+  // R9 (replacing R7's cap that ended above the lower flank, at y 1.15, which left a hard step under the shoulder and a second edge above the flight feathers): ONE wing cover
+  // from the shoulder over the flank down to the lower wing, its lower edge a hem that slopes down toward the back with 3 soft, shallow rounded tips; narrower (half 0.52;
+  // R7 0.62) so most of it lies on the wing mass, still thin and softening toward its outline
+  assert.ok(Math.abs(cap.top - vol.top) < 0.05 && cap.bottom < 0.8 && cap.bottom > vol.bottom + 0.15, `from the shoulder (${cap.top}) to the lower wing (${cap.bottom}), above the wing tip`);
+  assert.ok(cap.lens === 7 && cap.hem !== undefined && (cap.hem.slope ?? 0) > 0 && cap.hem.soft === true && cap.hem.lobes === 3 && cap.hem.depth / Hu <= 0.03, 'a sloping hem with 3 soft shallow tips');
+  assert.ok(cap.half >= 0.45 && cap.thick <= 0.04 && cap.edgePow >= 1.5, 'broad, thin, softening toward the outline');
   assert.ok(flight.length >= 3 && flight.length <= 5, `${flight.length} flight feathers`);
   for (const f of flight) {
     assert.ok(f.lens === 4 && f.half <= 0.25 && f.thick <= 0.04, 'narrow, thin, pointed');
@@ -191,6 +195,9 @@ test('owl folded wing and mantle (R4, R5, R7): one wing mass per side from the u
     assert.ok(f.axis1 < f.axis0 - 0.5, 'down and back');
     assert.ok(f.axis1 + f.half * 0.3 <= -Math.PI / 2 + 1.5 && Math.abs(f.axis1 + Math.PI / 2) >= 0.43, 'the tip stays off the tail root');
     assert.ok(cap.under === undefined || cap.under.includes(f), 'the cap lies over the root');
+    // R9: the root is under the cover and the tip shows below its hem (only the tips step)
+    assert.ok(owlLoftHeight(cap, 1, f.top - 0.03, owlLoftAxis(f, f.top - 0.03)) > 0, 'the root is under the cover');
+    assert.equal(owlLoftHeight(cap, 1, f.bottom + 0.04, owlLoftAxis(f, f.bottom + 0.04)), 0, 'the tip shows below the hem');
   }
   const tipAngles = flight.map((f) => f.axis1);
   for (let i = 1; i < tipAngles.length; i++) assert.ok(tipAngles[i]! < tipAngles[i - 1]! && flight[i]!.under!.includes(flight[i - 1]!), 'fanned front to back, each over the one in front');
@@ -318,6 +325,44 @@ test('owl folded wing and mantle (R4, R5, R7): one wing mass per side from the u
       assert.ok(moved < 0.007, `group ${group} theta ${theta.toFixed(3)} roll ${roll}: the feathers follow the moving surface (${moved})`);
     }
   }
+});
+
+test('owl shoulder to hip (R9): one continuous outer wing surface - far fewer height steps over 0.01 between neighbouring samples than R8 (491), the shoulder no steeper than a slope of 1, no bare gap between the cover and the flight feathers along each feather, and the mantle hem rolls off from 72% of each column', () => {
+  const L = owlFeatherLayouts(0, 1);
+  const wing = L.filter((e) => !e.mantle).map((e) => e.spec);
+  const H = (y: number, p: number): number => Math.max(0, ...wing.map((sp) => owlLoftHeight(sp, 1, y, p)));
+  const ny = 160;
+  const np = 220;
+  const g: number[][] = [];
+  for (let i = 0; i < ny; i++) {
+    const row: number[] = [];
+    for (let j = 0; j < np; j++) row.push(H(1.95 - i * 0.01, -1.9 + j * 0.01));
+    g.push(row);
+  }
+  let steps = 0;
+  let shoulder = 0;
+  for (let i = 0; i < ny; i++) {
+    for (let j = 0; j < np; j++) {
+      for (const [di, dj] of [[1, 0], [0, 1]] as const) {
+        if (i + di >= ny || j + dj >= np) continue;
+        const st = Math.abs(g[i + di]![j + dj]! - g[i]![j]!);
+        if (st > 0.01) steps++;
+        if (1.95 - i * 0.01 > 1.5 && st > 0.01) shoulder++;
+      }
+    }
+  }
+  assert.ok(steps <= 300, `steps over 0.01: ${steps} (R8 491)`);
+  assert.ok(shoulder <= 120, `steps over 0.01 on the shoulder (y above 1.5): ${shoulder} (R8 226)`);
+  // along each flight feather's axis from its root to its tip, every sample is covered by the cover or a flight feather (no bare wing mass or body between them)
+  const cover = wing.find((sp) => sp.lens === 7)!;
+  const flights = wing.filter((sp) => sp.lens === 4);
+  for (const f of flights) {
+    for (let y = f.top - 0.03; y > f.bottom + 0.05; y -= 0.02) {
+      const p = owlLoftAxis(f, y);
+      assert.ok(owlLoftHeight(cover, 1, y, p) > 0 || flights.some((q) => owlLoftHeight(q, 1, y, p) > 0), `covered at y ${y.toFixed(2)}`);
+    }
+  }
+  assert.equal(OWL_MANTLE_HEM_ROLL, 0.72);
 });
 
 test('owl shoulder overlap (R6): the mantle\'s rounded tips run on over each wing shoulder (visible overlap on the wing top at least 15%, R5 6.5%; tips below y 1.45), still 5 shallow tips with a closed hem; its top arc fades into the body\'s back tone in Fresh and Wilted; no other feather is tinted', () => {

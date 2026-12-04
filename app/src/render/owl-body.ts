@@ -777,9 +777,13 @@ export interface OwlHem {
   depth: number;
   crown: number; // the top edge: the loft's top at the centre, falling by crown x (1 - sqrt(1 - u^2)) toward the sides (a circular arc: flat over the nape, no peak)
   shoulder?: number; // R6: the outer half of the hem (|u| from 0.5 to 1) drops by this much more, so the outer tips run down onto the wing shoulders (0 = R5)
+  slope?: number; // R9: the hem rises by slope x u toward the front (u > 0) and falls toward the back: a diagonal lower edge on the folded wing (0 = symmetric)
+  soft?: boolean; // R9: rounded notches between the tips too (depth x cos^2 instead of |cos|: no cusp anywhere on the edge)
 }
-export const owlHemY = (h: OwlHem, u: number): number =>
-  h.base - h.droop * u * u - (h.shoulder ?? 0) * sstep(0.5, 1, Math.abs(u)) - h.depth * Math.abs(Math.cos((Math.PI * h.lobes * u) / 2));
+export const owlHemY = (h: OwlHem, u: number): number => {
+  const c = Math.cos((Math.PI * h.lobes * u) / 2);
+  return h.base - h.droop * u * u - (h.shoulder ?? 0) * sstep(0.5, 1, Math.abs(u)) - h.depth * (h.soft ? c * c : Math.abs(c)) + (h.slope ?? 0) * u;
+};
 // Shares of the loft length where the column at u starts (the top arc) and ends (the hem; 1 at its lowest point, which is the loft's bottom).
 const hemStart = (W: OwlLoftSpec, u: number): number => (W.hem === undefined ? 0 : (W.hem.crown * (1 - Math.sqrt(Math.max(0, 1 - u * u)))) / (W.top - W.bottom));
 const hemEnd = (W: OwlLoftSpec, u: number): number => (W.hem === undefined ? 1 : (W.top - owlHemY(W.hem, u)) / (W.top - W.bottom));
@@ -807,6 +811,8 @@ const loftShape = (s: number, sp: OwlLoftSpec): number =>
     ? Math.pow(Math.sin(Math.PI * Math.pow(s, sp.round)), 0.7) // a feather: widest at about 40% of its length, pointed (round < 1) or blunt (round near 1) at the tip
     : sp.lens === 6
     ? Math.sqrt(sstep(0, 0.2, s)) * (1 - 0.85 * Math.pow(s, 1.8)) * Math.sqrt(1 - sstep(0.9, 1, s)) // R7 wing mass: a round shoulder, full through the flank, tapering to the tip
+    : sp.lens === 7
+    ? Math.sqrt(sstep(0, 0.2, s)) * (1 - 0.45 * Math.pow(s, 1.4)) // R9 wing cover: a round shoulder narrowing toward the hem (its lower edge is the hem, not a point)
     : sp.lens === 5
     ? 0.8 + 0.2 * smooth(0, 0.7, s) // a mantle: nearly its full width from the nape down (its top edge is the crown arc, its lower edge the hem)
     : sp.lens === 3
@@ -849,6 +855,21 @@ function loftHeightAt(W: OwlLoftSpec, scale: number, y: number, psi: number, asU
     if (!(t > 0 && t < 1)) return 0;
     return Math.max(0, owlLoftOffset(W, scale, s, a / edge, d) + owlUnderHeight(W, scale, y, psi));
   }
+  if (W.lens === 7) {
+    // R9 wing cover: a signed position across (u > 0 toward the front: its hem slopes), cut at the hem. As a layer under the mantle it keeps a short fall-off band beyond
+    // its outline and below its hem, so the mantle rises over its rim in a ramp, like over every other tier
+    const us = wrapPi(psi - axis) / (edge || 1e-9);
+    if (d > 1e-6 && a < edge) {
+      const t = hemT(W, s, us);
+      if (t > 0 && t < 1) return Math.max(0, owlLoftOffset(W, scale, s, us, d) + owlUnderHeight(W, scale, y, psi));
+    }
+    if (!asUnder || d <= 1e-6) return 0;
+    const band = 0.4 * edge + 0.045;
+    const fA = a < edge ? 1 : a < edge + band ? sstep(0, 1, (edge + band - a) / band) : 0;
+    const below = owlHemY(W.hem!, Math.max(-1, Math.min(1, us))) - y;
+    const fB = below <= 0 ? 1 : below < 0.06 ? sstep(0, 1, (0.06 - below) / 0.06) : 0;
+    return Math.max(0, (-W.sink + W.lift) * scale * fA * fB);
+  }
   if (a < edge && d > 1e-6) return Math.max(0, owlLoftOffset(W, scale, s, a / edge, d) + owlUnderHeight(W, scale, y, psi));
   if (!asUnder) return 0;
   const band = 0.4 * edge + 0.045;
@@ -869,6 +890,10 @@ const owlLoftOffset = (W: OwlLoftSpec, scale: number, s: number, u: number, d: n
       ? // R7: rises out of the body at the very top, thickest just below (the upper root) and thinning down; the centre always stands at least the sink above the body, so
         // no part of the mass lies just under the body surface (no coincident surfaces down to the tip)
         (W.sink + (W.thick - W.sink) * sstep(0, W.rootLen, s) * Math.pow(1 - s, W.thickPow)) * scale
+      : W.lens === 7
+      ? // R9: grows out of the shoulder (0 at the top), thins toward the hem and rolls down onto the layer under it over the last 30% of each column, so the cover ends in
+        // soft, shallow feather tips (no raised plate edge)
+        W.thick * scale * sstep(0, W.rootLen, s) * (1 - 0.5 * hemT(W, s, u)) * Math.sqrt(Math.max(0, 1 - smooth(OWL_COVER_ROLL, 1, hemT(W, s, u))))
       : W.lens === 5
       ? W.thick * scale * smooth(0, W.rootLen, hemT(W, s, Math.abs(u))) * Math.sqrt(Math.max(0, 1 - smooth(OWL_MANTLE_HEM_ROLL, 1, hemT(W, s, Math.abs(u)))))
       : W.thick * scale * Math.pow(d, W.thickPow) * (W.lens === 1 || W.lens === 2 ? 1 : 1 - 0.4 * s);
@@ -930,15 +955,15 @@ export class OwlWing {
     };
     for (let r = 0; r < R; r++) {
       const q = r / (R - 1);
-      if (W.lens === 5) {
-        // the mantle: each column runs from the top arc to the hem at its own u (the end rows keep their exact heights, the others sit on the nearest ring)
+      if (W.lens === 5 || W.lens === 7) {
+        // the mantle and (R9) the wing cover: each column runs from the top arc to the hem at its own u (the end rows keep their exact heights, the others sit on the nearest ring)
         for (let c = 0; c < C; c++) {
           const u = (2 * c) / (C - 1) - 1;
           const s0 = hemStart(W, u);
           const y0 = W.top + (W.bottom - W.top) * (s0 + q * (hemEnd(W, u) - s0));
           const i = nearestRing(y0);
           place(r * C + c, i, r === 0 || r === R - 1 ? y0 : sp.uy[i]!, u);
-          this.fade[r * C + c] = 1 - sstep(0, OWL_MANTLE_FADE, q);
+          if (W.lens === 5) this.fade[r * C + c] = 1 - sstep(0, OWL_MANTLE_FADE, q);
         }
         continue;
       }
@@ -1233,7 +1258,7 @@ export const OWL_WING_PATH = { top: 1.9, bottom: 0.3, axis0: -0.92, axis1: -1.15
 // R7: the wing mass is a lens-6 loft. It is thickest at the upper root (0.17 at about 16% of its length; R6 0.13 at about 30%), thins steadily to the tip, and its height
 // meets the body tangentially across the width (edgePow 2) and at the top (it grows out of the shoulder from 0), so the root is filled and the body's roundness continues
 // into it; there is no plate edge. Its edge is sunk 0.015, enough for a clean intersection with the body.
-const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, ...OWL_WING_PATH, rows: 56, cols: 33, half: 0.7, thick: 0.2, sink: 0.08, lift: 0, round: 0.5, lens: 6, edgePow: 1.5, rootLen: 0.2, thickPow: 1.0, reach: 0, reachPow: 2 };
+const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, ...OWL_WING_PATH, rows: 56, cols: 33, half: 0.7, thick: 0.2, sink: 0.08, lift: 0, round: 0.5, lens: 6, edgePow: 1.5, rootLen: 0.3, thickPow: 1.0, reach: 0, reachPow: 2 };
 // The mantle (R5): ONE shallow surface over the upper back, centred on the back's centre line and built once (by the right side's mesh), so there is no seam at the
 // midline. Its top edge is a circular arc over the nape (2.42 at the centre, 0.92 of the height, falling by 0.5 toward the sides), it keeps nearly its full width (half width
 // 1.2 rad: it ends just behind each side line, on the wing tops) down to the shoulders, and only its lower edge is shaped: 5 shallow rounded feather tips (depth 0.06), the
@@ -1246,7 +1271,11 @@ export const OWL_MANTLE = { group: 0, top: 2.42, half: 1.35, thick: 0.035 } as c
 // R6: the mantle's colour fades from the body's back tone (the scene's edgeColor of the dark feathers) at its top arc to its own colour over the first 45% of each column,
 // so its upper edge has no hard colour step; the hem keeps its contrast.
 export const OWL_MANTLE_FADE = 0.45;
-export const OWL_MANTLE_HEM_ROLL = 0.82; // R6: start of the hem's roll-off along each column (R5 0.65)
+// R9: the wing cover's lower edge: at 0.8 on the wing's axis, 0.18 higher at its front edge and 0.18 lower at its back edge, 3 soft tips 0.07 deep; it rolls onto the
+// layers under it from 70% of each column
+export const OWL_COVER_HEM: OwlHem = { base: 0.8, droop: 0, lobes: 3, depth: 0.07, crown: 0, slope: 0.18, soft: true };
+export const OWL_COVER_ROLL = 0.7;
+export const OWL_MANTLE_HEM_ROLL = 0.72; // start of the hem's roll-off along each column (R9; R6 to R8 0.82, R5 0.65): the mantle eases onto the wing covers in a longer, softer edge
 export function owlFeatherLayouts(spread: number, side = 1): { group: number; spec: OwlLoftSpec; mantle?: boolean }[] {
   const out: { group: number; spec: OwlLoftSpec; mantle?: boolean }[] = [];
   const base = { ...OWL_WING, cols: 21, sink: 0, thick: 0.03, edgePow: 1.6, thickPow: 0.8, rootLen: 0.3, lift: 0.007 + spread * 0.02, lens: 0, reach: 0, reachPow: 2.2 };
@@ -1261,20 +1290,25 @@ export function owlFeatherLayouts(spread: number, side = 1): { group: number; sp
   out.push({ group: 2, spec: OWL_VOLUME });
   // R7: four short flight feathers (dark) at the lower wing, each pointing down and back from the mid flank, fanned from the front to the back edge of the wing and laid
   // front to back so each lies over the one in front (only their tips step), then ONE rounded covert cap (tan) from the shoulder over their roots.
+  // R9: three short, thin, blunt flight feathers (dark), fanned front to back and pointing down and back; their roots lie under the wing cover, so only their rounded tips
+  // show below its hem (R7/R8: four longer blades starting under a cap that ended at y 1.15, which left a hard step and a second edge on the flank)
   const flight = [
     // da: the root's angle from the wing's own axis at the root height; tip: the tip's angle (side-local), fanned down and back but never past -1.08 (the tail root
-    // keeps its clearance: no wing layer comes nearer than 0.43 rad to the back centre line, as in R4 to R6)
-    { top: 1.3, bottom: 0.52, da: 0.32, tip: -0.55 },
-    { top: 1.28, bottom: 0.44, da: 0.15, tip: -0.75 },
-    { top: 1.26, bottom: 0.38, da: -0.02, tip: -0.92 },
-    { top: 1.24, bottom: 0.34, da: -0.19, tip: -1.08 },
+    // keeps its clearance: no wing layer comes nearer than 0.43 rad to the back centre line, as in R4 to R8)
+    { top: 1.05, bottom: 0.5, da: 0.26, tip: -0.62 },
+    { top: 1.0, bottom: 0.41, da: 0.04, tip: -0.86 },
+    { top: 0.95, bottom: 0.35, da: -0.18, tip: -1.08 },
   ];
   for (const f of flight) {
     const a0 = owlLoftAxis(OWL_VOLUME, f.top) + f.da;
     const a1 = f.tip;
-    lay(0, { top: f.top, bottom: f.bottom, axis0: a0, axis1: a1, half: 0.24, lens: 4, round: 0.75, thick: 0.03, edgePow: 1.6, rows: 34, cols: 15, reach: spread * 0.12 });
+    lay(0, { top: f.top, bottom: f.bottom, axis0: a0, axis1: a1, half: 0.24, lens: 4, round: 0.9, thick: 0.02, edgePow: 1.8, rows: 34, cols: 15, reach: spread * 0.12 });
   }
-  lay(1, { ...wing, top: 1.89, bottom: 1.15, half: 0.62, round: 0.4, thick: 0.03, edgePow: 1.8, rootLen: 0.3, rows: 30 }); // the covert cap: a rounded shoulder, down to y 1.15
+  // R9: ONE wing cover (tan) on the wing's own path, from the shoulder down over the flank: it narrows as it goes and ends on a lower edge that slants down toward the back
+  // (OWL_COVER_HEM) with 3 soft rounded tips over the flight feathers' roots; it thins and rolls onto the layers under it before that edge
+  let coverBottom = Infinity;
+  for (let i = 0; i <= 400; i++) coverBottom = Math.min(coverBottom, owlHemY(OWL_COVER_HEM, -1 + i / 200));
+  lay(1, { ...wing, top: 1.89, bottom: coverBottom, half: 0.52, lens: 7, thick: 0.03, edgePow: 1.8, rootLen: 0.25, rows: 44, cols: 31, hem: OWL_COVER_HEM });
   // The mantle: built by the right side only, in its coordinates (psi as seen from +x), over both wings (the left wing is the right one mirrored, psi -> pi - psi).
   if (side >= 0) {
     // psi -> pi - psi flips the axis path, its bow included
