@@ -1530,8 +1530,9 @@ const KOALA_SKULL_CENTRE_H = KOALA_BODY_TOP_PER_H + 0.055; // the head frame ori
 export const KOALA_NOSE = { size: [0.17, 0.21, 0.11], y: 0.665 - KOALA_SKULL_CENTRE_H, front: 0.055 } as const; // front: how far the nose front stands out of the head surface (H)
 export const KOALA_SMILE = { y: 0.55 - KOALA_SKULL_CENTRE_H, halfWidth: 0.045, lift: 0.018, radius: 0.0075 } as const;
 export const KOALA_MOUTH_SLOT = { size: [0.036, 0.016, 0.03], y: 0.544 - KOALA_SKULL_CENTRE_H, front: 0.008 } as const; // the slightly open centre of the smile
-export const KOALA_SOCKET = { size: [0.108, 0.1, 0.06], dz: -0.038 } as const; // darker skin ring that recesses each eye
-export const KOALA_EYE = { x: 0.135, dy: 0.735 - 0.665, ball: [0.088, 0.082, 0.05], iris: [0.076, 0.074, 0.02], pupil: [0.05, 0.05, 0.014], highlight: 0.015 } as const; // dy: above the nose centre (eyes at 0.735H)
+export const KOALA_EYE_DZ = { ball: -0.022, iris: -0.004, pupil: 0.001, highlight: 0.002 } as const; // offsets of the layers along the turned surface normal (H): thin steps, the ball front just on the surface
+export const KOALA_SOCKET = { size: [0.105, 0.092, 0.05], dz: -0.03 } as const; // darker skin ring that recesses each eye
+export const KOALA_EYE = { x: 0.135, dy: 0.735 - 0.665, ball: [0.09, 0.074, 0.04], iris: [0.08, 0.066, 0.016], pupil: [0.046, 0.046, 0.012], highlight: 0.015, follow: 1 } as const; // dy: above the nose centre (eyes at 0.735H)
 // Near-black nose: the head hue at lightness 0.07 and saturation at most 0.25, so it stays dark against any head and ear colour.
 export function koalaNoseShade(primary: string, lightness = 0.07): string {
   const [h, s] = rgbToHsl(primary);
@@ -1648,36 +1649,62 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   const eyeY = N.y + Ey.dy;
   const wy = wilted ? WILT_EYE_SCALE_Y : 1;
   const zs = sweepFront(sweep, Ey.x * Hk, k.pivot[1] + cy + eyeY * Hk) / Hk; // on the unified surface at the eye's height (rest pose; the crown turns rigidly with the head)
-  const socketColor = col(mixHex(body.primary, headShade(body.primary), 0.15));
+  const socketColor = col(mixHex(body.primary, headShade(body.primary), 0.08));
+  // Round 9: every eye layer is a thin disc lying on the head surface. The head side slopes away from the front, so a disc that faces straight ahead sticks
+  // out at its outer edge (seen from the side as a white tube with a ring). The layers are turned about the vertical axis by most of the local slope of the
+  // surface (follow), mirrored for the two eyes, and stacked along that turned normal by thin offsets, so their edges stay on the surface.
+  const dEye = 0.04;
+  const zIn = sweepFront(sweep, (Ey.x - dEye) * Hk, k.pivot[1] + cy + eyeY * Hk) / Hk;
+  const zOut = sweepFront(sweep, (Ey.x + dEye) * Hk, k.pivot[1] + cy + eyeY * Hk) / Hk;
+  const turnEye = Math.atan((zIn - zOut) / (2 * dEye)) * Ey.follow;
+  // The face also leans back going up (the surface front falls with height), so the layers are pitched by the same share of that slope. Higher layers
+  // (the Wilted lid) then stay on the surface as well.
+  const zUp = sweepFront(sweep, Ey.x * Hk, k.pivot[1] + cy + (eyeY + dEye) * Hk) / Hk;
+  const zDown = sweepFront(sweep, Ey.x * Hk, k.pivot[1] + cy + (eyeY - dEye) * Hk) / Hk;
+  const pitchEye = Math.atan((zUp - zDown) / (2 * dEye)) * Ey.follow;
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    const at = (dx: number, dy: number, dz: number): Vec3 => loc(side * Ey.x + dx, eyeY + dy * wy, zs + dz);
+    const phi = r4(side * turnEye);
+    const pit = r4(pitchEye);
+    const cs = Math.cos(phi);
+    const sn = Math.sin(phi);
+    const ca = Math.cos(pit);
+    const sa = Math.sin(pit);
+    // a local offset (dx across, dy up, dz along the normal) in the eye frame: turned about the vertical axis, then pitched about the horizontal one
+    const frame = (dx: number, dy: number, dz: number): [number, number, number] => {
+      const x1 = dx * cs + dz * sn;
+      const z1 = -dx * sn + dz * cs;
+      return [x1, dy * ca - z1 * sa, dy * sa + z1 * ca];
+    };
+    const at = (dx: number, dy: number, dz: number): Vec3 => { const o = frame(dx, dy * wy, dz); return loc(side * Ey.x + o[0], eyeY + o[1], zs + o[2]); };
     const layer = (name: string, size: readonly number[], dz: number, color: string, flat = wy): void => {
       add({
-        kind: 'sphere', name, position: at(0, 0, dz), scale: v3(1, (size[1]! / size[0]!) * flat, size[2]! / size[0]!), rotation: v3(0, 0, 0), color,
+        kind: 'sphere', name, position: at(0, 0, dz), scale: v3(1, (size[1]! / size[0]!) * flat, size[2]! / size[0]!), rotation: v3(pit, phi, 0), color,
         params: { radius: r4(size[0]! * 0.5 * Hk) }, ...head3,
       });
     };
     layer(`socket-${nm}`, KOALA_SOCKET.size, KOALA_SOCKET.dz, socketColor, 1);
-    layer(`eye-${nm}`, Ey.ball, -0.026, col(EYE_BALL_COLOR));
-    layer(`eye-iris-${nm}`, Ey.iris, 0.008, col(headShade(head.secondary)));
-    layer(`eye-pupil-${nm}`, Ey.pupil, 0.015, col(EYE_COLOR));
+    layer(`eye-${nm}`, Ey.ball, KOALA_EYE_DZ.ball, col(EYE_BALL_COLOR));
+    layer(`eye-iris-${nm}`, Ey.iris, KOALA_EYE_DZ.iris, col(headShade(head.secondary)));
+    layer(`eye-pupil-${nm}`, Ey.pupil, KOALA_EYE_DZ.pupil, col(EYE_COLOR));
     if (wilted) {
       const eyeR = (Ey.ball[0] / 2) * Hk;
-      // L68: lid height and depth from the closure target (lidSolve), world units.
+      // L68: lid height and depth from the closure target (lidSolve), world units. The lid keeps its offset in the turned eye frame.
       const lidHy = WILT_LID_RADIUS_MULT * eyeR * WILT_LID_SCALE_Y;
       const lidTz = (Ey.ball[2] / 2) * 1.3 * Hk;
       const lidDz = -lidSink(lidHy, lidTz);
       const sol = lidSolve(close, (Ey.ball[1] / 2) * Hk * WILT_EYE_SCALE_Y, (Ey.ball[2] / 2) * Hk, lidHy, lidTz, lidDz);
+      const ball = at(0, 0, KOALA_EYE_DZ.ball);
+      const lo = frame(side * WILT_LID_OUT * eyeR / Hk, sol.lift / Hk, lidDz / Hk);
       add({
-        kind: 'sphere', name: `lid-${nm}`, position: v3(side * Ey.x * Hk + side * WILT_LID_OUT * eyeR, cy + eyeY * Hk + sol.lift, (zs - 0.026) * Hk + lidDz),
-        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(0, 0, 0), color: prim,
+        kind: 'sphere', name: `lid-${nm}`, position: v3(ball[0] + lo[0] * Hk, ball[1] + lo[1] * Hk, ball[2] + lo[2] * Hk),
+        scale: v3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * eyeR)), rotation: v3(pit, phi, 0), color: prim,
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
       });
     }
     add({
-      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.016, wilted ? -0.01 : 0.018, 0.022),
-      scale: v3(1, wy, 1), rotation: v3(0, 0, 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(Ey.highlight * 0.5 * Hk) }, ...head3,
+      kind: 'sphere', name: `eye-highlight-${nm}`, position: at(0.01, wilted ? -0.008 : 0.013, KOALA_EYE_DZ.highlight),
+      scale: v3(1, wy, 1), rotation: v3(pit, phi, 0), color: EYE_HIGHLIGHT_COLOR, params: { radius: r4(Ey.highlight * 0.5 * Hk) }, ...head3,
     });
   }
 }

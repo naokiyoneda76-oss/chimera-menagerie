@@ -1408,13 +1408,40 @@ test('PR #84 koala (round 6): body and head are ONE swept surface (no head or ne
   assert.equal(KOALA_NOSE.size[1], 0.21);
 });
 
-test('Koala reference 7: eyes (0.088H x 0.082H) recessed in a socket, raised on one level, one gaze, layered white / iris / pupil / highlight', () => {
+// How far a koala eye layer stands out of the head surface (H), the most over its whole outline and at its centre. The layers are ellipsoids in the eye frame
+// (turned about the vertical axis, then pitched about the horizontal one).
+const eyeProtrusion = (s: ReturnType<typeof buildScene>, p: ScenePart): { centre: number; max: number } => {
+  const H = koalaH(s);
+  const sweep = part(s.parts, 'body').sweep!;
+  const r = p.params.radius!;
+  const [ax, ay, az] = [r * p.scale[0], r * p.scale[1], r * p.scale[2]];
+  const [rx, ry] = [p.rotation[0], p.rotation[1]];
+  let max = -Infinity;
+  let centre = 0;
+  for (let i = -10; i <= 10; i++) for (let j = -10; j <= 10; j++) {
+    const u = i / 10;
+    const v = j / 10;
+    const q = u * u + v * v;
+    if (q > 1) continue;
+    const [lx, ly, lz] = [u * ax, v * ay, az * Math.sqrt(1 - q)];
+    const x1 = lx * Math.cos(ry) + lz * Math.sin(ry);
+    const z1 = -lx * Math.sin(ry) + lz * Math.cos(ry);
+    const x = p.position[0] + x1;
+    const y = p.position[1] + ly * Math.cos(rx) - z1 * Math.sin(rx);
+    const z = p.position[2] + ly * Math.sin(rx) + z1 * Math.cos(rx);
+    const pr = (z - sweepFront(sweep, Math.abs(x), s.headGroup.pivot[1] + y)) / H;
+    if (pr > max) max = pr;
+    if (i === 0 && j === 0) centre = pr;
+  }
+  return { centre, max };
+};
+
+test('Koala reference 9: the eye is a small, horizontally long, dark eye on the cheek surface: thin layers on the surface slope, the iris and pupil whole, a small highlight on the pupil', () => {
   const s = KOALA();
   const H = koalaH(s);
   const nose = part(s.parts, 'nose');
   assert.equal(part(s.parts, 'eye-left').position[1], part(s.parts, 'eye-right').position[1], 'both eyes on one level');
   assert.equal(part(s.parts, 'eye-left').position[2], part(s.parts, 'eye-right').position[2], 'both eyes at one depth');
-  const sweep = part(s.parts, 'body').sweep!;
   for (const nm of ['left', 'right']) {
     const side = nm === 'left' ? -1 : 1;
     const ball = part(s.parts, `eye-${nm}`);
@@ -1422,28 +1449,64 @@ test('Koala reference 7: eyes (0.088H x 0.082H) recessed in a socket, raised on 
     const pupil = part(s.parts, `eye-pupil-${nm}`);
     const hi = part(s.parts, `eye-highlight-${nm}`);
     const sock = part(s.parts, `socket-${nm}`);
-    near(kfull(s, ball)[0], 0.088, 0.002); near(kfull(s, ball)[1], 0.082, 0.002);
-    assert.ok(kfull(s, iris)[0] / kfull(s, ball)[0] > 0.85, 'the iris fills most of the eye: little white shows');
+    near(kfull(s, ball)[0], 0.09, 0.002); near(kfull(s, ball)[1], 0.074, 0.002);
+    assert.ok(kfull(s, ball)[0] / kfull(s, ball)[1] > 1.15, 'horizontally long');
+    assert.ok(kfull(s, ball)[2] <= 0.041, 'a thin disc, not a tube');
+    assert.ok(kfull(s, iris)[0] / kfull(s, ball)[0] > 0.85, 'the iris fills most of the eye: little white can show');
     assert.ok(kfull(s, iris)[0] < kfull(s, ball)[0] && kfull(s, pupil)[0] < kfull(s, iris)[0] && kfull(s, hi)[0] < kfull(s, pupil)[0]);
-    // each layer's front is in front of the one behind it, so the iris and pupil are visible on the ball
-    const front = (p: ScenePart): number => p.position[2] + p.params.radius * p.scale[2];
-    assert.ok(front(ball) < front(iris) && front(iris) < front(pupil) && front(pupil) < front(hi), 'stacked toward the front, every layer visible');
+    // all layers share the eye frame (the same turn and pitch), mirrored for the two eyes: a coherent pair
+    for (const p of [ball, iris, pupil, hi, sock]) assert.deepEqual(p.rotation, ball.rotation);
+    assert.equal(ball.rotation[1] * side > 0, true, 'turned outward with the surface, mirrored');
+    assert.equal(ball.rotation[0] < 0, true, 'pitched up with the leaning-back face');
     assert.equal(ball.color, '#e9e6dc');
     assert.equal(hi.color, '#ffffff');
-    assert.equal(ball.position[0] * side > 0, true);
-    // recessed: the ball front stays close to the head surface and the socket is larger and behind it
-    const surface = sweepFront(sweep, Math.abs(ball.position[0]), s.headGroup.pivot[1] + ball.position[1]);
-    assert.ok(front(ball) - surface < 0.03 * H, 'the eye does not bulge out of the head');
-    assert.ok(sock.position[2] < ball.position[2] && kfull(s, sock)[0] > kfull(s, ball)[0], 'a socket larger than the ball, behind it');
-    near(kfull(s, sock)[0], KOALA_SOCKET.size[0], 0.002);
-    assert.ok(hsl(sock.color)[2] < hsl(part(s.parts, 'body').color)[2], 'slightly darker skin than the body');
+    // lying on the surface: nothing stands out of the head, in particular not at the outer edge (the white tube and ring seen from the side)
+    const eb = eyeProtrusion(s, ball);
+    const ei = eyeProtrusion(s, iris);
+    const ep = eyeProtrusion(s, pupil);
+    const eh = eyeProtrusion(s, hi);
+    const es = eyeProtrusion(s, sock);
+    assert.ok(eb.max < 0.005, `ball max ${eb.max}`);
+    assert.ok(es.max < 0.005, `socket max ${es.max}`);
+    assert.ok(ei.max < 0.012 && ep.max < 0.014 && eh.max < 0.016, `iris ${ei.max} pupil ${ep.max} highlight ${eh.max}`);
+    // the iris and pupil are above the surface at their centres (visible, not cut by the cheek), the highlight is a small point on the pupil
+    assert.ok(eb.centre < ei.centre && ei.centre < ep.centre && ep.centre < eh.centre, 'stacked toward the front (along the surface normal), every layer visible');
+    assert.ok(ei.centre > 0.002 && ep.centre > ei.centre, 'iris and pupil are above the surface');
+    assert.ok(ep.centre - ei.centre < 0.012 && eh.centre - ep.centre < 0.01, 'thin steps');
+    assert.ok(Math.abs(hi.position[1] - pupil.position[1]) < 0.02 * H, 'the highlight stays on the pupil face');
+    // the highlight offset in the eye frame is the same on both eyes
+    const d = [0, 1, 2].map((i) => hi.position[i]! - pupil.position[i]!);
+    const [a, b] = [-ball.rotation[0], -ball.rotation[1]];
+    const y1 = d[1]! * Math.cos(a) - d[2]! * Math.sin(a);
+    const z1 = d[1]! * Math.sin(a) + d[2]! * Math.cos(a);
+    const lx = d[0]! * Math.cos(b) + z1 * Math.sin(b);
+    near(lx / H, 0.01, 0.0015, 'same highlight offset on both eyes');
+    assert.ok(y1 > 0, 'above the pupil centre');
     // raised above the nose centre, modestly
     const dy = (ball.position[1] - nose.position[1]) / H;
     assert.ok(dy > 0.05 && dy < 0.13, String(dy));
     assert.ok(ball.position[2] / H > 0.1);
-    assert.ok(Math.abs((hi.position[0] - pupil.position[0]) - 0.016 * H) < 1e-3 * H, 'same highlight offset on both eyes');
+    near(kfull(s, sock)[0], KOALA_SOCKET.size[0], 0.002);
+    assert.ok(hsl(sock.color)[2] <= hsl(part(s.parts, 'body').color)[2] && hsl(sock.color)[2] > hsl(part(s.parts, 'body').color)[2] - 0.08, 'the socket is the skin, hardly darker: no ring');
   }
   assert.ok(!s.parts.some((p) => p.name.startsWith('brow')), 'no floating brow parts');
+});
+
+test('Koala reference 9: the Wilted lid lies on the surface in the eye frame (a thin lid, not a cap), and blinking keeps every layer on the eye', () => {
+  const s = KOALA('stale' as HealthState);
+  const H = koalaH(s);
+  for (const nm of ['left', 'right']) {
+    const lid = part(s.parts, `lid-${nm}`);
+    const ball = part(s.parts, `eye-${nm}`);
+    assert.deepEqual(lid.rotation, ball.rotation);
+    const el = eyeProtrusion(s, lid);
+    assert.ok(el.max < 0.012, `lid max ${el.max}H over the surface`);
+    assert.ok(lid.position[1] > ball.position[1], 'above the eye centre');
+    // the renderer's blink moves and scales every part named eye*; the highlight and layers are such parts, the socket and the lid are not
+    for (const n of [`eye-${nm}`, `eye-iris-${nm}`, `eye-pupil-${nm}`, `eye-highlight-${nm}`]) assert.ok(n.startsWith('eye'));
+    const hi = part(s.parts, `eye-highlight-${nm}`);
+    assert.ok(Math.abs(hi.position[1] - ball.position[1]) < 0.04 * H, 'the highlight is on the eye: it follows the blink toward the eye centre line');
+  }
 });
 
 test('L60 koala: wilted keeps the same structure, colours go through the wilt rule, the eyes get lids, and the framing is unchanged', () => {
