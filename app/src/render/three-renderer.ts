@@ -95,6 +95,15 @@ function contactShadowMask(): CanvasTexture {
 }
 const CREATURE_STAGE_FRACTION = 0.8; // creature height / stage height
 
+// The effective tube tessellation counts for a part: its own override when it sets one (only the octopus does), else the
+// L51 defaults (48 tubular for a profiled tube, 24 for a plain one; 14 radial). geometryFor resolves the same counts from
+// the defaults directly; the meridian ring remap resolves them through here.
+function tubeCounts(p: Record<string, number>, profile: { t: number; radius: number }[] | undefined): { tubular: number; radial: number } {
+  const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);
+  const radial = p.radialSegments ?? 14;
+  return { tubular, radial };
+}
+
 // Linear interpolation of a tube's radiusProfile ({ t: arc-length fraction, radius }), clamped at both ends.
 function radiusAt(profile: { t: number; radius: number }[], t: number): number {
   const first = profile[0]!;
@@ -183,12 +192,14 @@ function geometryFor(part: ScenePart): BufferGeometry {
       const curve = new CatmullRomCurve3((part.points ?? []).map((q) => new Vector3(q[0], q[1], q[2])));
       const profile = part.radiusProfile;
       // L51: more rings for variable-radius tubes. A part may set its own counts (the octopus tessellation budget); others keep 48 / 24 and 14.
-      const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);
-      const radial = p.radialSegments ?? 14;
-      const ringT = p.meridianRings === 1 && profile !== undefined ? meridianRingParams(profile, curve.getLength(), tubular) : null;
+      const tubular = profile !== undefined ? 48 : 24;
+      const radial = 14;
+      const tubularSegments = p.tubularSegments ?? tubular;
+      const radialSegments = p.radialSegments ?? radial;
+      const ringT = p.meridianRings === 1 && profile !== undefined ? meridianRingParams(profile, curve.getLength(), tubeCounts(p, profile).tubular) : null;
       const path = ringT === null ? curve : new RingPath(curve, ringT);
       const base = p.radiusStart ?? p.radius ?? 0.1;
-      const g = new TubeGeometry(path, tubular, base, radial, false);
+      const g = new TubeGeometry(path, tubularSegments, base, radialSegments, false);
       const ratioAt = (t: number): number => {
         if (profile !== undefined && profile.length > 0) return radiusAt(profile, t) / base; // L51: per-point radius, linear between entries
         return 1 + ((p.radiusEnd ?? base) / base - 1) * t;
@@ -197,11 +208,11 @@ function geometryFor(part: ScenePart): BufferGeometry {
         // Taper: scale each ring about its curve point by the radius at its arc-length fraction.
         const pos = g.getAttribute('position');
         const c = new Vector3();
-        for (let i = 0; i <= tubular; i++) {
-          const f = ratioAt(ringT === null ? i / tubular : ringT[i]!);
-          path.getPointAt(i / tubular, c);
-          for (let j = 0; j <= radial; j++) {
-            const idx = i * (radial + 1) + j;
+        for (let i = 0; i <= tubularSegments; i++) {
+          const f = ratioAt(ringT === null ? i / tubularSegments : ringT[i]!);
+          path.getPointAt(i / tubularSegments, c);
+          for (let j = 0; j <= radialSegments; j++) {
+            const idx = i * (radialSegments + 1) + j;
             pos.setXYZ(idx, c.x + (pos.getX(idx) - c.x) * f, c.y + (pos.getY(idx) - c.y) * f, c.z + (pos.getZ(idx) - c.z) * f);
           }
         }
@@ -289,7 +300,7 @@ function buildCreature(
   // Koala only (a 'sweep' body): the idle motion (breathing, sway, bob) is set on the shared rig below, so the ground ripples stay put.
   const sweepPart = description.parts.find((p) => p.kind === 'sweep');
   const koalaIdle = sweepPart?.sweep !== undefined ? koalaIdleSettings(health) : null;
-  // Owl only: the creature hangs from `living` (idle float, sway, breathing) so the ground ripples on `group` never move. Every other species: living === rig.
+  // Owl only: the creature hangs from `living` (idle float, sway, breathing) so the ground ripples on `group` never move. Every other species: living === group.
   const isOwl = description.parts.some((p) => p.kind === 'surface');
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
@@ -298,9 +309,13 @@ function buildCreature(
   // (set on the rig) never move or stretch the ground rings. For every other species the rig stays at rest.
   const rig = new Group();
   group.add(rig);
-  const living = isOwl ? new Group() : rig;
-  if (isOwl) rig.add(living);
-  living.add(headGroup);
+  const living = isOwl ? new Group() : group;
+  if (isOwl) {
+    rig.add(living);
+    living.add(headGroup);
+  } else {
+    rig.add(headGroup);
+  }
 
   const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number; idle: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink; owl: idle is the idle blink factor)
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
@@ -346,7 +361,11 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : isRipple ? group : isOwl ? living : rig).add(mesh);
+    if (isOwl) {
+      (part.group === 'head' ? headGroup : isRipple ? group : living).add(mesh);
+    } else {
+      (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
+    }
     if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1], idle: 1 });
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
     if (source instanceof OwlSurface) {
@@ -361,13 +380,13 @@ function buildCreature(
       sweepBody = geometry.userData.sweep as SweepMesh;
       sweepGeometry = geometry;
     }
-    if (part.name === 'body') {
+    if (part.name === 'body' && !isOwl) {
       const spine = spineMotionOf(part, description.headGroup.pivot);
       if (spine !== null) {
         spineMesh = mesh;
         spineMotion = spine;
         spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
-      } else if (octLift === null && !isOwl) {
+      } else if (octLift === null) {
         bodyMesh = mesh;
         bodyScale = [...part.scale];
       }
@@ -621,7 +640,11 @@ function buildCreature(
     const sm = spineMotion;
     const idle = sm === null ? null : seahorseIdle(motionTime, motion.amplitude, sm.unit);
     // Every value below is absolute: hop + float, the head lift, and the blink on top of the tap blink.
-    group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
+    if (isOwl) {
+      group.position.y = pose.hop;
+    } else {
+      group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
+    }
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
     if (sweepBody !== null) {
       headGroup.rotation.x = headAngle(description.headGroup.tilt, pose.headLift); // koala: the same angle; the body bends headward by it
@@ -635,7 +658,11 @@ function buildCreature(
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     }
     for (const e of eyeMeshes) {
-      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink) * e.idle; // #85 blink: the eye collapses to its centre in y and 32% in z
+      if (isOwl) {
+        e.mesh.scale.y = e.scaleY * pose.eyeScaleY * e.idle;
+        continue;
+      }
+      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
       e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
       if (koalaIdle !== null) {
         e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
