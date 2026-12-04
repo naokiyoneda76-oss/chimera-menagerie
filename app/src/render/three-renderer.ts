@@ -11,6 +11,7 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  DynamicDrawUsage,
   FrontSide,
   Group,
   HemisphereLight,
@@ -43,6 +44,8 @@ import { OWL_SCALE, OwlDecal, OwlSurface, owlDecalSpecOf, owlShapeOf } from './o
 import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { BEAR_SCALE, BearSurface, bearShapeOf } from './bear-body.ts';
 import { bearAdvance, bearBlinkPose, bearEarTwitch, bearIdle, bearMotionRates } from './bear-motion.ts';
+import { advanceRavenTime, createTubeMesh, ravenPose, type TubeMesh } from './raven-spine.ts';
+import type { MeshData } from './koala-extras.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
@@ -184,6 +187,21 @@ function surfaceLiving(isOwl: boolean, isBear: boolean, group: Group): Group {
   return living;
 }
 
+// Raven only (design v2.32): the geometry of a spine, wing or tail tube comes from raven-spine.ts. Its position and normal buffers are allocated once; the
+// animated tubes (head, beak, lower mandible) rewrite them in place every frame.
+function ravenGeometry(tube: TubeMesh): { geometry: BufferGeometry; attributes: BufferAttribute[] } {
+  const g = new BufferGeometry();
+  const pos = new BufferAttribute(tube.positions, 3);
+  const nor = new BufferAttribute(tube.normals, 3);
+  pos.setUsage(DynamicDrawUsage);
+  nor.setUsage(DynamicDrawUsage);
+  g.setAttribute('position', pos);
+  g.setAttribute('normal', nor);
+  g.setIndex(new BufferAttribute(tube.indices, 1));
+  g.computeBoundingSphere();
+  return { geometry: g, attributes: [pos, nor] };
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
@@ -253,11 +271,12 @@ function geometryFor(part: ScenePart): BufferGeometry {
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
     case 'mesh': {
-      // Koala belly patch and arms: a ready triangle mesh from the description.
+      // Koala belly patch and arms: a ready triangle mesh from the description (MeshData; a raven TubeMeshSpec never reaches this case).
+      const mesh = part.mesh as MeshData;
       const g = new BufferGeometry();
-      g.setAttribute('position', new BufferAttribute(Float32Array.from(part.mesh!.positions), 3));
-      g.setAttribute('normal', new BufferAttribute(Float32Array.from(part.mesh!.normals), 3));
-      g.setIndex(new BufferAttribute(Uint16Array.from(part.mesh!.indices), 1));
+      g.setAttribute('position', new BufferAttribute(Float32Array.from(mesh.positions), 3));
+      g.setAttribute('normal', new BufferAttribute(Float32Array.from(mesh.normals), 3));
+      g.setIndex(new BufferAttribute(Uint16Array.from(mesh.indices), 1));
       g.computeBoundingSphere();
       return g;
     }
@@ -333,9 +352,13 @@ function buildCreature(
   // The owl's surface params carry my/mx (owlShapeParams); the bear's are { s, fullness, lean } only, so the bear flag covers both and the owl flag picks its own.
   const isOwl = description.parts.some((p) => p.kind === 'surface' && p.params.my !== undefined);
   const isBear = description.parts.some((p) => p.kind === 'surface');
+  // Raven only: renderer-side idle motion data (PR #85 breathe, sway, blink, head bob), absent for every other species. The raven's idle sway and
+  // breath are set on the shared rig below, so they never tilt the ripples on the ground.
+  const raven = description.raven;
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
+  headGroup.rotation.z = description.headGroup.roll ?? 0; // raven: posture tilt (Euler XYZ: rolled in its own frame, then drooped)
   // The creature hangs from a rig group inside `group`; the earthquake ripples stay on `group`, so the octopus idle float, sway and breath
   // (set on the rig) never move or stretch the ground rings. For every other species the rig stays at rest.
   const rig = new Group();
@@ -359,6 +382,8 @@ function buildCreature(
   const bearSurfaces: { source: BearSurface; geometry: BufferGeometry }[] = [];
   const bearBlinkers: { mesh: Mesh; rest: Vector3; sz: number; cy: number; cz: number }[] = [];
   const bearEars: { mesh: Mesh; rest: Vector3; side: number; at: [number, number, number] }[] = [];
+  const ravenTubes: { tube: TubeMesh; attributes: BufferAttribute[] }[] = []; // animated raven tubes
+  const ravenBobParts: { mesh: Mesh; base: [number, number, number]; w: number }[] = [];
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
@@ -370,7 +395,9 @@ function buildCreature(
   const octArms: { mesh: Mesh; arm: OctopusArmBinding; at: Vec3; rest: Float32Array | null; ringU: number[]; ring: number }[] = [];
   let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
   for (const part of description.parts) {
-    const geometry = geometryFor(part);
+    const tube = part.mesh !== undefined && 'points' in part.mesh ? createTubeMesh(part.mesh) : null;
+    const ravenMesh = tube !== null ? ravenGeometry(tube) : null;
+    const geometry = ravenMesh !== null ? ravenMesh.geometry : geometryFor(part);
     const source = owlSource.get(geometry);
     const surface = bearSource.get(geometry);
     const isEye = part.name.startsWith('eye');
@@ -400,6 +427,12 @@ function buildCreature(
       (part.group === 'head' ? headGroup : isRipple ? group : living).add(mesh);
     } else {
       (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
+    }
+    if (tube !== null) {
+      mesh.frustumCulled = false; // the bounds are those of the rest pose
+      if (part.mesh !== undefined && 'points' in part.mesh && part.mesh.bobBand !== undefined) ravenTubes.push({ tube, attributes: ravenMesh!.attributes });
+    } else if (raven !== undefined && part.bob !== undefined && part.bob > 0) {
+      ravenBobParts.push({ mesh, base: [...part.position], w: part.bob });
     }
     if (surface !== undefined) {
       surface.update(description.headGroup.tilt);
@@ -487,6 +520,8 @@ function buildCreature(
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
   let contactMesh: Mesh | null = null; // the octopus idle float shrinks it (#85); owl and bear: scaled by the idle float
+  let contact: Mesh | null = null; // raven: the same mesh, scaled by the idle float from contactScale
+  let contactScale: [number, number] = [1, 1];
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -495,10 +530,11 @@ function buildCreature(
     });
     geometries.push(contactGeometry, maskTexture);
     materials.push(contactMaterial);
-    const contact = new Mesh(contactGeometry, contactMaterial);
+    contact = new Mesh(contactGeometry, contactMaterial);
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = 0.003 * unit;
-    contact.scale.set(bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25, 1);
+    contactScale = [bodyPart.scale[0] * 1.25, bodyPart.scale[2] * 1.25];
+    contact.scale.set(contactScale[0], contactScale[1], 1);
     scene.add(contact);
     contactMesh = contact;
   }
@@ -712,6 +748,31 @@ function buildCreature(
     for (const e of eyeMeshes) e.idle = 1 - idle.blink;
   };
 
+  let ravenTime = 0; // raven only: renderer clock, elapsed seconds x speed (the description holds no time)
+  let ravenLast: number | null = null;
+  let ravenBlink = 0;
+  const ravenOn = raven !== undefined && !reduced;
+  // Raven idle motion (PR #85): breathe, sway and float on the rig, a small head bob on the head parts, blink on the eyes. It adds to the hop, head lift and tap
+  // blink below, which stay as they were: the rig is a child of the group, the bob offsets parts inside the head group, the blink multiplies the eye scale.
+  const applyRaven = (now: number): void => {
+    if (raven === undefined) return;
+    ravenTime = advanceRavenTime(ravenTime, ravenLast, now, raven.motion.speed);
+    ravenLast = now;
+    const pose = ravenPose(ravenTime, raven.motion.amplitude);
+    const u = raven.unit;
+    rig.position.y = pose.float * u;
+    rig.rotation.set(pose.rotX, 0, pose.rotZ);
+    rig.scale.set(1 + pose.breath, 1 + pose.breath * 0.32, 1 + pose.breath);
+    ravenBlink = pose.blink;
+    const by = pose.bobY * u;
+    const bz = pose.bobZ * u;
+    for (const b of ravenBobParts) b.mesh.position.set(b.base[0], b.base[1] + by * b.w, b.base[2] + bz * b.w);
+    for (const r of ravenTubes) {
+      r.tube.update(by, bz);
+      for (const a of r.attributes) a.needsUpdate = true;
+    }
+    if (contact !== null) contact.scale.set(contactScale[0] * pose.shadow, contactScale[1] * pose.shadow, 1);
+  };
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
@@ -738,6 +799,10 @@ function buildCreature(
     for (const e of eyeMeshes) {
       if (isOwl || isBear) {
         e.mesh.scale.y = e.scaleY * pose.eyeScaleY * e.idle;
+        continue;
+      }
+      if (raven !== undefined) {
+        e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - ravenBlink);
         continue;
       }
       e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
@@ -802,7 +867,8 @@ function buildCreature(
       motion.time = bearAdvance(motion.time, motion.last === null ? 0 : t - motion.last, motion.rates.speed);
       motion.last = t;
     }
-    if (koalaIdle !== null) applyKoalaIdle(ms);
+    if (ravenOn) applyRaven(ms);
+    else if (koalaIdle !== null) applyKoalaIdle(ms);
     else if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
