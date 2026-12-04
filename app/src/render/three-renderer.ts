@@ -21,6 +21,7 @@ import {
   OrthographicCamera,
   PCFShadowMap,
   PlaneGeometry,
+  Quaternion,
   Raycaster,
   RingGeometry,
   Scene,
@@ -38,6 +39,8 @@ import {
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
 } from './scene3d.ts';
+import { OWL_SCALE, OwlDecal, OwlSurface, owlDecalSpecOf, owlShapeOf } from './owl-body.ts';
+import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
 import { SweepMesh } from './koala-body.ts';
@@ -131,9 +134,26 @@ class RingPath extends Curve<Vector3> {
   }
 }
 
+// Owl only (the body surface and its decals): the buffers of owl-body.ts are wrapped once and rewritten in place by the frame code; the source object is
+// kept here so the mount can find it again. Every other species never reaches this.
+const owlSource = new WeakMap<BufferGeometry, OwlSurface | OwlDecal>();
+function owlGeometry(part: ScenePart): BufferGeometry {
+  const src = part.kind === 'surface' ? new OwlSurface(owlShapeOf(part.params), part.scale[0]) : new OwlDecal(owlShapeOf(part.params), owlDecalSpecOf(part.params));
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(src.positions, 3));
+  g.setAttribute('normal', new BufferAttribute(src.normals, 3));
+  g.setIndex(new BufferAttribute(src.indices, 1));
+  g.computeBoundingSphere();
+  owlSource.set(g, src);
+  return g;
+}
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'surface':
+    case 'decal':
+      return owlGeometry(part);
     case 'sphere': {
       const g = new SphereGeometry(p.radius ?? 1, 32, 24);
       const top = p.topTaper ?? 0;
@@ -269,6 +289,8 @@ function buildCreature(
   // Koala only (a 'sweep' body): the idle motion (breathing, sway, bob) is set on the shared rig below, so the ground ripples stay put.
   const sweepPart = description.parts.find((p) => p.kind === 'sweep');
   const koalaIdle = sweepPart?.sweep !== undefined ? koalaIdleSettings(health) : null;
+  // Owl only: the creature hangs from `living` (idle float, sway, breathing) so the ground ripples on `group` never move. Every other species: living === rig.
+  const isOwl = description.parts.some((p) => p.kind === 'surface');
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
@@ -276,12 +298,18 @@ function buildCreature(
   // (set on the rig) never move or stretch the ground rings. For every other species the rig stays at rest.
   const rig = new Group();
   group.add(rig);
-  rig.add(headGroup);
+  const living = isOwl ? new Group() : rig;
+  if (isOwl) rig.add(living);
+  living.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number; idle: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink; owl: idle is the idle blink factor)
   const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
   let sweepBody: SweepMesh | null = null;
   let sweepGeometry: BufferGeometry | null = null;
+  const owlSurfaces: OwlSurface[] = [];
+  const owlSurfaceGeometries: BufferGeometry[] = [];
+  const owlDecals: { decal: OwlDecal; geometry: BufferGeometry }[] = [];
+  const owlParts: { mesh: Mesh; rest: Vector3; q: Quaternion; sy: number; sz: number; rw: number; rcy: number; bcy: number | undefined }[] = [];
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
@@ -294,6 +322,7 @@ function buildCreature(
   let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
   for (const part of description.parts) {
     const geometry = geometryFor(part);
+    const source = owlSource.get(geometry);
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
@@ -317,9 +346,17 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
+    (part.group === 'head' ? headGroup : isRipple ? group : isOwl ? living : rig).add(mesh);
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1], idle: 1 });
     if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
+    if (source instanceof OwlSurface) {
+      source.update(description.headGroup.tilt, 0);
+      owlSurfaces.push(source);
+      owlSurfaceGeometries.push(geometry);
+    } else if (source instanceof OwlDecal) owlDecals.push({ decal: source, geometry });
+    if (isOwl && part.params.rw !== undefined) {
+      owlParts.push({ mesh, rest: mesh.position.clone(), q: mesh.quaternion.clone(), sy: part.scale[1], sz: part.scale[2], rw: part.params.rw, rcy: part.params.rcy ?? 0, bcy: part.params.bcy });
+    }
     if (geometry.userData.sweep !== undefined) {
       sweepBody = geometry.userData.sweep as SweepMesh;
       sweepGeometry = geometry;
@@ -330,7 +367,7 @@ function buildCreature(
         spineMesh = mesh;
         spineMotion = spine;
         spineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
-      } else if (octLift === null) {
+      } else if (octLift === null && !isOwl) {
         bodyMesh = mesh;
         bodyScale = [...part.scale];
       }
@@ -387,7 +424,7 @@ function buildCreature(
 
   // Contact shadow (L68): a flat soft ellipse under the body in the stage shadow colour, opacity from STAGE_CONTACT_SHADOW (0.18 to 0.28 range).
   const bodyPart = description.parts.find((p) => p.name === 'body');
-  let contactMesh: Mesh | null = null; // the octopus idle float shrinks it (#85)
+  let contactMesh: Mesh | null = null; // the octopus idle float shrinks it (#85); owl: scaled by the idle float
   if (bodyPart !== undefined) {
     const maskTexture = contactShadowMask();
     const contactGeometry = new CircleGeometry(1, 48);
@@ -538,6 +575,47 @@ function buildCreature(
     }
     return idle.blink;
   };
+
+  // Owl only: idle motion (breathing, sway, blink, head tilt) composed with the tap reaction. The idle clock is local to this mount. Every value is absolute
+  // (rest + offset), so nothing accumulates. The body surface and the face discs are bent / tilted by rewriting their buffers in place.
+  const owlMotion = { rates: owlMotionRates(description.wilted, reduced), time: 0, last: null as number | null };
+  const tiltAxis = new Vector3(0, 0, 1);
+  const tiltQ = new Quaternion();
+  let owlDrawn: [number, number] = [Number.NaN, Number.NaN]; // head angle and head tilt of the last buffer rewrite
+  const applyOwl = (headLift: number): void => {
+    const idle = owlIdle(owlMotion.time, owlMotion.rates.amplitude, OWL_SCALE);
+    living.position.y = idle.float;
+    living.rotation.set(idle.pitchX, 0, idle.rollZ);
+    living.scale.set(idle.scaleXZ, idle.scaleY, idle.scaleXZ);
+    if (contactMesh !== null && contactBase !== null) contactMesh.scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
+    const theta = description.headGroup.tilt - headLift;
+    if (theta !== owlDrawn[0] || idle.headRoll !== owlDrawn[1]) {
+      owlDrawn = [theta, idle.headRoll];
+      owlSurfaces.forEach((surface, i) => {
+        surface.update(theta, idle.headRoll);
+        headGroup.position.set(...surface.pivot);
+        const g = owlSurfaceGeometries[i]!;
+        g.attributes.position!.needsUpdate = true;
+        g.attributes.normal!.needsUpdate = true;
+        g.computeBoundingSphere();
+      });
+      for (const { decal, geometry } of owlDecals) {
+        decal.update(idle.headRoll);
+        geometry.attributes.position!.needsUpdate = true;
+        geometry.attributes.normal!.needsUpdate = true;
+        geometry.computeBoundingSphere();
+      }
+    }
+    for (const o of owlParts) {
+      const q = owlPartPose([o.rest.x, o.rest.y, o.rest.z], { rw: o.rw, rcy: o.rcy, bcy: o.bcy }, idle.blink, idle.headRoll);
+      o.mesh.position.set(q.x, q.y, q.z);
+      o.mesh.quaternion.copy(o.q).premultiply(tiltQ.setFromAxisAngle(tiltAxis, q.roll));
+      o.mesh.scale.z = o.sz * q.scaleZ;
+      if (o.bcy !== undefined) o.mesh.scale.y = o.sy * q.scaleY;
+    }
+    for (const e of eyeMeshes) e.idle = 1 - idle.blink;
+  };
+
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
@@ -550,13 +628,14 @@ function buildCreature(
       if (sweepBody.setBend(headGroup.rotation.x)) bendBody();
     }
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
+    if (isOwl) applyOwl(pose.headLift);
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
       group.scale.set(1 + idle.breath, 1 + idle.breath * 0.32, 1 + idle.breath);
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     }
     for (const e of eyeMeshes) {
-      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
+      e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink) * e.idle; // #85 blink: the eye collapses to its centre in y and 32% in z
       e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
       if (koalaIdle !== null) {
         e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
@@ -610,6 +689,10 @@ function buildCreature(
     motionLast = ms;
     if (octLast !== null) octTime = octopusAdvanceTime(octTime, (ms - octLast) / 1000, octRates.speed);
     octLast = ms;
+    if (isOwl) {
+      owlMotion.time = owlAdvance(owlMotion.time, owlMotion.last === null ? 0 : t - owlMotion.last, owlMotion.rates.speed);
+      owlMotion.last = t;
+    }
     if (koalaIdle !== null) applyKoalaIdle(ms);
     else if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
