@@ -136,11 +136,13 @@ test('L69 species exception: Corvus keeps a dark blue-grey head and wings while 
   }
 });
 
-test('L69 species exceptions: owl iris, monarch pattern, koala nose and octopus suckers do not follow the new rules', () => {
+test('L69 species exceptions: owl iris, butterfly wing pattern (palette-derived, no fixed monarch colour), koala nose and octopus suckers do not follow the new rules', () => {
   const owl = generateCreature(slices(0, 18, species('Bubo bubo', 2497553, 'Aves', 'Strigidae', 'Bubo')), tokyo);
   assert.equal(buildScene(owl, 'fresh').parts.find((p) => p.name === 'eye-iris-left')?.color, '#e8890c');
   const bfly = generateCreature(slices(0, 18, species('Danaus plexippus', 1, 'Insecta', 'Nymphalidae', 'Danaus')), tokyo);
-  assert.ok(buildScene(bfly, 'fresh').parts.some((p) => p.color === '#e8731a'));
+  const bparts = buildScene(bfly, 'fresh').parts;
+  assert.ok(bparts.some((p) => p.name.startsWith('forewing-spot') && p.color === bfly.palettes.body.accent), 'wing cells use the body accent');
+  assert.ok(!bparts.some((p) => ['#e8731a', '#3b2314', '#f3e7bd'].includes(p.color)), 'no fixed monarch colours');
   const koala = generateCreature(slices(0, 18, species('Phascolarctos cinereus', 2, 'Mammalia', 'Phascolarctidae', 'Phascolarctos')), tokyo);
   const nose = buildScene(koala, 'fresh').parts.find((p) => p.name === 'nose');
   assert.ok(nose && hsl(nose.color)[2] <= 14.5, 'dark nose');
