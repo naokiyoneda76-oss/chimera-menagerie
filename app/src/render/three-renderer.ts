@@ -38,7 +38,7 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, butterflyBlinkAmount, butterflyBlinkPose, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflyRibbonUV, butterflySpineMesh, butterflyWingTexture, BUTTERFLY_WING_TEXTURE_SIZE, composeButterflyPose, liftButterflySpine,
+  advanceMotionTime, buildScene, butterflyBlinkAmount, butterflyBlinkPose, butterflyFaceWeights, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflyRibbonUV, butterflySpineMesh, butterflyWingTexture, BUTTERFLY_WING_TEXTURE_SIZE, composeButterflyPose, liftButterflySpine,
   clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type ButterflyWingKind, type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
@@ -146,10 +146,19 @@ function spineGeometry(part: ScenePart): BufferGeometry {
   const from = p.blendFrom ?? 0;
   const to = p.blendTo ?? 1;
   const mix = new Color();
+  // R10: the butterfly face (light arches, cheeks and mouth; dark cap with the V) laid on the head skin per vertex, on top of the body / head blend
+  const face = butterflyFaceWeights(p, mesh.positions);
+  const light = new Color(part.color3 ?? part.color2 ?? part.color);
+  const dark = new Color(part.color4 ?? part.color2 ?? part.color);
+  const ringColor = new Color();
   for (let i = 0; i <= mesh.rings; i++) {
     const u = Math.min(1, Math.max(0, (mesh.ringT[i]! - from) / (to - from || 1)));
-    mix.copy(c1).lerp(c2, u * u * (3 - 2 * u));
-    for (let s = 0; s < mesh.segments; s++) mix.toArray(colors, (i * mesh.segments + s) * 3);
+    ringColor.copy(c1).lerp(c2, u * u * (3 - 2 * u));
+    for (let s = 0; s < mesh.segments; s++) {
+      const v = i * mesh.segments + s;
+      mix.copy(ringColor).lerp(light, face[v * 2]!).lerp(dark, face[v * 2 + 1]!);
+      mix.toArray(colors, v * 3);
+    }
   }
   g.setAttribute('color', new BufferAttribute(colors, 3));
   g.setIndex(new BufferAttribute(mesh.indices, 1));

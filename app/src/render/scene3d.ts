@@ -32,7 +32,10 @@ export interface ScenePart {
   // 'spine' blends from color to color2 between the arc fractions params.blendFrom and params.blendTo.
   color2?: string;
   // 'ribbon' only: the wing ground is color, the cell tone color2 and the dot tone color3 (painted by the renderer from butterflyWingMasks).
+  // 'spine' with params.faceOn (R10, the butterfly face): color3 is the light face tone and color4 the dark cap tone, laid on the head skin by
+  // butterflyFaceWeights.
   color3?: string;
+  color4?: string;
   // Wing parts only: the part swings with its side's wing about the vertical axis through pivot (world position of the hinge).
   flap?: { side: 1 | -1; pivot: Vec3 };
   // Butterfly eye layers and eyelids: key poses of the blink. The part sits at `position` / `scale` when the eye is open (blink amount 0); the renderer moves it
@@ -667,6 +670,12 @@ const EYE_HIGHLIGHT_COLOR = '#ffffff';
 const r4 = (x: number): number => Math.round(x * 10000) / 10000 + 0; // + 0: no negative zero (JSON turns it into 0)
 const v3 = (x: number, y: number, z: number): Vec3 => [r4(x), r4(y), r4(z)];
 // Same-hue darker shade of the head primary, for the crest knobs (secondary floats off the head).
+// R10 butterfly face: the light tone of the face (the arches round the eyes, the cheeks and the mouth): the head colour, lighter and a little less saturated.
+export const BUTTERFLY_FACE_LIGHT = { lightness: 0.45, saturation: 0.8 } as const; // l -> l + (1 - l) * 0.45, s -> s * 0.8
+export function butterflyFaceLight(primary: string): string {
+  const [h, s, l] = rgbToHsl(primary);
+  return hslToRgb(h, s * BUTTERFLY_FACE_LIGHT.saturation, l + (1 - l) * BUTTERFLY_FACE_LIGHT.lightness);
+}
 export function headShade(primary: string): string {
   const [h, s, l] = rgbToHsl(primary);
   return hslToRgb(h, s, l * HEAD_SHADE_LIGHTNESS);
@@ -1934,10 +1943,6 @@ export const BUTTERFLY_EYE = {
   lidPitchRad: (-30 * Math.PI) / 180, lidYawRad: (22 * Math.PI) / 180, lidWidth: 0.75, // blink lid: start turn from the eye normal (up and outward; refined per eye), width factor
   wiltLidRot: true,
   socket: 1.12, // Wilted eye socket lens: width and height factor of the ball
-  freshSocket: false, // (R9: the Fresh eye root is closed by the skin lip; the socket lens stays Wilted only)
-  // R9 skin lip around each eye: a torus in the eye frame lying on the outline of the white (ring size / ball semi axes, tube radius H, centre plane H in
-  // front of the ball centre along the eye normal)
-  rimRing: 1.04, rimTube: 0.012, rimZ: -0.005,
 } as const;
 // One compact mouth: a single dark curve on the face under the eyes (head frame, units of H). Fresh: a gentle smile (corners up); wilted: nearly flat
 // with the corners slightly down.
@@ -2133,6 +2138,62 @@ export function butterflySpineMesh(points: readonly Vec3[], profile: readonly { 
     }
   }
   return { positions, indices, ringT, rings, segments };
+}
+// R10 butterfly face mask on the head skin: per vertex [light, dark] weights (0..1) from the rest positions (mesh units) and the face frame in params
+// (faceCx/Cy/Cz head centre, faceDroop the head pitch, faceH one H, faceEyeX/Y/Z eye centre in the head frame and faceEyeR the eye half width, in H).
+// Angles from the head centre: dark = a cap over the top of the head (all round, above the arch tops) and a V that comes down at the front between the eyes
+// to the eye line (it has the priority); light = two round arches round the eyes, joined below by one band over the cheeks and round the mouth (in front,
+// above the chin). Everything else keeps the body / head blend (the back of the head below the cap, the neck).
+export const BUTTERFLY_FACE = {
+  arch: [1.15, 1.45], // arch edge (fade from, to) in eye angular radii from the eye direction
+  sideFade: [0.9, 1.2], // the lower band ends past the eye azimuth by these eye radii
+  chin: [-0.95, -0.78], // the lower band fades in above this elevation (rad)
+  eyeLine: [0.0, 0.12], // the lower band fades out between these elevations above the eye line (rad); the arches hold the rest
+  vTip: -0.02, vSlope: 0.55, vSoft: 0.035, // the V: tip this far (rad) from the eye line, half width = vSlope x the height above the tip, soft width (rad)
+  cap: 1.55, capSoft: 0.08, // cap edge: the eye line + cap x the eye angular radius (over the arch tops), all round; soft width (rad)
+  lidEdge: [0.3, 0.6], // Wilted (params.faceLid 1): above the eye line + these eye radii the arches give way to the head colour, the colour of the wilted lid
+} as const;
+const smooth01 = (a: number, b: number, x: number): number => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+export function butterflyFaceWeights(params: Record<string, number>, positions: ArrayLike<number>): Float32Array {
+  const n = Math.floor(positions.length / 3);
+  const out = new Float32Array(n * 2);
+  if (!params.faceOn) return out;
+  const F = BUTTERFLY_FACE;
+  const C: Vec3 = [params.faceCx ?? 0, params.faceCy ?? 0, params.faceCz ?? 0];
+  const H = params.faceH ?? 1;
+  const cd = Math.cos(params.faceDroop ?? 0), sd = Math.sin(params.faceDroop ?? 0);
+  const ex = params.faceEyeX ?? 0.1, ey = params.faceEyeY ?? 0, ez = params.faceEyeZ ?? 0.2, er = params.faceEyeR ?? 0.08;
+  const el = Math.hypot(ex, ey, ez);
+  const alpha = Math.atan2(er, el); // angular radius of the eye seen from the head centre
+  const eyeAz = Math.atan2(ex, ez), eyeEl = Math.asin(ey / el);
+  for (let i = 0; i < n; i++) {
+    // head frame (undo the droop about x), units of H
+    const px = (positions[i * 3]! - C[0]) / H, py = (positions[i * 3 + 1]! - C[1]) / H, pz = (positions[i * 3 + 2]! - C[2]) / H;
+    const x = px, y = py * cd + pz * sd, z = -py * sd + pz * cd;
+    const r = Math.hypot(x, y, z) || 1;
+    const dx = x / r, dy = y / r, dz = z / r;
+    const az = Math.atan2(dx, dz), elev = Math.asin(Math.max(-1, Math.min(1, dy)));
+    // dark: the cap over the top (all round) and the V that comes down at the front between the eyes; it has the priority
+    const cap = smooth01(eyeEl + F.cap * alpha - F.capSoft, eyeEl + F.cap * alpha + F.capSoft, elev);
+    const above = elev - (eyeEl + F.vTip);
+    const front = dz > 0 ? 1 : 0;
+    const v = above > 0 ? front * (1 - smooth01(F.vSlope * above - F.vSoft, F.vSlope * above + F.vSoft, Math.abs(az))) * smooth01(0, F.vSoft, above) : 0;
+    const dark = Math.max(cap, v);
+    // light: the two arches round the eyes and the band below them over the cheeks and round the mouth
+    let arch = 0;
+    for (const side of [-1, 1]) {
+      const c = (dx * side * ex + dy * ey + dz * ez) / el;
+      const th = Math.acos(Math.max(-1, Math.min(1, c)));
+      arch = Math.max(arch, 1 - smooth01(F.arch[0] * alpha, F.arch[1] * alpha, th));
+    }
+    if (params.faceLid) arch *= 1 - smooth01(eyeEl + F.lidEdge[0] * alpha, eyeEl + F.lidEdge[1] * alpha, elev);
+    const lower = front * (1 - smooth01(eyeAz + F.sideFade[0] * alpha, eyeAz + F.sideFade[1] * alpha, Math.abs(az))) * smooth01(F.chin[0], F.chin[1], elev) *
+      (1 - smooth01(eyeEl + F.eyeLine[0], eyeEl + F.eyeLine[1], elev));
+    const light = Math.max(arch, lower) * (1 - dark);
+    out[i * 2] = light;
+    out[i * 2 + 1] = dark;
+  }
+  return out;
 }
 // The L70 head lift on the spine: every ring is turned about the x axis through the neck base by -lift, weighted 0 at the neck base to 1 at the head
 // (so the skin follows the head group). Absolute: `out` depends only on (rest, lift). pivot is in mesh units.
@@ -2445,13 +2506,16 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   };
   const tPivot = fracAtY(BF_Y0 + (pivotY - lift) / sy);
   const tHead = fracAtY(BF_HEAD_Y);
+  // R10: the face frame for butterflyFaceWeights (filled in by the eye block below, once the eye place is known; the same params object as the part's)
+  const spineParams: Record<string, number> = {
+    radius: r4(maxR / k), rings: BUTTERFLY_SPINE_RINGS, segments: BUTTERFLY_SPINE_SEGMENTS, unit: r4(sw),
+    blendFrom: Math.round(fracAtY(1.15) * 1e6) / 1e6, blendTo: Math.round(fracAtY(1.85) * 1e6) / 1e6,
+    liftFrom: Math.round(tPivot * 1e6) / 1e6, liftTo: Math.round(tHead * 1e6) / 1e6,
+  };
   add({
     kind: 'spine', name: 'body', position: bv3(0, 0, 0), scale: bv3(k, k, k), rotation: bv3(0, 0, 0), color: col(body.primary), color2: col(head.primary),
-    params: {
-      radius: r4(maxR / k), rings: BUTTERFLY_SPINE_RINGS, segments: BUTTERFLY_SPINE_SEGMENTS, unit: r4(sw),
-      blendFrom: Math.round(fracAtY(1.15) * 1e6) / 1e6, blendTo: Math.round(fracAtY(1.85) * 1e6) / 1e6,
-      liftFrom: Math.round(tPivot * 1e6) / 1e6, liftTo: Math.round(tHead * 1e6) / 1e6,
-    },
+    color3: col(butterflyFaceLight(head.primary)), color4: col(headShade(head.primary)),
+    params: spineParams,
     points: sp.ctrl.map((p): Vec3 => [Math.round((p[0] / k) * 1e6) / 1e6 + 0, Math.round((p[1] / k) * 1e6) / 1e6 + 0, Math.round((p[2] / k) * 1e6) / 1e6 + 0]),
     radiusProfile: rad.map((r, j) => ({ t: keyT(j), radius: Math.round((r / k) * 1e6) / 1e6 })),
   });
@@ -2462,7 +2526,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   const sn = Math.sin(o.droopRad);
   const hc: Vec3 = [sp.head[0] - pivot[0], sp.head[1] - pivot[1], sp.head[2] - pivot[2]];
   const loc = (x: number, y: number, z: number): Vec3 => bv3(hc[0] + x * Hb, hc[1] + (y * cs - z * sn) * Hb, hc[2] + (y * sn + z * cs) * Hb);
-  const prim = col(head.primary);
+  const faceLight = col(butterflyFaceLight(head.primary)); // R10: the Fresh blink lid and the Wilted socket lie on the light face (a closing eye is the same surface)
   // Antennae: one tube per side bowed up and outward, ending in a club sphere (head shade).
   const A = BUTTERFLY_ANTENNA;
   const tipX = (A.tipSpacingPerHeadWidth * 2 * S[0]) / 2; // tip spacing = 1.7 x head width
@@ -2496,6 +2560,11 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
   const restOnly = o.nominalTop === 0;
   const rEye = sp.radiusAtDemoY(BF_HEAD_Y + (E.y * Hb) / sy); // head radius at the eye height
   const zs = Math.sqrt(Math.max(0, rEye * rEye - (E.x * Hb) ** 2)) / Hb;
+  // R10 face frame on the spine part (mesh units: world / k): head centre, droop, one H, the eye centre in the head frame and its half width
+  Object.assign(spineParams, {
+    faceOn: 1, faceCx: r6(sp.head[0] / k), faceCy: r6(sp.head[1] / k), faceCz: r6(sp.head[2] / k), faceDroop: r6(o.droopRad), faceH: r6(Hb / k),
+    faceEyeX: E.x, faceEyeY: E.y, faceEyeZ: r6(zs), faceEyeR: E.ball[0] / 2, faceLid: o.wilted ? 1 : 0,
+  });
   // Signed distance of a point of the head frame (relative to the neck base, scene units) to the head surface: the distance to the spine centre line minus the
   // radius profile at the nearest place (negative inside).
   // (R8) The nearest place on the centre line is searched exactly as in R7 (41 coarse samples, then 5 halving steps of +-step from the best one), but the
@@ -2700,35 +2769,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     for (const l of specs) {
       add({ kind: 'sphere', name: l.name, position: l.pos, scale: l.scale, rotation: l.rv, color: l.color, params: { radius: r4((l.size[0]! / 2) * Hb) }, blink: layerKeys(l), ...head3 });
     }
-    {
-      // R9 skin lip: the face closes over the outline of the eye (a torus in the head skin colour on the edge of the white, in the eye frame)
-      const ball = specs[0]!;
-      const nz = eulerXYZ([0, 0, 1], rot);
-      const Rx = E.rimRing * ball.ax[0], Ry = E.rimRing * ball.ax[1];
-      const c = bv3(ball.pos[0] + nz[0] * E.rimZ * Hb, ball.pos[1] + nz[1] * E.rimZ * Hb, ball.pos[2] + nz[2] * E.rimZ * Hb);
-      // it closes with the eye: it sinks along the eye normal with the layers (same hold and sink timing) until all of it is under the skin
-      const rt = E.rimTube * Hb;
-      const rimPoints = (q: Vec3): Vec3[] => {
-        const out: Vec3[] = [];
-        for (let i = 0; i < 24; i++) {
-          for (let j = 0; j < 6; j++) {
-            const u = (2 * Math.PI * i) / 24, v = (2 * Math.PI * j) / 6;
-            const w = eulerXYZ([(Rx + rt * Math.cos(v)) * Math.cos(u), (Rx + rt * Math.cos(v)) * Math.sin(u) * (Ry / Rx), rt * Math.sin(v)], rot);
-            out.push([q[0] + w[0], q[1] + w[1], q[2] + w[2]]);
-          }
-        }
-        return out;
-      };
-      const at2 = (d: number): Vec3 => [c[0] - nz[0] * d, c[1] - nz[1] * d, c[2] - nz[2] * d];
-      let sink = restOnly ? 0 : Math.max(0, 1.25 * Math.max(...rimPoints(c).map((q) => faceGap(q))) + 0.004 * Hb);
-      while (!restOnly && sink < 0.3 * Hb && rimPoints(at2(sink)).some((q) => faceGap(q) > -0.002 * Hb)) sink += 0.005 * Hb;
-      const sc = bv3(1, Ry / Rx, 1);
-      add({
-        kind: 'torus', name: `eyerim-${nm}`, position: c, scale: sc, rotation: rot, color: prim, params: { radius: r4(Rx), tube: r4(rt) },
-        blink: layerKeys({ pos: c, closed: bv3(...at2(sink)), scale: sc }), ...head3,
-      });
-    }
-    if (o.wilted || E.freshSocket) {
+    if (o.wilted) {
       // Wilted eye root (R7): the half shut ball stands off the face on its inner side; a head-colour socket lens behind it, aligned with the eye, holds every
       // point of the ball rim, so no skin or background gap shows between the eye and the head. It lies behind the ball's front, and sinks with the eye.
       const ballSpec = specs[0]!;
@@ -2763,12 +2804,10 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
         const closed: Vec3 = bv3(socket.pos[0] - n3[0] * sink, socket.pos[1] - n3[1] * sink, socket.pos[2] - n3[2] * sink);
         const sc = bv3(E.socket, E.socket * (ballSpec.ax[1] / ballSpec.ax[0]), (socket.d * Hb) / ballSpec.ax[0]);
         add({
-          kind: 'sphere', name: `eyesocket-${nm}`, position: socket.pos, scale: sc, rotation: rot, color: prim,
+          kind: 'sphere', name: `eyesocket-${nm}`, position: socket.pos, scale: sc, rotation: rot, color: faceLight,
           params: { radius: r4(ballSpec.ax[0]) }, blink: layerKeys({ pos: socket.pos, closed, scale: sc }), ...head3,
         });
       }
-    }
-    if (o.wilted) {
       const eyeR = (E.ball[0] / 2) * Hb;
       // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
       const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;
@@ -2778,7 +2817,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
       const restScale = bv3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball[0] / 2)));
       add({
         kind: 'sphere', name: `lid-${nm}`, position: restPos,
-        scale: restScale, rotation: E.wiltLidRot ? lidRot : rot, color: prim,
+        scale: restScale, rotation: E.wiltLidRot ? lidRot : rot, color: col(head.primary), // (L47: the wilted lid is the head colour for every family)
         params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, blink: held(restPos, restScale), ...head3,
       });
     } else {
@@ -2789,7 +2828,7 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
       const ax0: Vec3 = [sc0[0] * Rl * Hb, sc0[1] * Rl * Hb, sc0[2] * Rl * Hb];
       const dz0 = -bisect(0, 0.2, (m) => capPoints(at(-m, yc0), ax0, lidRot).every((q) => faceGap(q) <= -0.01 * Hb));
       add({
-        kind: 'sphere', name: `blinklid-${nm}`, position: at(dz0, yc0), scale: sc0, rotation: lidRot, color: prim,
+        kind: 'sphere', name: `blinklid-${nm}`, position: at(dz0, yc0), scale: sc0, rotation: lidRot, color: faceLight,
         params: { radius: r4(Rl * Hb) }, blink: held(at(dz0, yc0), sc0), ...head3,
       });
     }
