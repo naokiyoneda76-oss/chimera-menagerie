@@ -40,6 +40,7 @@ import {
 } from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
+import { ravenFollowPose } from './raven-form.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
 // ui/creature-view.ts so tests and the SVG fallback never touch three.
@@ -273,6 +274,10 @@ function buildCreature(
   const octLift = description.parts.map(octopusLiftOf).find((l) => l !== null) ?? null;
   const octArms: { mesh: Mesh; arm: OctopusArmBinding; at: Vec3; rest: Float32Array | null; ringU: number[]; ring: number }[] = [];
   let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
+  // Raven only (R6): the hood (head, neck and shoulder feathers) follows the tap head lift by its per-vertex weight, so its shoulder side stays with
+  // the body and the wings. Rest positions and normals are cached and the pose is rebuilt from them only while the lift changes.
+  const ravenFollow: { mesh: Mesh; rest: Float32Array; restNormals: Float32Array; follow: number[] }[] = [];
+  let ravenLiftDone = 0;
   for (const part of description.parts) {
     const geometry = geometryFor(part);
     const isEye = part.name.startsWith('eye');
@@ -338,6 +343,13 @@ function buildCreature(
       if (geometry.boundingSphere !== null) geometry.boundingSphere.radius += reach;
       geometry.boundingBox?.expandByScalar(reach);
       octArms.push({ mesh, arm, at: [...part.position], rest, ringU, ring });
+    }
+    if (part.group === 'head' && part.mesh?.follow !== undefined) {
+      ravenFollow.push({
+        mesh, follow: part.mesh.follow,
+        rest: new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>),
+        restNormals: new Float32Array(geometry.getAttribute('normal').array as ArrayLike<number>),
+      });
     }
     const lift = octopusLiftOf(part);
     if (lift !== null) octMantle = { mesh, lift, rest: new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>) };
@@ -506,6 +518,19 @@ function buildCreature(
     // Every value below is absolute: hop + float, the head lift, and the blink on top of the tap blink.
     group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
+    if (ravenFollow.length > 0 && pose.headLift !== ravenLiftDone) {
+      // Raven hood: the head side turns with the head group, the shoulder side stays with the body (ravenFollowPose, from the cached rest).
+      for (const r of ravenFollow) {
+        const pos = r.mesh.geometry.getAttribute('position');
+        const nrm = r.mesh.geometry.getAttribute('normal');
+        ravenFollowPose(r.rest, r.restNormals, r.follow, pose.headLift, pos.array as unknown as Record<number, number>, nrm.array as unknown as Record<number, number>);
+        pos.needsUpdate = true;
+        nrm.needsUpdate = true;
+        r.mesh.geometry.computeBoundingSphere();
+        r.mesh.geometry.computeBoundingBox();
+      }
+      ravenLiftDone = pose.headLift;
+    }
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);

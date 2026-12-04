@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HOOD, RAVEN_PITCH, RAVEN_TOES, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, bodyRot, bodyUnrot, catmull,
-  hoodBase, hoodEdge, meshBounds, meshVolume, ravenCentreY, ravenHead, ravenHeadStations, ravenHeadSurface, ravenHood, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, torsoGap,
+  hoodBase, hoodEdge, hoodFollow, meshBounds, meshVolume, ravenFollowPose, ravenCentreY, ravenHead, ravenHeadStations, ravenHeadSurface, ravenHood, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, torsoGap,
   torsoSurface, torsoUnit, type MeshData, type RavenBody,
 } from './raven-form.ts';
 
@@ -136,4 +136,51 @@ test('raven-form toes: on the ground (lowest point near 0), four per foot, three
   assert.equal(RAVEN_TOES.length, 4);
   assert.equal(RAVEN_TOES.filter((t) => Math.abs(t.yaw) < 1).length, 3);
   assert.ok(RAVEN_TOES.some((t) => Math.abs(Math.abs(t.yaw) - Math.PI) < 1e-9));
+});
+
+// ---- R6: the hood follows the tap head lift by a per-vertex weight (head side with the head, shoulder side with the body) ----
+test('raven-form R6 follow weights: one per vertex, 0 on the torso rings, 1 on the head, smooth and monotone in between', () => {
+  const b = body();
+  const m = ravenHood(b);
+  const R = RAVEN_HOOD;
+  assert.ok(m.follow !== undefined && m.follow.length === m.positions.length / 3);
+  const ringW = (k: number): number => m.follow![k * R.radial]!;
+  for (let k = 0; k <= R.rings[0]; k++) assert.equal(ringW(k), 0, `torso ring ${k} stays with the body`);
+  const last = (m.positions.length / 3 - 2) / R.radial - 1;
+  for (let k = R.rings[0] + R.rings[1] + 1; k <= last; k++) assert.equal(ringW(k), 1, `head ring ${k} moves with the head`);
+  let prev = 0;
+  for (let k = R.rings[0]; k <= R.rings[0] + R.rings[1]; k++) {
+    const w = ringW(k);
+    assert.ok(w >= prev - 1e-12 && w - prev < 0.25, `monotone and gradual at ring ${k}`);
+    for (let j = 1; j < R.radial; j++) assert.equal(m.follow![k * R.radial + j], w, 'the same weight all round a ring');
+    prev = w;
+  }
+  assert.equal(ringW(R.rings[0] + R.rings[1]), 1);
+  assert.deepEqual(m.follow!.slice(-2), [0, 1], 'cap apexes: inside the torso, and the crown');
+  assert.deepEqual(ravenHood(b).follow, m.follow, 'deterministic');
+  assert.ok(hoodFollow(0) === 0 && hoodFollow(1) === 1);
+});
+
+test('raven-form R6 follow pose: exact rest at lift 0; head side turns with the head, shoulder side undoes it; normals stay unit', () => {
+  const b = body();
+  const m = ravenHood(b);
+  const n = m.positions.length;
+  const out = new Array<number>(n), outN = new Array<number>(n);
+  ravenFollowPose(m.positions, m.normals, m.follow!, 0, out, outN);
+  assert.deepEqual(out, m.positions);
+  assert.deepEqual(outN, m.normals);
+  const lift = (6 * Math.PI) / 180;
+  ravenFollowPose(m.positions, m.normals, m.follow!, lift, out, outN);
+  for (let i = 0; i < n / 3; i++) {
+    const w = m.follow![i]!;
+    const q = 3 * i;
+    if (w === 1) for (let k = 0; k < 3; k++) assert.equal(out[q + k], m.positions[q + k]);
+    // the vertex turns by lift x (1 - w) about x: x and the distance from the x axis are kept
+    assert.ok(Math.abs(out[q]! - m.positions[q]!) < 1e-12);
+    assert.ok(Math.abs(Math.hypot(out[q + 1]!, out[q + 2]!) - Math.hypot(m.positions[q + 1]!, m.positions[q + 2]!)) < 1e-9);
+    const a0 = Math.atan2(m.positions[q + 2]!, m.positions[q + 1]!);
+    const a1 = Math.atan2(out[q + 2]!, out[q + 1]!);
+    if (Math.hypot(m.positions[q + 1]!, m.positions[q + 2]!) > 1e-6) assert.ok(Math.abs(((a1 - a0 - lift * (1 - w) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 1e-9);
+    assert.ok(Math.abs(Math.hypot(outN[q]!, outN[q + 1]!, outN[q + 2]!) - 1) < 2e-3);
+  }
 });

@@ -19,6 +19,9 @@ export interface MeshData {
   positions: number[];
   normals: number[];
   indices: number[];
+  // Raven hood only (R6): per vertex, how far it follows the head group's tap lift (1 = with the head, like the eyes and the bill; 0 = stays with the
+  // body and the wings). The renderer turns each vertex back by headLift x (1 - follow) about the neck pivot's x axis (ravenFollowPose).
+  follow?: number[];
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -385,6 +388,31 @@ function headRingPoint(st: readonly Station[], fr: readonly Frame[], y: number, 
   };
   return add(mul(at(s0, fr[k]!), 1 - f), mul(at(s1, fr[k + 1]!), f));
 }
+// R6: the follow weight along the blend rings (v = 0 where they leave the torso, 1 where they join the head). Zero over the first part, so the rings
+// that still lie on the shoulders stay put, then a smooth rise to 1.
+export const RAVEN_HOOD_FOLLOW = { from: 0.2, to: 1 } as const;
+export const hoodFollow = (v: number): number => smooth(RAVEN_HOOD_FOLLOW.from, RAVEN_HOOD_FOLLOW.to, v);
+// R6: the hood's pose during a tap lift, written into out (positions and normals, x y z per vertex): each vertex turns back about the head group's x
+// axis by lift x (1 - follow), which undoes that share of the head group's own rotation (rotations about one axis add): the vertex ends up turned by
+// the resting tilt minus lift x follow. lift = 0 gives the rest pose exactly.
+export function ravenFollowPose(rest: ArrayLike<number>, restNormals: ArrayLike<number>, follow: ArrayLike<number>, lift: number, out: { [i: number]: number }, outNormals: { [i: number]: number }): void {
+  for (let i = 0, n = follow.length; i < n; i++) {
+    const a = lift * (1 - follow[i]!);
+    const q = 3 * i;
+    if (a === 0) {
+      out[q] = rest[q]!; out[q + 1] = rest[q + 1]!; out[q + 2] = rest[q + 2]!;
+      outNormals[q] = restNormals[q]!; outNormals[q + 1] = restNormals[q + 1]!; outNormals[q + 2] = restNormals[q + 2]!;
+      continue;
+    }
+    const [c, sn] = [Math.cos(a), Math.sin(a)];
+    out[q] = rest[q]!;
+    out[q + 1] = rest[q + 1]! * c - rest[q + 2]! * sn;
+    out[q + 2] = rest[q + 1]! * sn + rest[q + 2]! * c;
+    outNormals[q] = restNormals[q]!;
+    outNormals[q + 1] = restNormals[q + 1]! * c - restNormals[q + 2]! * sn;
+    outNormals[q + 2] = restNormals[q + 1]! * sn + restNormals[q + 2]! * c;
+  }
+}
 // The hood in the head frame (world units relative to the neck pivot, before the head group's tilt).
 export function ravenHood(b: RavenBody, tilt = 0): MeshData {
   const R = RAVEN_HOOD;
@@ -421,7 +449,12 @@ export function ravenHood(b: RavenBody, tilt = 0): MeshData {
   st.forEach((q, i) => { if (q.c[1] > R.yJoin + 1e-6 && (i % 2 === 0 || i === st.length - 1)) rings.push(HOOD_PHIS.map((phi) => head(q.c[1], phi))); });
   const m = new MeshBuilder();
   m.rings(rings, 0.2, 0.3); // the lower cap lies inside the torso; the upper one closes the crown
-  return m.mesh(1);
+  // R6: how far each ring follows the head's tap lift: 0 on the torso rings (they stay on the torso, the shoulders and under the wing tops), rising
+  // smoothly through the blend rings to 1 on the head's own rings, so the neck spreads the lift instead of the whole hood turning as one piece.
+  const ringFollow = rings.map((_, k) => (k <= K1 ? 0 : k <= K1 + K2 ? hoodFollow((k - K1) / K2) : 1));
+  const follow = ringFollow.flatMap((w) => HOOD_PHIS.map(() => w));
+  follow.push(0, 1); // the cap apexes: inside the torso, and the crown
+  return { ...m.mesh(1), follow };
 }
 
 // Wing tiers (right side; the left mirrors): s, phi centre (deg, 0 = the flank, negative = toward the back), half angle (deg), thickness (H).
@@ -547,6 +580,24 @@ export function torsoGap(b: RavenBody, world: V3): number {
     }
   }
   return signed >= 0 ? best : -best;
+}
+// R6: the radial gap of a world point from the torso in the horizontal section of the torso at the point's own height (body frame), in world units:
+// outside positive. Unlike torsoGap it has no nearest-point search, so it stays stable near the neck, where the torso narrows to its pole.
+// Returns null above or below the torso (no section there).
+export function torsoRadialGap(b: RavenBody, world: V3): number | null {
+  const l = bodyUnrot(b, sub(world, b.centre));
+  const y = l[1] / b.half[1];
+  if (y <= -0.995 || y >= 0.995) return null;
+  const s = (y + 1) / 2;
+  // the section in raw unit space: X = w cos(phi), Z = w sin(phi) k (k = 1 in front, 0.86 behind); the point in the same space
+  const X = (l[0] / b.half[0]) * TORSO_BOX.xMax;
+  const Z = (l[2] / b.half[2]) * Z_HALF + Z_MID;
+  const w = torsoRaw(s, 0)[0];
+  const rho = Math.hypot(X, Z / (Z >= 0 ? 1 : 0.86)) / w; // 1 on the surface
+  const phi = Math.atan2(Z / (Z >= 0 ? 1 : 0.86), X);
+  const onSurface = scaled(b, torsoUnit(s, phi));
+  const centre = scaled(b, [0, 2 * s - 1, -Z_MID / Z_HALF]);
+  return (rho - 1) * Math.hypot(onSurface[0] - centre[0], onSurface[2] - centre[2]);
 }
 export function meshBounds(m: MeshData): { min: V3; max: V3 } {
   const min: V3 = [Infinity, Infinity, Infinity];

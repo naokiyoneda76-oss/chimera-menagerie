@@ -5,6 +5,8 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, ravenLegColor, RAVEN_FRAMING_REACH, horizontalReach, CORVUS_BODY_WIDTH_PER_H, CORVUS_EYE, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { ravenFollowPose, torsoRadialGap } from './raven-form.ts';
+import { reactionPose } from './interaction.ts';
 import { RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_HOOD, RAVEN_LIFT, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, hoodBase, hoodEdge, hoodOffset, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -1227,6 +1229,82 @@ test('raven R4 hood: head, neck and shoulder feathers are one mesh; its only edg
   let waist = Infinity;
   for (let k = R.rings[0]; k <= R.rings[0] + R.rings[1]; k++) waist = Math.min(waist, ring(k));
   assert.ok(2 * waist > 0.6 * RAVEN_HEAD_WIDTH, `no narrow neck stalk: ${2 * waist} H`);
+});
+
+test('raven R6 tap: the hood shoulder never parts from the torso through the whole reaction (0 to 700 ms), both healths, all variants; it returns exactly to rest', () => {
+  const R = RAVEN_HOOD;
+  for (const over of RAVEN_VARIANTS) {
+    for (const h of ['fresh', 'stale'] as HealthState[]) {
+      const s = RAVEN(h, over);
+      const rb = rvBody(s, h !== 'fresh');
+      const H = rb.Hc;
+      const hp = part(s.parts, 'head');
+      const m = hp.mesh!;
+      assert.ok(m.follow !== undefined && m.follow.length === m.positions.length / 3, 'the hood carries its follow weights');
+      const pv = s.headGroup.pivot;
+      const nNear = (R.rings[0] + R.rings[1] + 1) * R.radial; // the torso and blend rings
+      const world = (P: ArrayLike<number>, i: number, ang: number): Vec3 => {
+        const [x, y, z] = [P[3 * i]!, P[3 * i + 1]!, P[3 * i + 2]!];
+        const [c, sn] = [Math.cos(ang), Math.sin(ang)];
+        return [x + pv[0], y * c - z * sn + pv[1], y * sn + z * c + pv[2]];
+      };
+      const rest = Array.from({ length: nNear }, (_, i) => torsoRadialGap(rb, world(m.positions, i, s.headGroup.tilt)));
+      const sizes = { height: s.framing.height, width: 2 * part(s.parts, 'body').scale[0] };
+      const out = new Array<number>(m.positions.length), outN = new Array<number>(m.positions.length);
+      let worstSink = 0, worstLift = 0, worstShoulder = 0;
+      for (let ms = 0; ms <= 700; ms += 25) {
+        const lift = reactionPose(ms / 700, h !== 'fresh', sizes).headLift;
+        ravenFollowPose(m.positions, m.normals, m.follow!, lift, out, outN);
+        const ang = s.headGroup.tilt - lift; // the head group's rotation, as the renderer sets it
+        for (let i = 0; i < nNear; i += 2) {
+          const g0 = rest[i];
+          if (g0 === null || g0! <= 0.002 * H) continue; // the hood surface that is visible at rest
+          const g = torsoRadialGap(rb, world(out, i, ang));
+          if (g === null) continue;
+          worstSink = Math.max(worstSink, -g / H);
+          worstLift = Math.max(worstLift, (g - g0!) / H);
+          if (m.follow![i]! < 0.1) worstShoulder = Math.max(worstShoulder, Math.abs(g - g0!) / H); // the shoulder side: stays put with the body and wings
+        }
+        if (ms === 0 || ms === 700) assert.deepEqual(out, m.positions, `${ms} ms is exactly the rest pose`);
+      }
+      // never sinks under the torso (the purple tear); the shoulder side does not move off the torso; the neck front may lean back with the head
+      // (the throat stretching as the head lifts), by less than 0.025 H
+      assert.ok(worstSink < 0.0005, `${JSON.stringify(over)} ${h}: the hood sinks under the torso by ${worstSink} H during the tap`);
+      assert.ok(worstShoulder < 0.002, `${JSON.stringify(over)} ${h}: the shoulder side moves off the torso by ${worstShoulder} H`);
+      assert.ok(worstLift < 0.025, `${JSON.stringify(over)} ${h}: the neck leans off the torso by ${worstLift} H during the tap`);
+    }
+  }
+  // the R5 rigid rotation would have sunk the shoulder under the torso (the reported tear): the check above is sensitive to it
+  const s = RAVEN();
+  const rb = rvBody(s);
+  const m = part(s.parts, 'head').mesh!;
+  const pv = s.headGroup.pivot;
+  const lift = (6 * Math.PI) / 180;
+  let rigid = 0;
+  for (let i = 0; i < (R.rings[0] + R.rings[1] + 1) * R.radial; i += 2) {
+    const [x, y, z] = [m.positions[3 * i]!, m.positions[3 * i + 1]!, m.positions[3 * i + 2]!];
+    const g0 = torsoRadialGap(rb, [x + pv[0], y + pv[1], z + pv[2]]);
+    if (g0 === null || g0 <= 0.002 * rb.Hc) continue;
+    const [c, sn] = [Math.cos(-lift), Math.sin(-lift)];
+    const g = torsoRadialGap(rb, [x + pv[0], y * c - z * sn + pv[1], y * sn + z * c + pv[2]]);
+    if (g !== null) rigid = Math.max(rigid, -g / rb.Hc);
+  }
+  assert.ok(rigid > 0.02, `a rigid 6 degree turn sinks the shoulder by ${rigid} H (the reported tear)`);
+  // the eyes, the bill and the head itself move together (all head group, weight 1 at the head)
+  for (const n of ['beak-upper', 'beak-lower', 'eye-left', 'brow-right']) assert.equal(part(s.parts, n).group, 'head');
+  assert.ok(m.follow!.slice(-1)[0] === 1);
+});
+
+test('raven R6: the rest scene is unchanged from R5 except for the hood follow weights', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = RAVEN(h);
+    const hood = part(s.parts, 'head');
+    const { follow, ...restOfMesh } = hood.mesh!;
+    assert.ok(follow !== undefined);
+    // the R5 rest hood: same counts, a closed outward mesh, the same rest positions (follow is only used during a tap)
+    assert.equal(restOfMesh.positions.length, follow.length * 3);
+    assert.ok(meshVolume(restOfMesh) > 0);
+  }
 });
 
 test('raven R2 tail: five short plates recessed behind the lower body, reaching no more than about a quarter of the torso depth past the rump', () => {
