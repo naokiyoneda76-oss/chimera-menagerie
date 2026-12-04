@@ -1822,9 +1822,8 @@ function buildRavenBody(add: AddPart, col: (hex: string) => string, head: Creatu
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
     const w = ravenWing(rb, side);
-    mesh(`wing-primary-${nm}`, w.primaries, wingDark);
-    mesh(`folded-wing-${nm}`, w.secondaries, wing);
-    mesh(`wing-covert-${nm}`, w.coverts, wing);
+    mesh(`wing-tips-${nm}`, w.tips, wing); // the same colour as the wing: the tips separate by their shape only
+    mesh(`folded-wing-${nm}`, w.wing, wing);
   }
   ravenTail(rb).forEach((m, i) => mesh(`tail-plate-${i}`, m, i === 0 || i === 4 ? wingDark : wing));
   const legColor = col(ravenLegColor(head));

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HOOD, RAVEN_PITCH, RAVEN_FLIGHT_FEATHERS, RAVEN_TOES, RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, bodyRot, bodyUnrot, catmull,
+  RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HOOD, RAVEN_PITCH, RAVEN_FOLDED_WING, RAVEN_TOES, RAVEN_WING_TIPS, bodyRot, bodyUnrot, catmull,
   hoodBase, hoodEdge, hoodFollow, meshBounds, meshVolume, ravenFollowPose, ravenCentreY, ravenHead, ravenHeadStations, ravenHeadSurface, ravenHood, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, torsoGap,
   torsoSurface, torsoUnit, type MeshData, type RavenBody,
 } from './raven-form.ts';
@@ -15,7 +15,7 @@ const all = (b: RavenBody): Record<string, MeshData> => {
   const w = ravenWing(b, 1);
   const l = ravenLeg(b, -1);
   const out: Record<string, MeshData> = {
-    torso: ravenTorsoUnit(), hood: ravenHood(b), hoodWilted: ravenHood(b, 0.14), upper: h.upper, lower: h.lower, covert: w.coverts, secondary: w.secondaries, primary: w.primaries,
+    torso: ravenTorsoUnit(), hood: ravenHood(b), hoodWilted: ravenHood(b, 0.14), upper: h.upper, lower: h.lower, wing: w.wing, tips: w.tips,
     leg: l.leg, thigh: l.thigh, foot: l.foot,
   };
   ravenTail(b).forEach((m, i) => { out[`plate${i}`] = m; });
@@ -103,19 +103,19 @@ test('raven-form pivot: on the shoulders, inside the top of the torso, and it fo
   assert.ok(Math.abs(up[1] - p[1] - 1) < 1e-9);
 });
 
-test('raven-form hood and wings: the hood edge is lowest on the back and highest at the breast, tips only on the breast; one folded wing and four flight feathers on the flank', () => {
+test('raven-form hood and wings: the hood edge is lowest on the back and highest at the breast, tips only on the breast; one folded wing and two lower tips on the flank', () => {
   assert.ok(hoodBase(Math.PI / 2) > hoodBase(0) && hoodBase(0) > hoodBase((3 * Math.PI) / 2));
   for (const phi of [0, Math.PI, (3 * Math.PI) / 2]) assert.equal(hoodEdge(phi), hoodBase(phi), 'no tips on the flanks and the back');
   assert.ok(hoodEdge(Math.PI / 2) <= hoodBase(Math.PI / 2));
   assert.ok(RAVEN_HOOD.blendFrom < RAVEN_HOOD.sEnd && RAVEN_HOOD.sEnd < 0.97, 'the torso rings stop clear of the pole');
-  const tiers = [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, ...RAVEN_FLIGHT_FEATHERS];
+  const tiers = [RAVEN_FOLDED_WING, ...RAVEN_WING_TIPS];
   for (const tier of tiers) {
     assert.ok(tier.every((r, i) => i === 0 || r[0]! < tier[i - 1]![0]!), 'runs down from below the shoulder');
     assert.ok(tier.every((r) => r[1]! < 0 && r[1]! > -80), 'on the flank, toward the back');
     assert.ok(tier.every((r, i) => i === 0 || r[1]! <= tier[i - 1]![1]!), 'and never forward again: a diagonal sweep');
   }
-  assert.ok(tiers.every((t) => t[0]![0]! < 0.85), 'attached below the shoulder line');
-  assert.equal(RAVEN_FLIGHT_FEATHERS.length, 4, 'four flight feathers');
+  assert.ok(RAVEN_FOLDED_WING[0]![0]! < 0.85, 'attached below the shoulder line');
+  assert.equal(RAVEN_WING_TIPS.length, 2, 'two lower tips');
 });
 
 test('raven-form tail: five plates fan out from the lower back; the lean rotates them with the body; wilted, the tail hangs lower', () => {
