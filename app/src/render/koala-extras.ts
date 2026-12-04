@@ -278,13 +278,13 @@ export function koalaLegMesh(input: KoalaBodyInput, side: -1 | 1): MeshData {
 // rounded ridge (the rim) around the dish. A broad skirt lets the inner side of the back run on into the skull, so no separate root lump is needed. The
 // light interior is a thin patch that lies on the dish surface itself (it follows its curve and fades at the edge), not a disc stuck on the face.
 export const KOALA_EAR_CUP = {
-  a: 0.22, b: 0.18, thickness: 0.08, // half axes of the outline, half thickness of the shell (the front face reaches 0.1 before the dish is cut)
-  dish: 0.03, dishR: 0.8, // dish depth and its radius as a fraction of the outline radius (round 5: wider and shallower)
-  ridge: 0.03, ridgeAt: 0.85, ridgeW: 0.12, // the rounded rim around the dish (round 5: lower, wider, further out)
+  a: 0.22, b: 0.18, thickness: 0.065, // half axes of the outline, half thickness of the shell (the front face reaches 0.1 before the dish is cut)
+  dish: 0.02, dishR: 0.8, // dish depth and its radius as a fraction of the outline radius (round 5: wider and shallower)
+  ridge: 0.018, ridgeAt: 0.85, ridgeW: 0.12, // the rounded rim around the dish (round 5: lower, wider, further out)
   skirt: 0.12, // how far the inner back runs on into the head (round 5: thicker root)
   squash2: 0.035, squash3: 0.02, // outline irregularity: the radius is pulled in by up to this fraction at the sides (2nd and 3rd harmonic); it is 1 at the top
   rootGain: 0.1, // the lower inner part of the outline is pushed out by up to this fraction, so the ear root is broad and sinks into the cheek
-  innerR: 0.64, innerLift: 0.004, innerEdgeLift: 0.0004, // the light interior: its radius (fraction) and its lift above the dish (centre, edge), in H
+  innerR: 0.5, innerLift: 0.004, innerEdgeLift: 0.0004, // the light interior: its radius (fraction) and its lift above the dish (centre, edge), in H
   rings: 14, segs: 40, innerRings: 6,
 } as const;
 

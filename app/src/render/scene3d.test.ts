@@ -8,7 +8,7 @@ import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, bui
 import { earTwitch } from './koala-motion.ts';
 import { KOALA_EAR_CUP } from './koala-extras.ts';
 import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP, KOALA_EAR_TILT, KOALA_EAR_TURN, KOALA_EYE, KOALA_SOCKET, koalaNoseShade } from './scene3d.ts';
-import { sweepFront } from './koala-body.ts';
+import { sweepFront, koalaHeadTrim } from './koala-body.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -1170,7 +1170,7 @@ test('Koala reference 5: the ears are real cup meshes, in the ear colour, tilted
     assert.equal(e.kind, 'mesh');
     assert.equal(e.group, 'head');
     assert.equal(e.color, m.palettes.head.secondary);
-    near(e.position[0] / H, side * 0.26, 0.002);
+    near(e.position[0] / H, side * 0.21, 0.002);
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
     assert.equal(e.rotation[1] * side > 0, true, 'turned outward');
     assert.equal(e.rotation[2] * side < 0, true, 'top leans outward');
@@ -1210,7 +1210,7 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     const front = v.filter((q) => q[2]! > 0.0);
     const centre = front.reduce((a, q) => (rad(q) < rad(a) ? q : a));
     const rim = front.reduce((a, q) => (q[2]! > a[2]! ? q : a));
-    assert.ok(rim[2]! / H - centre[2]! / H > 0.012, 'the rim stands above the dish');
+    assert.ok(rim[2]! / H - centre[2]! / H > 0.004, 'the rim stands above the dish');
     assert.ok(rad(rim) > 0.6 && rad(rim) < 1.15, 'the highest ring is a rounded rim near the outline, not the centre');
     // a smooth rim: the front ring with the highest z (the rounded rim) has no jump larger than 0.05H between neighbouring vertices
     const S = KOALA_EAR_CUP.segs;
@@ -1241,6 +1241,39 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     assert.ok(Math.min(...inn.mesh!.normals.filter((_, i) => i % 3 === 2)) > -0.2, 'the patch faces the front');
     assert.ok(hsl(inn.color)[2] > hsl(e.color)[2], 'a lighter derived tint');
     assert.equal(s.parts.filter((p) => p.name.startsWith('ear-inner')).length, 2, 'one interior per ear');
+  }
+});
+
+test('Koala reference 7: the head is a low, wide, round dome: wide at mid height, full toward the crown (not pointed between the ears), and the trunk below the neck is unchanged', () => {
+  const s = KOALA();
+  const H = koalaH(s);
+  const sw = part(s.parts, 'body').sweep!;
+  const R = sw.rings;
+  const half = (y: number): number => { let k = 0; while (k < R.length - 2 && y > R[k + 1]!.y) k++; const a = R[k]!; const b = R[k + 1]!; return a.rx + (b.rx - a.rx) * Math.min(1, Math.max(0, (y - a.y) / (b.y - a.y || 1))); };
+  const crown = R[R.length - 1]!.y;
+  const neck = 0.576 * H;
+  const at = (f: number): number => (2 * half(neck + f * (crown - neck))) / H;
+  assert.ok(at(0.5) > 0.45, `head width at mid height ${at(0.5)}H`);
+  assert.ok(at(0.75) / at(0.5) > 0.72, `blunt: width at 75% of the head height is ${at(0.75) / at(0.5)} of the mid width (a pointed head is below 0.68)`);
+  assert.ok(at(0.9) / at(0.5) > 0.44, 'the dome is still full at 90% of the head height');
+  // the torso below the neck is the round-6 shape: the trim terms act only above the shoulder line
+  for (const y84 of [0.5, 1.0, 1.3]) assert.ok(Math.abs(koalaHeadTrim(y84) - 1) < 0.005, `trunk trim at ${y84}`);
+});
+
+test('Koala reference 7: the ears stay inside the framing in both states, also with the wilt droop turning the head (nothing lifts above the top)', () => {
+  for (const health of ['fresh', 'stale'] as HealthState[]) {
+    const s = KOALA(health);
+    const c = Math.cos(s.headGroup.tilt);
+    const sn = Math.sin(s.headGroup.tilt);
+    for (const nm of ['left', 'right']) {
+      const e = part(s.parts, `ear-${nm}`);
+      let top = -Infinity;
+      for (const q of earVerts(e.mesh!)) {
+        const w = earWorld(e, q);
+        top = Math.max(top, w[1]! * c - w[2]! * sn + s.headGroup.pivot[1]); // the head group's droop about its pivot
+      }
+      assert.ok(top <= s.framing.height + 0.002, `${health} ${nm} ear top ${top} is above the framing ${s.framing.height}`);
+    }
   }
 });
 
@@ -1374,7 +1407,7 @@ test('PR #84 koala (round 6): body and head are ONE swept surface (no head or ne
   assert.equal(KOALA_NOSE.size[1], 0.21);
 });
 
-test('Koala reference 2: large eyes (0.10H x 0.092H) recessed in a socket, raised on one level, one gaze, layered white / iris / pupil / highlight', () => {
+test('Koala reference 7: eyes (0.088H x 0.082H) recessed in a socket, raised on one level, one gaze, layered white / iris / pupil / highlight', () => {
   const s = KOALA();
   const H = koalaH(s);
   const nose = part(s.parts, 'nose');
@@ -1388,7 +1421,8 @@ test('Koala reference 2: large eyes (0.10H x 0.092H) recessed in a socket, raise
     const pupil = part(s.parts, `eye-pupil-${nm}`);
     const hi = part(s.parts, `eye-highlight-${nm}`);
     const sock = part(s.parts, `socket-${nm}`);
-    near(kfull(s, ball)[0], 0.1, 0.002); near(kfull(s, ball)[1], 0.092, 0.002);
+    near(kfull(s, ball)[0], 0.088, 0.002); near(kfull(s, ball)[1], 0.082, 0.002);
+    assert.ok(kfull(s, iris)[0] / kfull(s, ball)[0] > 0.85, 'the iris fills most of the eye: little white shows');
     assert.ok(kfull(s, iris)[0] < kfull(s, ball)[0] && kfull(s, pupil)[0] < kfull(s, iris)[0] && kfull(s, hi)[0] < kfull(s, pupil)[0]);
     // each layer's front is in front of the one behind it, so the iris and pupil are visible on the ball
     const front = (p: ScenePart): number => p.position[2] + p.params.radius * p.scale[2];
