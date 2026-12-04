@@ -773,6 +773,8 @@ export const owlLoftParams = (sp: Partial<OwlLoftSpec>): Record<string, number> 
 const loftShape = (s: number, sp: OwlLoftSpec): number =>
   sp.lens === 4
     ? Math.pow(Math.sin(Math.PI * Math.pow(s, sp.round)), 0.7) // a feather: widest at about 40% of its length, pointed (round < 1) or blunt (round near 1) at the tip
+    : sp.lens === 6
+    ? Math.sqrt(sstep(0, 0.2, s)) * (1 - 0.85 * Math.pow(s, 1.8)) * Math.sqrt(1 - sstep(0.9, 1, s)) // R7 wing mass: a round shoulder, full through the flank, tapering to the tip
     : sp.lens === 5
     ? 0.8 + 0.2 * smooth(0, 0.7, s) // a mantle: nearly its full width from the nape down (its top edge is the crown arc, its lower edge the hem)
     : sp.lens === 3
@@ -831,7 +833,11 @@ const owlLoftOffset = (W: OwlLoftSpec, scale: number, s: number, u: number, d: n
   // the mantle (lens 5) grows out of the head along its top arc (0 there) and rolls down to the layer under it over the last 18% of each column (R6; R5 35%): the hem stays
   // closed (no open edge or gap) but its rounded tips now turn into shade like the ends of feathers lying over the wing
   const T =
-    W.lens === 5
+    W.lens === 6
+      ? // R7: rises out of the body at the very top, thickest just below (the upper root) and thinning down; the centre always stands at least the sink above the body, so
+        // no part of the mass lies just under the body surface (no coincident surfaces down to the tip)
+        (W.sink + (W.thick - W.sink) * sstep(0, W.rootLen, s) * Math.pow(1 - s, W.thickPow)) * scale
+      : W.lens === 5
       ? W.thick * scale * smooth(0, W.rootLen, hemT(W, s, Math.abs(u))) * Math.sqrt(Math.max(0, 1 - smooth(OWL_MANTLE_HEM_ROLL, 1, hemT(W, s, Math.abs(u)))))
       : W.thick * scale * Math.pow(d, W.thickPow) * (W.lens === 1 || W.lens === 2 ? 1 : 1 - 0.4 * s);
   return (-W.sink + W.lift) * scale + W.reach * scale * Math.pow(s, W.reachPow) + T * Math.pow(Math.max(0, 1 - u * u), W.edgePow);
@@ -1191,8 +1197,11 @@ export class OwlFoot {
 // outline (edgePow 1.6), so they soften outward instead of standing up like plates. `group` selects the tone (0 dark, 1 tan, 2 deep) so each group is one mesh with one
 // colour. `spread` (0 or 1) lifts the tiers a little and flares the tips for a storm (the limb type `wings` or `sails`); the layout does not change.
 // Angles are side-local: 0 = this side (+x for the right side), pi / 2 = the front, -pi / 2 = the back centre line.
-export const OWL_WING_PATH = { top: 1.9, bottom: 0.3, axis0: -0.72, axis1: -1.15, bend: 1.0 } as const; // the shoulder at 0.72 of the height, the hip at 0.11
-const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, ...OWL_WING_PATH, rows: 40, cols: 21, half: 0.72, thick: 0.13, sink: 0.04, lift: 0, round: 0.5, lens: 0, edgePow: 1.25, rootLen: 0.3, thickPow: 0.7, reach: 0, reachPow: 2 };
+export const OWL_WING_PATH = { top: 1.9, bottom: 0.3, axis0: -0.92, axis1: -1.15, bend: 1.0 } as const; // the shoulder at 0.72 of the height, the hip at 0.11
+// R7: the wing mass is a lens-6 loft. It is thickest at the upper root (0.17 at about 16% of its length; R6 0.13 at about 30%), thins steadily to the tip, and its height
+// meets the body tangentially across the width (edgePow 2) and at the top (it grows out of the shoulder from 0), so the root is filled and the body's roundness continues
+// into it; there is no plate edge. Its edge is sunk 0.015, enough for a clean intersection with the body.
+const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, ...OWL_WING_PATH, rows: 56, cols: 33, half: 0.7, thick: 0.2, sink: 0.08, lift: 0, round: 0.5, lens: 6, edgePow: 1.5, rootLen: 0.2, thickPow: 1.0, reach: 0, reachPow: 2 };
 // The mantle (R5): ONE shallow surface over the upper back, centred on the back's centre line and built once (by the right side's mesh), so there is no seam at the
 // midline. Its top edge is a circular arc over the nape (2.42 at the centre, 0.92 of the height, falling by 0.5 toward the sides), it keeps nearly its full width (half width
 // 1.2 rad: it ends just behind each side line, on the wing tops) down to the shoulders, and only its lower edge is shaped: 5 shallow rounded feather tips (depth 0.06), the
@@ -1218,9 +1227,22 @@ export function owlFeatherLayouts(spread: number, side = 1): { group: number; sp
     return m;
   };
   out.push({ group: 2, spec: OWL_VOLUME });
-  lay(0, { ...wing, top: 1.88, bottom: 0.31, half: 0.66, round: 0.6, rows: 40, reach: spread * 0.14 }); // primaries: the long tier down to the tip
-  lay(1, { ...wing, top: 1.88, bottom: 0.74, half: 0.68, round: 0.45, rows: 30, reach: spread * 0.1 }); // secondaries: a rounded edge at mid flank
-  lay(0, { ...wing, top: 1.89, bottom: 1.2, half: 0.7, round: 0.35, rows: 22 }); // coverts: the shoulder cap
+  // R7: four short flight feathers (dark) at the lower wing, each pointing down and back from the mid flank, fanned from the front to the back edge of the wing and laid
+  // front to back so each lies over the one in front (only their tips step), then ONE rounded covert cap (tan) from the shoulder over their roots.
+  const flight = [
+    // da: the root's angle from the wing's own axis at the root height; tip: the tip's angle (side-local), fanned down and back but never past -1.08 (the tail root
+    // keeps its clearance: no wing layer comes nearer than 0.43 rad to the back centre line, as in R4 to R6)
+    { top: 1.3, bottom: 0.52, da: 0.32, tip: -0.55 },
+    { top: 1.28, bottom: 0.44, da: 0.15, tip: -0.75 },
+    { top: 1.26, bottom: 0.38, da: -0.02, tip: -0.92 },
+    { top: 1.24, bottom: 0.34, da: -0.19, tip: -1.08 },
+  ];
+  for (const f of flight) {
+    const a0 = owlLoftAxis(OWL_VOLUME, f.top) + f.da;
+    const a1 = f.tip;
+    lay(0, { top: f.top, bottom: f.bottom, axis0: a0, axis1: a1, half: 0.24, lens: 4, round: 0.75, thick: 0.03, edgePow: 1.6, rows: 34, cols: 15, reach: spread * 0.12 });
+  }
+  lay(1, { ...wing, top: 1.89, bottom: 1.15, half: 0.62, round: 0.4, thick: 0.03, edgePow: 1.8, rootLen: 0.3, rows: 30 }); // the covert cap: a rounded shoulder, down to y 1.15
   // The mantle: built by the right side only, in its coordinates (psi as seen from +x), over both wings (the left wing is the right one mirrored, psi -> pi - psi).
   if (side >= 0) {
     // psi -> pi - psi flips the axis path, its bow included
