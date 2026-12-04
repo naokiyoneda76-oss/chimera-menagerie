@@ -1519,9 +1519,9 @@ export const KOALA_SKULL = { semi: [0.3, 0.275, 0.25] } as const; // width 0.60H
 export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the body, so no neck shows
 // Reference build. The top of the ears stays at H (the framing is unchanged); the ears are broad cups turned out to the sides: each one is tilted
 // outward (top away from the head) and turned about the vertical axis (face outward and forward), thick enough to read as fluffy from the side.
-export const KOALA_EAR_TILT = 0.42; // rad, top leans outward
+export const KOALA_EAR_TILT = 0.25; // rad, top leans outward
 export const KOALA_EAR_TURN = 0.5; // rad, face turns outward
-export const KOALA_EAR = { size: [0.44, 0.36, 0.2], x: 0.31, y: 0.38 - 0.5 * Math.hypot(0.44 * Math.sin(KOALA_EAR_TILT), 0.36 * Math.cos(KOALA_EAR_TILT)), z: -0.075 } as const; // z: set back (round 5) so the cheek covers the lower inner front; y: the ear top (tilted ellipse reach) is 0.38 above the frame origin, as before
+export const KOALA_EAR = { size: [0.44, 0.36, 0.2], x: 0.26, y: 0.38 - 0.5 * Math.hypot(0.44 * Math.sin(KOALA_EAR_TILT), 0.36 * Math.cos(KOALA_EAR_TILT)), z: -0.15 } as const; // z: set well back (round 6, was -0.075) so the fuller cheek covers the root and the lower inner part of the ear; y: the ear top (tilted ellipse reach) is 0.38 above the frame origin, as before
 export const KOALA_BODY_TOP_PER_H = 0.565; // body top / H (it used to follow the ear top; the ears keep that top, so the value is unchanged)
 // Face (reference build 2). Heights are in H above the ground (the head frame origin is KOALA_SKULL_CENTRE_H). The nose is one vertically rounded
 // near-black form whose top sinks into the face and runs up to the brow (no separate bridge part). The mouth is one carved smile with a short

@@ -1170,7 +1170,7 @@ test('Koala reference 5: the ears are real cup meshes, in the ear colour, tilted
     assert.equal(e.kind, 'mesh');
     assert.equal(e.group, 'head');
     assert.equal(e.color, m.palettes.head.secondary);
-    near(e.position[0] / H, side * 0.31, 0.002);
+    near(e.position[0] / H, side * 0.26, 0.002);
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
     assert.equal(e.rotation[1] * side > 0, true, 'turned outward');
     assert.equal(e.rotation[2] * side < 0, true, 'top leans outward');
@@ -1241,6 +1241,31 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     assert.ok(Math.min(...inn.mesh!.normals.filter((_, i) => i % 3 === 2)) > -0.2, 'the patch faces the front');
     assert.ok(hsl(inn.color)[2] > hsl(e.color)[2], 'a lighter derived tint');
     assert.equal(s.parts.filter((p) => p.name.startsWith('ear-inner')).length, 2, 'one interior per ear');
+  }
+});
+
+test('Koala reference 6: the ear root and the lower inner part of each ear lie behind the full cheek (hidden in the front view), while the outer ear stays visible', () => {
+  for (const health of ['fresh', 'stale'] as HealthState[]) {
+    const s = KOALA(health);
+    const sweep = part(s.parts, 'body').sweep!;
+    for (const nm of ['left', 'right']) {
+      const e = part(s.parts, `ear-${nm}`);
+      const v = earVerts(e.mesh!);
+      let hidden = 0;
+      let frontN = 0;
+      let frontHidden = 0;
+      for (const q of v) {
+        const w = earWorld(e, q);
+        // in the head frame: pivot-relative y; the head turns with the ear, so the rest-pose test is the same for Wilted (the droop moves both)
+        const sf = sweepFront(sweep, Math.abs(w[0]!), s.headGroup.pivot[1] + w[1]!);
+        const behind = sf > 0 && w[2]! < sf;
+        if (behind) hidden++;
+        if (q[2]! > 0) { frontN++; if (behind) frontHidden++; }
+      }
+      assert.ok(hidden / v.length > 0.15 && hidden / v.length < 0.6, `ear ${nm} ${health}: ${hidden / v.length} of the ear is behind the head surface`);
+      assert.ok(frontHidden / frontN > 0.08, 'part of the ear face is covered by the cheek, so the root never shows');
+      assert.ok(frontHidden / frontN < 0.6, 'the outer ear face stays visible');
+    }
   }
 });
 
@@ -1324,7 +1349,7 @@ test('Koala reference 2: one vertically rounded near-black nose that runs up to 
   for (let i = 0; i < w.length; i++) assert.ok(Math.hypot(w[i]![1] - smile[i]![1], w[i]![2] - smile[i]![2]) < 0.1 * H, 'only a small correction');
 });
 
-test('PR #84 koala (reference build): body and head are ONE swept surface (no head or neck part), untilted, head narrower than the old 0.60H skull width and clearly narrower than the trunk', () => {
+test('PR #84 koala (round 6): body and head are ONE swept surface (no head or neck part), untilted, full cheeks about as wide as the old 0.60H skull, still narrower than the trunk', () => {
   const s = KOALA();
   const H = koalaH(s);
   assert.ok(!s.parts.some((p) => p.name === 'head' || p.name === 'neck'));
@@ -1342,8 +1367,9 @@ test('PR #84 koala (reference build): body and head are ONE swept surface (no he
   const a = rings[k - 1]!;
   const b = rings[k]!;
   const w = (a.rx + ((b.rx - a.rx) * (cy - a.y)) / (b.y - a.y)) * 2;
-  assert.ok(w / H < KOALA_SKULL.semi[0] * 2 - 0.02, 'head narrower than the old 0.60H skull');
-  assert.ok(w < 0.85 * 2 * Math.max(...rings.map((r) => r.rx)), 'head clearly narrower than the trunk');
+  // round 6: the cheeks are fuller, so the head is about as wide as the old 0.60H skull at its centre height (beside the nose and eyes), but still narrower than the trunk
+  assert.ok(w / H > KOALA_SKULL.semi[0] * 2 - 0.04 && w / H < KOALA_SKULL.semi[0] * 2 + 0.06, `head width ${w / H}H beside the nose and eyes`);
+  assert.ok(w < 0.92 * 2 * Math.max(...rings.map((r) => r.rx)), 'head still narrower than the trunk');
   near(rings[rings.length - 1]!.y / H, 0.888, 0.01, 'crown top / H');
   assert.equal(KOALA_NOSE.size[1], 0.21);
 });

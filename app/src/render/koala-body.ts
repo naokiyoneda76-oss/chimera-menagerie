@@ -138,7 +138,7 @@ export const KOALA_HEAD_TRIM = { y0: 1.55, y1: 2.3, depth: 0.2 } as const;
 // Reference build 2: on top of the head trim, a slightly narrower neck (a shallow dip at the shoulder line) and high cheeks (a soft bump at the eye
 // line), as smooth Gaussian bumps. The head then reads as its own rounded form, still one smooth surface with the torso.
 export const KOALA_NECK = { y: 1.75, width: 0.26, dip: 0.04 } as const;
-export const KOALA_CHEEK = { y: 2.2, width: 0.2, bump: 0.06 } as const;
+export const KOALA_CHEEK = { y: 2.1, width: 0.3, bump: 0.11 } as const; // round 6: fuller cheeks, from the nose line up past the eyes, so the head is wide beside the nose and eyes
 const bump = (y: number, c: number, w: number): number => Math.exp(-(((y - c) / w) ** 2));
 export const koalaHeadTrim = (y84: number): number =>
   1 - KOALA_HEAD_TRIM.depth * smoothstep(KOALA_HEAD_TRIM.y0, KOALA_HEAD_TRIM.y1, y84) - KOALA_NECK.dip * bump(y84, KOALA_NECK.y, KOALA_NECK.width) + KOALA_CHEEK.bump * bump(y84, KOALA_CHEEK.y, KOALA_CHEEK.width);
