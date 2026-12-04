@@ -541,12 +541,49 @@ function buildSeahorse(
     });
     add({ kind: 'sphere', name: `crest-${i}`, position: v3(...hp(tip)), scale: v3(SEAHORSE_CORONET_BLADE, 1, 1), rotation: v3(0, 0, 0), color: shade, params: { radius: r4(size * 0.85 * s) }, ...head3 });
   });
+  // Base ridge (round 3): its two ends taper into the skull (radius 35% at the ends), so the coronet rises out of the head without a step.
   const ridge: Vec3[] = [];
-  for (let q = 0; q <= 8; q++) ridge.push(hp(sp.surface(20 - (20 - 16.5) * (q / 8), Math.PI / 2, -0.05 * s).pos));
+  // (Correction: the taper reached the end blades and loosened the joined look; the ridge now runs 0.7 index past both end blades and keeps 86% of its radius there.)
+  for (let q = 0; q <= 8; q++) ridge.push(hp(sp.surface(SEAHORSE_CORONET_RIDGE_RANGE[0] - (SEAHORSE_CORONET_RIDGE_RANGE[0] - SEAHORSE_CORONET_RIDGE_RANGE[1]) * (q / 8), Math.PI / 2, -0.05 * s).pos));
+  const ridgeTaper = (f: number): number => SEAHORSE_CORONET_RIDGE_END + (1 - SEAHORSE_CORONET_RIDGE_END) * Math.sin(Math.PI * f) ** 0.35;
   add({
     kind: 'tube', name: 'crest-ridge', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade,
-    params: { radius: r4(SEAHORSE_CORONET_RIDGE * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])), ...head3,
+    params: { radius: r4(SEAHORSE_CORONET_RIDGE * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])),
+    radiusProfile: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map((t) => ({ t, radius: r4(SEAHORSE_CORONET_RIDGE * s * ridgeTaper(t)) })), ...head3,
   });
+
+  // --- Snout fillet (round 3): the head narrows from radius 0.40 to the 0.22 tube snout within one control step, so the snout read as stuck on.
+  // A short skin-coloured tube on the same centre line carries a cubic Hermite radius over the fillet range that matches the skin radius and
+  // its slope at both ends: it lies on or above the skin, fills only the sharp inner corner (at most about 0.03 source units) and halves the
+  // corner's peak curvature without a new edge. Its ends are 3% below the skin (buried). Head group (droops and lifts with the head).
+  const [f0, f1] = SEAHORSE_SNOUT_FILLET;
+  const filletSlope = (i: number): number => (sp.radiusAt(i + 1e-3) - sp.radiusAt(i - 1e-3)) / 2e-3;
+  // How far the fillet stands above the skin at a spine index (0 outside it): the smile on the cheek is lifted by this so it stays on top.
+  const filletExcess = (i: number): number => {
+    if (i <= f0 || i >= f1) return 0;
+    const t = (i - f0) / (f1 - f0);
+    const r = seahorseFilletRadius(sp.radiusAt(f0), filletSlope(f0), sp.radiusAt(f1), filletSlope(f1), f1 - f0, t) * (0.97 + 0.03 * Math.sin(Math.PI * t) ** 0.5);
+    return Math.max(0, r - sp.radiusAt(i));
+  };
+  {
+    const N = 28;
+    const slope = filletSlope;
+    const pts: Vec3[] = [];
+    const rad: number[] = [];
+    for (let j = 0; j <= N; j++) {
+      const t = j / N;
+      const i = f0 + (f1 - f0) * t;
+      rad.push(seahorseFilletRadius(sp.radiusAt(f0), slope(f0), sp.radiusAt(f1), slope(f1), f1 - f0, t) * (0.97 + 0.03 * Math.sin(Math.PI * t) ** 0.5));
+      pts.push(hp(sp.pointAt(i)));
+    }
+    const cum = [0];
+    for (let j = 1; j <= N; j++) cum.push(cum[j - 1]! + Math.hypot(...vsub(pts[j]!, pts[j - 1]!)));
+    add({
+      kind: 'tube', name: 'snout-fillet', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: surf,
+      params: { radius: r4(Math.max(...rad)) }, points: pts.map((p) => v3(p[0], p[1], p[2])),
+      radiusProfile: rad.map((r, j) => ({ t: j === N ? 1 : Math.round((cum[j]! / cum[N]!) * 1e4) / 1e4, radius: r4(r) })), ...head3,
+    });
+  }
 
   // --- Dorsal fin: one low, thin, half-buried fin on the back of the trunk (lighter derived tone), so the trunk reads apart from the narrow
   // neck above it. Not in the tail sway range, so it needs no motion.
@@ -561,19 +598,44 @@ function buildSeahorse(
     });
   }
 
-  // --- Tail bands: thin, nearly flush rings around the tail tube in a darker derived tone. They break up the coil so its overlapping turns
-  // read apart (from the front the coil plane is edge-on). Not separate anatomy: each ring sits on the tube surface and follows the tail sway
-  // (the renderer applies the same spine deformation to parts with params.tailAccent = 1).
+  // --- Tail (round 3): the tail must read as ONE body that runs on and curls to its tip, not as a jointed leg. Two thin lateral lines in a
+  // darker derived tone run from the lower belly down the whole tail to the tip, tapering with it, so the eye can follow the curl from the
+  // entrance to the tip. Five graduated bands (closer toward the tip, thinner than before) mark the coil without looking like joints.
+  // Both are flush on the tube and follow the tail sway (the renderer deforms parts with params.tailAccent = 1 like the spine).
   {
     const band = col(mixHex(body.primary, headShade(body.primary), 0.8));
     SEAHORSE_TAIL_BANDS.forEach((idx, i) => {
       const f = sp.frameAt(idx);
-      const tube = Math.max(0.006 * s, SEAHORSE_TAIL_BAND_TUBE * f.r);
+      const tube = Math.max(0.005 * s, SEAHORSE_TAIL_BAND_TUBE * f.r);
       add({
         kind: 'torus', name: `tail-band-${i}`, position: v3(...f.P), scale: v3(1, 1, 1), rotation: v3(...eulerFromQuat(quatFromTo([0, 0, 1], f.T))),
         color: band, params: { radius: r4(f.r - SEAHORSE_TAIL_BAND_SINK * tube), tube: r4(tube), tailAccent: 1 },
       });
     });
+    const line = col(mixHex(body.primary, headShade(body.primary), SEAHORSE_TAIL_LINE_TONE));
+    const [i0, i1] = SEAHORSE_TAIL_LINE;
+    const N = 40;
+    for (const side of [-1, 1]) {
+      const theta = side > 0 ? 0 : Math.PI;
+      const pts: Vec3[] = [];
+      const rad: number[] = [];
+      for (let j = 0; j <= N; j++) {
+        const i = i1 + ((i0 - i1) * j) / N; // from the belly to the tip
+        const r = sp.radiusAt(i);
+        const w = Math.max(0.004 * s, Math.min(SEAHORSE_TAIL_LINE_WIDTH * s, SEAHORSE_TAIL_LINE_SHARE * r)); // tapers with the tail
+        const fade = Math.min(1, j / 10); // starts thin where the tail leaves the body
+        const lw = w * (0.35 + 0.65 * fade);
+        rad.push(lw);
+        pts.push(sp.surface(i, theta, -SEAHORSE_TAIL_LINE_SINK * lw).pos);
+      }
+      const cum = [0];
+      for (let j = 1; j <= N; j++) cum.push(cum[j - 1]! + Math.hypot(...vsub(pts[j]!, pts[j - 1]!)));
+      add({
+        kind: 'tube', name: side < 0 ? 'tail-line-left' : 'tail-line-right', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: line,
+        params: { radius: r4(Math.max(...rad)), tailAccent: 1 }, points: pts.map((p) => v3(p[0], p[1], p[2])),
+        radiusProfile: rad.map((r, j) => ({ t: j === N ? 1 : Math.round((cum[j]! / cum[N]!) * 1e4) / 1e4, radius: r4(r) })),
+      });
+    }
   }
 
   // --- Smile (a thin tube on each cheek). No cheek blush: head.secondary can be any hue (lime for Tokyo) and read as a stain on the skin.
@@ -581,7 +643,7 @@ function buildSeahorse(
   for (const side of [-1, 1]) {
     const smile = smileSpec.map(([idx, deg]) => {
       const th = (deg * Math.PI) / 180;
-      return v3(...hp(sp.surface(idx, side > 0 ? th : Math.PI - th, 0.004 * s).pos));
+      return v3(...hp(sp.surface(idx, side > 0 ? th : Math.PI - th, 0.004 * s + filletExcess(idx)).pos)); // on top of the snout fillet
     });
     add({
       kind: 'tube', name: side < 0 ? 'smile-left' : 'smile-right', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: col(headShade(headShade(head.primary))),
@@ -733,6 +795,8 @@ export const SEAHORSE_CORONET_FOOT = 0.2;
 // Foot radius / knob size per blade; the rearmost blade stands 0.8 index behind its neighbour (the others 0.6 to 0.7), so its foot is wider.
 export const SEAHORSE_CORONET_FOOT_WIDTH: readonly number[] = [1.7, 1.7, 1.7, 1.7, 2.4];
 export const SEAHORSE_CORONET_RIDGE = 0.085;
+export const SEAHORSE_CORONET_RIDGE_RANGE: readonly [number, number] = [20.3, 16.15]; // spine index of the ridge ends (front, back)
+export const SEAHORSE_CORONET_RIDGE_END = 0.35; // ridge end radius share (round 3: the ends taper into the skull)
 // Dorsal fin on the back of the trunk: spine index, radius and ellipsoid shape (thin across, long along the spine, low out of the back).
 // (Correction after the first preview: at index 9.8, round and pale, it read as a pebble on the lower belly. It is now higher on the trunk,
 // long and low along the spine, and only a little lighter than the skin.)
@@ -742,8 +806,26 @@ export const SEAHORSE_FIN_SHAPE: readonly [number, number, number] = [0.1, 1.5, 
 export const SEAHORSE_FIN_BURY = 0.05;
 export const SEAHORSE_FIN_TONE = 0.45; // share of the light part tone mixed into the skin colour
 // Tail bands: spine indices along the tail (tip to coil start), ring tube / local radius, and how much of the tube sinks into the skin.
-export const SEAHORSE_TAIL_BANDS: readonly number[] = [1.2, 1.8, 2.4, 3.0, 3.6, 4.2, 4.8, 5.4, 6.0];
-export const SEAHORSE_TAIL_BAND_TUBE = 0.16;
+// Round 3: five graduated bands (closer toward the tip) instead of nine even ones, thinner, so the coil does not read as a jointed leg.
+export const SEAHORSE_TAIL_BANDS: readonly number[] = [0.9, 1.6, 2.5, 3.6, 5.0];
+export const SEAHORSE_TAIL_BAND_TUBE = 0.12;
+// Lateral tail lines: spine index range (tip end, belly end), max half width (source units), tone share toward the head shade, sink / width.
+// (Correction after the first preview: starting at 8.6 the line read as a crack across the belly in the side view; it now starts where the
+// tail leaves the body, fades in over a longer run, and is relatively wider on the thin tail so the curl stays legible toward the tip.)
+export const SEAHORSE_TAIL_LINE: readonly [number, number] = [0.15, 7.6];
+export const SEAHORSE_TAIL_LINE_WIDTH = 0.032;
+export const SEAHORSE_TAIL_LINE_SHARE = 0.3; // line half width / local tail radius, below the cap
+export const SEAHORSE_TAIL_LINE_TONE = 0.7;
+export const SEAHORSE_TAIL_LINE_SINK = 0.6;
+// Snout fillet: spine index range and the smoothing half window (in index units).
+// Snout fillet spine index range. (Corrections after the previews: a +-0.6 moving average filled at most 0.007 source units, too little to
+// change the outline; a plain smoothstep had zero slope at its start and made a new bump where the skin was already falling. The cubic Hermite
+// matches the skin radius and slope at both ends.)
+export const SEAHORSE_SNOUT_FILLET: readonly [number, number] = [20.0, 22.0];
+export function seahorseFilletRadius(r0: number, d0: number, r1: number, d1: number, h: number, t: number): number {
+  const t2 = t * t, t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * r0 + (t3 - 2 * t2 + t) * h * d0 + (-2 * t3 + 3 * t2) * r1 + (t3 - t2) * h * d1;
+}
 export const SEAHORSE_TAIL_BAND_SINK = 0.55;
 
 export const HEAD_WIDTH_RATIO = 0.4335; // head width / body width (L40: 0.51 x 0.85, skull radius 15% smaller)

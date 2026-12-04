@@ -8,7 +8,7 @@ import {
   SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_RENDER_ARC_DIVISIONS, seahorseFromSource, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
   advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
   spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
-  SEAHORSE_CORONET_BLADE, SEAHORSE_TAIL_BANDS, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
+  SEAHORSE_CORONET_BLADE, SEAHORSE_TAIL_BANDS, SEAHORSE_SNOUT_FILLET, seahorseFilletRadius, seahorseSpine, SEAHORSE_CORONET_RIDGE_END, SEAHORSE_CORONET_RIDGE_RANGE, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
 } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -155,7 +155,8 @@ test('seahorse body is ONE continuous variable-radius tube named body: uniform m
     assert.equal(b.params.tubularSegments, undefined, 'no tessellation override: the renderer keeps its own ring and side counts');
     assert.equal(b.params.radialSegments, undefined);
     for (const gone of ['neck', 'tail', 'tail-tip', 'head', 'cheek', 'muzzle', 'snout']) assert.ok(!s.parts.some((p) => p.name === gone), `${gone} is part of the spine now`);
-    assert.equal(s.parts.filter((p) => p.kind === 'tube' && p.group === undefined).length, 1, 'no other world tube');
+    // No other world tube except the two thin flush tail lines (round 3), which are surface markings, not anatomy.
+    assert.deepEqual(s.parts.filter((p) => p.kind === 'tube' && p.group === undefined).map((p) => p.name), ['body', 'tail-line-left', 'tail-line-right']);
   }
 });
 
@@ -746,7 +747,7 @@ test('tail bands: thin rings flush on the tail tube, perpendicular to it, darker
     const u = unitOf(s);
     const bands = s.parts.filter((p) => p.name.startsWith('tail-band-'));
     assert.equal(bands.length, SEAHORSE_TAIL_BANDS.length);
-    assert.deepEqual(s.parts.filter((p) => p.params.tailAccent === 1).map((p) => p.name), bands.map((p) => p.name), 'only the bands carry the sway flag');
+    assert.deepEqual(s.parts.filter((p) => p.params.tailAccent === 1).map((p) => p.name), [...bands.map((p) => p.name), 'tail-line-left', 'tail-line-right'], 'only the bands and tail lines carry the sway flag');
     const body = part(s.parts, 'body');
     for (const [i, b] of bands.entries()) {
       const at = ringAt(s, SEAHORSE_TAIL_BANDS[i]!);
@@ -764,7 +765,7 @@ test('tail bands: thin rings flush on the tail tube, perpendicular to it, darker
     // Following the sway: the band vertices deformed with the same function move with the skin point under them.
     const m = spineMotionOf(body, s.headGroup.pivot)!;
     const k = m.factor;
-    for (const i of [1, 4, 7]) {
+    for (const i of [1, 2, 4]) {
       const b = bands[i]!;
       const ax = axisOf(b.rotation, [1, 0, 0]);
       const surfacePt: Vec3 = [b.position[0] + ax[0] * b.params.radius!, b.position[1] + ax[1] * b.params.radius!, b.position[2] + ax[2] * b.params.radius!];
@@ -977,4 +978,168 @@ test('round 2 blink and tap lift: eye, lid and brow sit where the skin moves rig
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes("const isEye = part.name.startsWith('eye');"));
   for (const n of ['upper-lid-left', 'lid-left', 'brow-left']) assert.ok(!n.startsWith('eye'));
+});
+
+// ---- round 3: the tail reads as one body curling to its tip; the snout and the coronet grow out of the head ----
+test('round 3 tail lines: one continuous flush line per side from where the tail leaves the body to the tip, tapering, darker derived tone, swaying with the tail', () => {
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const body = part(s.parts, 'body');
+    const m = spineMotionOf(body, s.headGroup.pivot)!;
+    for (const [nm, side] of [['left', -1], ['right', 1]] as const) {
+      const line = part(s.parts, `tail-line-${nm}`);
+      assert.equal(line.group, undefined);
+      assert.equal(line.params.tailAccent, 1);
+      const pts = line.points as Vec3[];
+      const prof = line.radiusProfile!;
+      assert.equal(prof.length, pts.length);
+      // Starts at the tail root on the lower body and ends at the tail tip.
+      near(len(sub(pts[0]!, ringAt(s, 7.6).p)), ringAt(s, 7.6).r, 0.02 * u, 'start on the skin at the tail root');
+      near(len(sub(pts[pts.length - 1]!, ringAt(s, 0.15).p)), ringAt(s, 0.15).r, 0.01 * u, 'end at the tip');
+      // Continuous: no gaps between samples, each point on the skin (flush), on its own side.
+      for (let j = 0; j < pts.length; j++) {
+        if (j > 0) assert.ok(len(sub(pts[j]!, pts[j - 1]!)) < 0.12 * u, `${h} ${nm} continuous at ${j}`);
+        const w = prof[j]!.radius;
+        // Flush on its own tail ring (sunk 0.6 of its width); near the root the wider belly can cover it (it fades in there).
+        const i = 7.6 - ((7.6 - 0.15) * j) / (pts.length - 1);
+        const own = ringAt(s, i);
+        near(len(sub(pts[j]!, own.p)) - own.r, -0.6 * w, 0.01 * u, `${h} ${nm} point ${j} flush on its ring`);
+        assert.ok(skinGap(s, pts[j]!) + w < 0.5 * w + 0.002 * u, 'stands out at most half its width');
+      }
+      // Not swallowed by another turn of the coil: away from its own place on the spine, no ring of the tail contains it.
+      const rs = rings(s);
+      for (const [j, p] of pts.entries()) {
+        const i = 7.6 - ((7.6 - 0.15) * j) / (pts.length - 1);
+        if (i > 6.5) continue; // the root fades in under the belly on purpose
+        const other = rs.filter((_, k) => Math.abs(k / PER - i) > 1.5 && k / PER < 7);
+        assert.ok(Math.min(...other.map((q) => len(sub(p, q.p)) - q.r)) > 0, `${h} ${nm} point ${j} not inside another coil turn`);
+      }
+      // Tapers toward the tip, never wider than a third of the tail there.
+      assert.ok(prof[prof.length - 1]!.radius < 0.4 * Math.max(...prof.map((e) => e.radius)), 'thin at the tip');
+      assert.ok(prof[0]!.radius < Math.max(...prof.map((e) => e.radius)), 'fades in at the root');
+      // Darker derived tone, between the skin and the band tone family.
+      assert.ok(lightness(line.color) < lightness(body.color), 'darker than the skin');
+      // Most of it is in the tail sway range (it moves with the tail), the start stays still with the body.
+      assert.ok(pts.filter((p) => p[1] < m.tailY1).length > 0.6 * pts.length);
+    }
+    // The two lines are on opposite sides of the tail (mirror across the spine plane).
+    const L = part(s.parts, 'tail-line-left').points as Vec3[];
+    const R = part(s.parts, 'tail-line-right').points as Vec3[];
+    const mid = Math.floor(L.length / 2);
+    const c = ringAt(s, 3).p;
+    assert.ok(L[mid]![0] < c[0] && R[mid]![0] > c[0], 'left on -x, right on +x');
+  }
+});
+
+test('round 3 tail bands: five graduated bands, closer toward the tip, thinner than R2, so the coil does not read as a jointed leg', () => {
+  const s = SEA();
+  const bands = s.parts.filter((p) => p.name.startsWith('tail-band-'));
+  assert.equal(bands.length, 5);
+  const d = descSpine(s);
+  const arcAt = (idx: number): number => { let L = 0; let prev = d.at(0).p; for (let i = 1; i <= 400; i++) { const c = d.at((idx / 24) * (i / 400)).p; L += len(sub(c, prev)); prev = c; } return L; };
+  const gaps = SEAHORSE_TAIL_BANDS.slice(1).map((x, i) => arcAt(x) - arcAt(SEAHORSE_TAIL_BANDS[i]!));
+  for (let i = 1; i < gaps.length; i++) assert.ok(gaps[i]! > gaps[i - 1]!, `spacing grows toward the body: ${gaps.map((g) => g.toFixed(3)).join(', ')}`);
+  for (const [i, b] of bands.entries()) assert.ok(b.params.tube! <= 0.125 * ringAt(s, SEAHORSE_TAIL_BANDS[i]!).r + 0.005 * unitOf(s) + 1e-4, `band ${i} thin`);
+});
+
+test('round 3 snout fillet: fills only the inner corner where the head narrows into the tube snout; buried ends, skin colour, smoother outline', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const f = part(s.parts, 'snout-fillet');
+    assert.equal(f.group, 'head');
+    assert.equal(f.color, part(s.parts, 'body').color);
+    const piv = s.headGroup.pivot;
+    const pts = (f.points as Vec3[]).map((p): Vec3 => [p[0] + piv[0], p[1] + piv[1], p[2] + piv[2]]);
+    const prof = f.radiusProfile!;
+    // Centre line on the spine; radius >= 97% of the skin radius, at most 0.07 above it; both ends buried.
+    const eff: number[] = [];
+    const baseR: number[] = [];
+    for (const [j, p] of pts.entries()) {
+      const i = SEAHORSE_SNOUT_FILLET[0] + ((SEAHORSE_SNOUT_FILLET[1] - SEAHORSE_SNOUT_FILLET[0]) * j) / (pts.length - 1);
+      const g = ringAt(s, i);
+      assert.ok(len(sub(p, g.p)) < 2e-3 * u, `point ${j} on the spine`);
+      const r = prof[j]!.radius;
+      assert.ok(r >= 0.97 * g.r - 2e-4 && r - g.r < 0.08 * u, `${h} radius ${j}: ${(r / u).toFixed(3)} vs skin ${(g.r / u).toFixed(3)}`);
+      eff.push(Math.max(r, g.r) / u);
+      baseR.push(g.r / u);
+    }
+    assert.ok(prof[0]!.radius < ringAt(s, SEAHORSE_SNOUT_FILLET[0]).r && prof[prof.length - 1]!.radius < ringAt(s, SEAHORSE_SNOUT_FILLET[1]).r, 'ends buried');
+    assert.ok(eff.some((r, j) => r > baseR[j]! + 0.01), 'it does fill the corner');
+    assert.ok(Math.max(...eff.map((r, j) => r - baseR[j]!)) < 0.045, 'restrained: at most 0.045 above the skin');
+    // Softer corner, no new edge: the peak curvature of the visible radius (max of skin and fillet, second difference per index squared,
+    // including 0.3 index past both ends) is at most 70% of the skin's. One evaluator for both (the spine's own radius function), and the
+    // description's fillet profile is checked against it.
+    const sp = seahorseSpine({ unit: u, fullness: 1, leanRad: 0, droopRad: 0 });
+    const [a0, a1] = SEAHORSE_SNOUT_FILLET;
+    const slope = (i: number): number => (sp.radiusAt(i + 1e-3) - sp.radiusAt(i - 1e-3)) / 2e-3;
+    const fil = (t: number): number => seahorseFilletRadius(sp.radiusAt(a0), slope(a0), sp.radiusAt(a1), slope(a1), a1 - a0, t);
+    prof.forEach((e, j) => near(e.radius, fil(j / (prof.length - 1)) * (0.97 + 0.03 * Math.sin((Math.PI * j) / (prof.length - 1)) ** 0.5), 2e-4, `profile ${j}`));
+    const vis = (withFillet: boolean): number[] => Array.from({ length: 241 }, (_, k) => {
+      const i = a0 - 0.3 + ((a1 - a0 + 0.6) * k) / 240;
+      const g = sp.radiusAt(i);
+      if (!withFillet || i <= a0 || i >= a1) return g / u;
+      return Math.max(g, fil((i - a0) / (a1 - a0))) / u;
+    });
+    const peak = (r: number[]): number => { const h2 = ((a1 - a0 + 0.6) / 240) ** 2; return Math.max(...r.slice(1, -1).map((v, j) => Math.abs(r[j]! - 2 * v + r[j + 2]!) / h2)); };
+    const before = peak(vis(false)), after = peak(vis(true));
+    assert.ok(after < 0.7 * before, `${h} corner peak curvature ${after.toFixed(3)} vs ${before.toFixed(3)}`);
+    assert.ok(Array.from({ length: 101 }, (_, k) => fil(k / 100) - sp.radiusAt(a0 + ((a1 - a0) * k) / 100)).every((d) => d > -1e-6 * u), 'never below the skin');
+    // The smile on each cheek stays on top of the fillet (its points stand 0.004 above the fillet surface where the fillet is above the skin).
+    for (const nm of ['left', 'right']) {
+      for (const q of part(s.parts, `smile-${nm}`).points as Vec3[]) {
+        const w: Vec3 = [q[0] + piv[0], q[1] + piv[1], q[2] + piv[2]];
+        // Ring surface (as the renderer builds it): the radial distance from the nearest centre-line point, minus the fillet radius there.
+        let best = { d: Infinity, r: 0 };
+        for (let j = 0; j < pts.length - 1; j++) for (let k = 0; k <= 10; k++) {
+          const c: Vec3 = [pts[j]![0] + ((pts[j + 1]![0] - pts[j]![0]) * k) / 10, pts[j]![1] + ((pts[j + 1]![1] - pts[j]![1]) * k) / 10, pts[j]![2] + ((pts[j + 1]![2] - pts[j]![2]) * k) / 10];
+          const d = len(sub(w, c));
+          if (d < best.d) best = { d, r: prof[j]!.radius + ((prof[j + 1]!.radius - prof[j]!.radius) * k) / 10 };
+        }
+        const gap = best.d - best.r;
+        assert.ok(gap > -0.003 * u, `${h} smile-${nm} not buried in the fillet (${(gap / u).toFixed(4)})`);
+      }
+    }
+
+    // The mouth parts are unchanged and stay at the snout end, outside the fillet.
+    assert.ok(len(sub(world(s, part(s.parts, 'snout-lip')), pts[pts.length - 1]!)) > 0.3 * u);
+  }
+});
+
+test('round 3 coronet ridge: tapers into the skull at both ends and runs past the end blades, which keep a joined base', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const r = part(s.parts, 'crest-ridge');
+    const prof = r.radiusProfile!;
+    const R = r.params.radius!;
+    near(prof[0]!.radius / R, SEAHORSE_CORONET_RIDGE_END, 0.01);
+    near(prof[prof.length - 1]!.radius / R, SEAHORSE_CORONET_RIDGE_END, 0.01);
+    near(Math.max(...prof.map((e) => e.radius)), R, 1e-3);
+    assert.ok(R >= 0.08 * u);
+    // Ridge radius at the two end blades >= 80% of its maximum.
+    const span = SEAHORSE_CORONET_RIDGE_RANGE[0] - SEAHORSE_CORONET_RIDGE_RANGE[1];
+    for (const idx of [19.6, 16.85]) {
+      const fr = (SEAHORSE_CORONET_RIDGE_RANGE[0] - idx) / span;
+      let k = 1;
+      while (k < prof.length - 1 && prof[k]!.t < fr) k++;
+      const a = prof[k - 1]!, b = prof[k]!;
+      const at = a.radius + ((b.radius - a.radius) * (fr - a.t)) / (b.t - a.t);
+      assert.ok(at / R > 0.8, `${h} ridge under blade at ${idx}: ${(at / R).toFixed(2)}`);
+    }
+  }
+});
+
+test('round 3 scope: head motion region, approved spine and the other species are unchanged by the new accents', () => {
+  for (const f of ['Mammalia', 'Aves', 'Octopodidae', 'Insecta', 'Zzz']) {
+    const sc = buildScene({ ...base(), headFamily: f }, 'fresh');
+    assert.ok(!sc.parts.some((p) => /^(tail-line-|snout-fillet)/.test(p.name)), f);
+  }
+  const s = SEA();
+  const m = spineMotionOf(part(s.parts, 'body'), s.headGroup.pivot)!;
+  // The fillet lies in the rigid head region (the tap lift moves it exactly with the skin under it).
+  const piv = s.headGroup.pivot;
+  for (const p of part(s.parts, 'snout-fillet').points as Vec3[]) assert.ok(p[1] + piv[1] > m.rampY1);
+  (part(s.parts, 'body').points as Vec3[]).forEach((q, i) => assert.ok(len(sub(q, seahorseFromSource(SEAHORSE_SPINE[i]!, unitOf(s)))) < 2e-6, `knot ${i}`));
 });
