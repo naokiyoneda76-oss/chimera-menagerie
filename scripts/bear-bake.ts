@@ -96,11 +96,29 @@ function armK(p: P3): number {
 // The body (head and body are one volume): a superellipsoid of revolution with an elliptic cross-section. Fitted to the reference's front outline (bear.jpeg,
 // widths over the full height from the ear tips to the soles): the lower half is fuller (exponent 3.8: a round, heavy lower belly that stays wide down to the
 // feet), the upper half rounder and narrowing to the crown (2.2). Widest at about 0.36 of the height.
-export const EGG = { cy: 0.36, below: 0.29, above: 0.59, rx: 0.41, rz: 0.349, rzLow: 0.31, pBelow: 2.4, pAbove: 2.1 } as const; // rzLow: the lower belly a little less deep (its side bulge tidied; the front widths unchanged)
+export const EGG = { cy: 0.36, below: 0.29, above: 0.59, rx: 0.41, rz: 0.349, pBelow: 2.4, pAbove: 2.1 } as const;
+// The torso's silhouette (R13): the volume stands upright, its fullest part toward the middle of the torso, the lower belly and the back drawn in over the
+// feet. The head (from 0.66 up) keeps the egg's depth exactly. Depths of the front and of the back half by height (u), eased between the knots:
+export const TORSO = {
+  low: 0.2, mid: [0.5, 0.6] as [number, number], head: 0.66, // below `low`: the lower body; `mid`: the fullest band; above `head`: the head, as the egg
+  front: { low: 0.312, mid: 0.355 }, back: { low: 0.28, mid: 0.345 },
+  narrow: { at: 0.27, half: 0.15, by: 0.035 }, // the front width drawn in a little around the lower belly (a bell), so the width peaks higher
+} as const;
+const ease = (a: number, b: number, x: number): number => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+// the depth of one half (front or back) at height y
+function torsoDepth(y: number, half: { low: number; mid: number }): number {
+  if (y >= TORSO.mid[1]) return half.mid + (EGG.rz - half.mid) * ease(TORSO.mid[1], TORSO.head, y);
+  return half.low + (half.mid - half.low) * ease(TORSO.low, TORSO.mid[0], y);
+}
 function egg(p: [number, number, number]): number {
-  const lo = Math.max(0, Math.min(1, (EGG.cy + 0.12 - p[1]) / 0.3)); // 0 from the chest up, 1 over the lower belly; a smooth ramp in between
-  const rz = EGG.rz + (EGG.rzLow - EGG.rz) * lo * lo * (3 - 2 * lo);
-  const rn = Math.hypot(p[0] / EGG.rx, p[2] / rz);
+  const n = TORSO.narrow;
+  const bell = Math.max(0, 1 - ((p[1] - n.at) / n.half) ** 2);
+  const rx = EGG.rx * (1 - n.by * bell * bell);
+  const rz = torsoDepth(p[1], p[2] >= 0 ? TORSO.front : TORSO.back);
+  const rn = Math.hypot(p[0] / rx, p[2] / rz);
   const below = p[1] < EGG.cy;
   const t = Math.abs(p[1] - EGG.cy) / (below ? EGG.below : EGG.above);
   const e = below ? EGG.pBelow : EGG.pAbove;
