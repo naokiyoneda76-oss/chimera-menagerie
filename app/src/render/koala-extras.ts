@@ -279,16 +279,18 @@ export function koalaLegMesh(input: KoalaBodyInput, side: -1 | 1): MeshData {
 // light interior is a thin patch that lies on the dish surface itself (it follows its curve and fades at the edge), not a disc stuck on the face.
 export const KOALA_EAR_CUP = {
   a: 0.22, b: 0.18, thickness: 0.1, // half axes of the outline, half thickness of the shell (the front face reaches 0.1 before the dish is cut)
-  dish: 0.042, dishR: 0.72, // dish depth and its radius as a fraction of the outline radius
-  ridge: 0.026, ridgeAt: 0.82, ridgeW: 0.12, // the rounded rim around the dish
-  skirt: 0.07, // how far the inner back runs on into the head
-  innerR: 0.7, innerLift: 0.0055, innerEdgeLift: 0.0016, // the light interior: its radius (fraction) and its lift above the dish (centre, edge), in H
+  dish: 0.04, dishR: 0.8, // dish depth and its radius as a fraction of the outline radius (round 5: wider and shallower)
+  ridge: 0.04, ridgeAt: 0.85, ridgeW: 0.12, // the rounded rim around the dish (round 5: lower, wider, further out)
+  skirt: 0.12, // how far the inner back runs on into the head (round 5: thicker root)
+  squash2: 0.035, squash3: 0.02, // outline irregularity: the radius is pulled in by up to this fraction at the sides (2nd and 3rd harmonic); it is 1 at the top
+  rootGain: 0.22, // the lower inner part of the outline is pushed out by up to this fraction, so the ear root is broad and sinks into the cheek
+  innerR: 0.64, innerLift: 0.004, innerEdgeLift: 0.0004, // the light interior: its radius (fraction) and its lift above the dish (centre, edge), in H
   rings: 14, segs: 40, innerRings: 6,
 } as const;
 
 const earFront = (rho: number): number => {
   const C = KOALA_EAR_CUP;
-  const base = C.thickness * Math.sqrt(Math.max(0, 1 - rho * rho));
+  const base = C.thickness * Math.max(0, 1 - rho * rho) ** 0.35; // a flatter face with a rounded edge, so the dish and the rim read as a wide shallow bowl
   const g = rho < C.dishR ? (1 - (rho / C.dishR) ** 2) ** 2 : 0;
   const rim = C.ridge * Math.exp(-(((rho - C.ridgeAt) / C.ridgeW) ** 2)) * Math.sqrt(Math.max(0, 1 - rho * rho));
   return base - C.dish * g + rim;
@@ -312,9 +314,18 @@ export function koalaEarMeshes(heightUnit: number, side: -1 | 1, tilt: number): 
   const S = C.segs;
   const theta0 = Math.atan2(C.b * Math.cos(tilt), C.a * Math.sin(tilt)); // outline angle of the highest point of the tilted ear (in the inward frame)
   const rho = (i: number): number => Math.sin((Math.PI / 2) * (i / C.rings));
+  // Outline scale around the ear (round 5): not a perfect ellipse. Pulled in a little at the sides, exactly 1 at the highest point (so the ear top and the
+  // framing are unchanged), and pushed out in the lower inner quarter, where the broad root sinks into the cheek. The root weight is 0 at the top.
+  const outline = (t: number): number => {
+    const d = t - theta0;
+    const irregular = 1 - (C.squash2 * (1 - Math.cos(2 * d))) / 2 - (C.squash3 * (1 - Math.cos(3 * d))) / 2;
+    const root = smoothstep(0, 1, Math.cos(t)) * smoothstep(0.35, -0.45, Math.sin(t));
+    return irregular * (1 + C.rootGain * root);
+  };
   const xy = (r: number, s: number): [number, number, number] => { // inward u, up v, and the u / a measure
     const t = theta0 + (2 * Math.PI * s) / S;
-    return [C.a * r * Math.cos(t), C.b * r * Math.sin(t), r * Math.cos(t)];
+    const m = outline(t);
+    return [C.a * r * m * Math.cos(t), C.b * r * m * Math.sin(t), r * m * Math.cos(t)];
   };
   const mx = side < 0 ? 1 : -1; // inward is +x for the left ear, -x for the right ear (matches the part rotations)
   const positions: number[] = [];

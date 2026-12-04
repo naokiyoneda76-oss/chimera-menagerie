@@ -5,6 +5,8 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, CORVUS_BODY_WIDTH_PER_H, CORVUS_SKULL, CORVUS_NECK_BASE, CORVUS_EYE, CORVUS_HACKLE_COUNT, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
+import { earTwitch } from './koala-motion.ts';
+import { KOALA_EAR_CUP } from './koala-extras.ts';
 import { NECK_ROOT_SINK, KOALA_HEAD_OVERLAP, KOALA_EAR_TILT, KOALA_EAR_TURN, KOALA_EYE, KOALA_SOCKET, koalaNoseShade } from './scene3d.ts';
 import { sweepFront } from './koala-body.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
@@ -1154,7 +1156,7 @@ const signedVolume = (m: EarMesh): number => {
   return vol / 6;
 };
 
-test('Koala reference 4: the ears are real cup meshes, in the ear colour, tilted and turned outward, with the round-3 outline and the same top (framing unchanged)', () => {
+test('Koala reference 5: the ears are real cup meshes, in the ear colour, tilted and turned outward, with the round-3 size and the same top (framing unchanged)', () => {
   const s = KOALA();
   const m = koala();
   assert.ok(!s.parts.some((p) => p.kind === 'cone'));
@@ -1168,7 +1170,7 @@ test('Koala reference 4: the ears are real cup meshes, in the ear colour, tilted
     assert.equal(e.kind, 'mesh');
     assert.equal(e.group, 'head');
     assert.equal(e.color, m.palettes.head.secondary);
-    near(e.position[0] / H, side * 0.33, 0.002);
+    near(e.position[0] / H, side * 0.31, 0.002);
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
     assert.equal(e.rotation[1] * side > 0, true, 'turned outward');
     assert.equal(e.rotation[2] * side < 0, true, 'top leans outward');
@@ -1177,8 +1179,9 @@ test('Koala reference 4: the ears are real cup meshes, in the ear colour, tilted
     const v = earVerts(e.mesh!);
     const xs = v.map((q) => q[0]! / H);
     const ys = v.map((q) => q[1]! / H);
-    near(Math.max(...xs) - Math.min(...xs), 0.44, 0.012, 'outline width');
-    assert.ok(Math.max(...ys) - Math.min(...ys) > 0.34 && Math.max(...ys) - Math.min(...ys) < 0.37, 'outline height about 0.36H, so the broad ear read of round 2 is kept');
+    const wide = Math.max(...xs) - Math.min(...xs);
+    assert.ok(wide > 0.4 && wide < 0.47, `outline width ${wide}: the broad ear read of round 2 is kept, and the size is not raised`);
+    assert.ok(Math.max(...ys) - Math.min(...ys) > 0.33 && Math.max(...ys) - Math.min(...ys) < 0.4, 'outline height about 0.36H');
     for (const q of v) top = Math.max(top, s.headGroup.pivot[1] + earWorld(e, q)[1]!);
     // joined to the head: the inward-most vertex of the ear, in the head frame, lies inside the head width at its height
     const sweep = part(s.parts, 'body').sweep!;
@@ -1208,13 +1211,19 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     const centre = front.reduce((a, q) => (rad(q) < rad(a) ? q : a));
     const rim = front.reduce((a, q) => (q[2]! > a[2]! ? q : a));
     assert.ok(rim[2]! / H - centre[2]! / H > 0.012, 'the rim stands above the dish');
-    assert.ok(rad(rim) > 0.6 && rad(rim) < 0.95, 'the highest ring is a rounded rim inside the outline, not the centre');
-    // a smooth rim: no jump larger than 0.03H between neighbouring front vertices on one ring
-    const ring = (r: number): number[][] => front.filter((q) => Math.abs(rad(q) - r) < 0.02).sort((a, b) => Math.atan2(a[1]!, a[0]!) - Math.atan2(b[1]!, b[0]!));
-    const rr = ring(rad(rim));
-    for (let i = 0; i < rr.length; i++) {
-      const a = rr[i]!;
-      const b = rr[(i + 1) % rr.length]!;
+    assert.ok(rad(rim) > 0.6 && rad(rim) < 1.15, 'the highest ring is a rounded rim near the outline, not the centre');
+    // a smooth rim: the front ring with the highest z (the rounded rim) has no jump larger than 0.05H between neighbouring vertices
+    const S = KOALA_EAR_CUP.segs;
+    let bestRow = 1;
+    let bestMean = -Infinity;
+    for (let r = 1; r <= KOALA_EAR_CUP.rings - 1; r++) {
+      let mean = 0;
+      for (let q = 0; q < S; q++) mean += v[1 + (r - 1) * S + q]![2]! / S;
+      if (mean > bestMean) { bestMean = mean; bestRow = r; }
+    }
+    for (let q = 0; q < S; q++) {
+      const a = v[1 + (bestRow - 1) * S + q]!;
+      const b = v[1 + (bestRow - 1) * S + ((q + 1) % S)]!;
       assert.ok(Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!) / H < 0.05, 'smooth ring');
     }
     // interior patch: lies on the dish (just above it), smaller than the dish, lighter, same frame
@@ -1223,7 +1232,7 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     assert.deepEqual(inn.rotation, e.rotation);
     assert.deepEqual(inn.position, e.position);
     const iv = earVerts(inn.mesh!);
-    assert.ok(Math.max(...iv.map(rad)) < 0.75, 'the interior covers the dish only');
+    assert.ok(Math.max(...iv.map(rad)) < 0.85 && Math.max(...iv.map(rad)) > 0.5, 'the interior is a broad patch that stays inside the dish and ends before the rim (no ring on the slope)');
     for (const q of iv) {
       const near2 = front.reduce((a, c) => (Math.hypot(c[0]! - q[0]!, c[1]! - q[1]!) < Math.hypot(a[0]! - q[0]!, a[1]! - q[1]!) ? c : a));
       const lift = (q[2]! - near2[2]!) / H;
@@ -1232,6 +1241,31 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     assert.ok(Math.min(...inn.mesh!.normals.filter((_, i) => i % 3 === 2)) > -0.2, 'the patch faces the front');
     assert.ok(hsl(inn.color)[2] > hsl(e.color)[2], 'a lighter derived tint');
     assert.equal(s.parts.filter((p) => p.name.startsWith('ear-inner')).length, 2, 'one interior per ear');
+  }
+});
+
+test('Koala reference 5: the ear outline is slightly uneven and its inner root is broad; the root sinks deeper into the head than an ear twitch can move it', () => {
+  const s = KOALA();
+  const H = koalaH(s);
+  const sweep = part(s.parts, 'body').sweep!;
+  const unit = sweep.unit;
+  // largest outward displacement of an ear in the idle twitch (amplitude 1, weight 1), in H
+  let maxTwitch = 0;
+  for (let t = 0; t < 60; t += 0.01) for (const side of [-1, 1]) maxTwitch = Math.max(maxTwitch, Math.abs(earTwitch(t, 1, side, 1, unit)[0]) / H); // the outward part is what could open a gap at the root (up and forward slide along the contact)
+  assert.ok(maxTwitch > 0 && maxTwitch < 0.05, `twitch ${maxTwitch}H`);
+  for (const nm of ['left', 'right']) {
+    const e = part(s.parts, `ear-${nm}`);
+    const v = earVerts(e.mesh!);
+    // not a perfect ellipse: the normalised radius of the rim ring varies by a few per cent around it
+    const rim = v.filter((q) => q[2]! < 0.005 * H && q[2]! > -0.005 * H);
+    const rs = rim.map((q) => Math.hypot(q[0]! / H / 0.22, q[1]! / H / 0.18));
+    assert.ok(Math.max(...rs) - Math.min(...rs) > 0.1, 'an uneven, rounded outline (not a perfect ellipse)');
+    // the root: the part of the ear that lies deepest toward the head, in the head frame, is inside the head width by more than a twitch
+    const w = v.map((q) => earWorld(e, q));
+    const deepest = w.reduce((a, q) => (Math.abs(q[0]!) < Math.abs(a[0]!) ? q : a));
+    const ringAt = (y: number): number => { const R = sweep.rings; let k = 0; while (k < R.length - 2 && y > R[k + 1]!.y) k++; const a = R[k]!; const b = R[k + 1]!; return a.rx + (b.rx - a.rx) * Math.min(1, Math.max(0, (y - a.y) / (b.y - a.y || 1))); };
+    const half = ringAt(s.headGroup.pivot[1] + deepest[1]!);
+    assert.ok((half - Math.abs(deepest[0]!)) / H > maxTwitch + 0.005, 'the ear root stays inside the head through every twitch: it never separates');
   }
 });
 
