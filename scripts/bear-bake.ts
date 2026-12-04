@@ -59,8 +59,8 @@ function cap(p: P3, a: P3, b: P3, ra: number, rb: number): number {
 }
 
 // ---- the recipe ----
-export const EAR = { c: [0.19, 0.908, -0.03] as P3, r: [0.12, 0.0985, 0.07] as P3, turn: 0.42, tilt: -0.2, k: 0.08 } as const; // round discs facing forward and out: 12% lower and 7% wider than 747e045, nearly a circle in the front view, with a soft root
-export const INNER_EAR = { offset: 0.074, r: [0.075, 0.062, 0.03] as P3 } as const; // the shallow dish on the ear front (following the rounder ear)
+export const EAR = { c: [0.185, 0.909, -0.04] as P3, r: [0.104, 0.098, 0.082] as P3, turn: 0.32, tilt: -0.2, k: 0.07 } as const; // round ears on the top corners of the head: nearly circular, a little smaller and thicker (round from the side too), facing forward and a little out, their roots buried broadly in the head
+export const INNER_EAR = { offset: 0.086, r: [0.064, 0.058, 0.03] as P3 } as const; // the shallow dish on the ear front, inside the round rim
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
 const FOOT = { c: [0.16, 0.042, 0.096] as P3, r: [0.12, 0.08, 0.158] as P3 } as const; // a round foot under the body on a wide, flat sole, the heel kept in; the toes a little ahead of the belly
