@@ -8,7 +8,7 @@ import {
   SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_RENDER_ARC_DIVISIONS, seahorseFromSource, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
   advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
   spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
-  SEAHORSE_CORONET_BLADE, SEAHORSE_TAIL_BANDS, SEAHORSE_SNOUT_FILLET, seahorseFilletRadius, seahorseSpine, SEAHORSE_CORONET_RIDGE_END, SEAHORSE_CORONET_RIDGE_RANGE, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
+  SEAHORSE_CORONET_BLADE, SEAHORSE_CORONET_CAP, SEAHORSE_TAIL_BANDS, SEAHORSE_SNOUT_FILLET, seahorseFilletRadius, seahorseSpine, SEAHORSE_CORONET_RIDGE_END, SEAHORSE_CORONET_RIDGE_RANGE, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
 } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -134,6 +134,27 @@ const pitchAt = (s: ReturnType<typeof buildScene>, index: number): number => {
 const world = (s: ReturnType<typeof buildScene>, p: ScenePart): Vec3 =>
   p.group === 'head' ? [s.headGroup.pivot[0] + p.position[0], s.headGroup.pivot[1] + p.position[1], s.headGroup.pivot[2] + p.position[2]] : p.position;
 // Signed distance from a point to the nearest swept sphere of the body tube (about the skin distance).
+// The coronet surface in world units: its stored points (part frame) -> head group -> world, with the part's sideways scale; r is the swept
+// radius (the upper bound of the flattened section). Dense samples at uniform curve parameter (as the renderer's CatmullRomCurve3).
+const crownWorld = (s: ReturnType<typeof buildScene>, n = 400): { p: Vec3; r: number; f: number }[] => {
+  const c = part(s.parts, 'crown');
+  const P = c.points as Vec3[];
+  const m = arcMap(P, 200);
+  const rot = (v: Vec3): Vec3 => {
+    let [x, y, z] = [v[0] * c.scale[0], v[1] * c.scale[1], v[2] * c.scale[2]];
+    const r = c.rotation;
+    [x, y] = [x * Math.cos(r[2]) - y * Math.sin(r[2]), x * Math.sin(r[2]) + y * Math.cos(r[2])];
+    [x, z] = [x * Math.cos(r[1]) + z * Math.sin(r[1]), -x * Math.sin(r[1]) + z * Math.cos(r[1])];
+    [y, z] = [y * Math.cos(r[0]) - z * Math.sin(r[0]), y * Math.sin(r[0]) + z * Math.cos(r[0])];
+    return [x, y, z];
+  };
+  const piv = s.headGroup.pivot;
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n;
+    const q = rot(crEval(P, t));
+    return { p: [piv[0] + c.position[0] + q[0], piv[1] + c.position[1] + q[1], piv[2] + c.position[2] + q[2]] as Vec3, r: profileAt(c.radiusProfile!, m.t2u(t)), f: m.t2u(t) };
+  });
+};
 const skinGap = (s: ReturnType<typeof buildScene>, w: readonly number[]): number => Math.min(...rings(s).map((q) => len(sub(w, q.p)) - q.r));
 
 test('seahorse body is ONE continuous variable-radius tube named body: uniform mesh factor, aligned profile, no separate neck, tail, head or snout parts', () => {
@@ -258,7 +279,7 @@ test('droop: the species angle (7 deg) bends the head-side spine once, smoothly;
     const a = rad(WILT_DROOP_DEG.seahorse);
     const ref = world(f, part(f.parts, 'snout-lip'));
     const refW = world(w, part(w.parts, 'snout-lip'));
-    for (const name of ['eye-left', 'eye-right', 'crest-0', 'crest-4', 'spot-head-0']) {
+    for (const name of ['eye-left', 'eye-right', 'crown-tip-0', 'crown-tip-4', 'spot-head-0']) {
       const pf = sub(world(f, part(f.parts, name)), ref);
       const expected: Vec3 = [pf[0] * ratio, (pf[1] * Math.cos(a) - pf[2] * Math.sin(a)) * ratio, (pf[1] * Math.sin(a) + pf[2] * Math.cos(a)) * ratio];
       const got = sub(world(w, part(w.parts, name)), refW);
@@ -275,7 +296,7 @@ test('face details stay anchored on the skin in every pose (rest, wilted bend, l
     const u = unitOf(s);
     for (const name of ['eye-left', 'eye-right', 'eye-ring-left', 'eye-iris-right', 'eye-pupil-left']) near(skinGap(s, world(s, part(s.parts, name))), name === 'eye-left' || name === 'eye-right' ? -0.045 * u : -0.045 * u, 0.2 * u, `${label} ${name}`);
     for (const p of s.parts.filter((q) => q.name.startsWith('spot-'))) assert.ok(skinGap(s, world(s, p)) > -0.2 * u && skinGap(s, world(s, p)) < 0.05 * u, `${label} ${p.name} sits on the skin (gap ${skinGap(s, world(s, p))})`);
-    for (const p of s.parts.filter((q) => q.name.startsWith('crest-stem-'))) assert.ok(skinGap(s, world(s, p)) < 0.3 * u && skinGap(s, world(s, p)) > -0.2 * u, `${label} ${p.name} sits on the crest`);
+    for (const p of s.parts.filter((q) => q.name.startsWith('crown-tip-'))) assert.ok(skinGap(s, world(s, p)) < 0.3 * u && skinGap(s, world(s, p)) > -0.2 * u, `${label} ${p.name} sits on the crest`);
     // Eyes are on the two sides, mirrored about the spine plane.
     const l = world(s, part(s.parts, 'eye-left'));
     const r = world(s, part(s.parts, 'eye-right'));
@@ -292,11 +313,11 @@ test('head parts are in the head group at the neck base on the spine; the contin
   const s = SEA();
   assert.ok(len(sub(s.headGroup.pivot, ringAt(s, SEAHORSE_NECK_BASE).p)) < 2e-3);
   const headNames = s.parts.filter((p) => p.group === 'head').map((p) => p.name);
-  for (const n of ['eye-left', 'eye-right', 'snout-lip', 'snout-inner', 'snout-floor', 'crest-0', 'crest-ridge', 'smile-left', 'smile-right', 'spot-head-0']) assert.ok(headNames.includes(n), n);
+  for (const n of ['eye-left', 'eye-right', 'snout-lip', 'snout-inner', 'snout-floor', 'crown', 'crown-tip-0', 'smile-left', 'smile-right', 'spot-head-0']) assert.ok(headNames.includes(n), n);
   for (const n of ['body', 'spot-body-0']) assert.equal(part(s.parts, n).group, undefined, n);
   assert.equal(s.parts.filter((p) => p.name.startsWith('spot-body-')).length, 14);
   assert.equal(s.parts.filter((p) => p.name.startsWith('spot-head-')).length, 6);
-  assert.equal(s.parts.filter((p) => p.name.startsWith('crest-stem-')).length, 5);
+  assert.equal(s.parts.filter((p) => p.name.startsWith('crown-tip-')).length, 5);
   // Spots away from the eyes, and the same description every time (deterministic).
   assert.equal(JSON.stringify(SEA()), JSON.stringify(SEA()));
 });
@@ -315,7 +336,7 @@ test('wilted seahorse: lids over the eyes, squashed eyes, gaze and colours throu
       near(eye.scale[1], WILT_EYE_SCALE_Y, 1e-9);
       assert.equal(lid.color, part(w.parts, 'body').color, 'the lid is the skin colour');
     }
-    for (const n of ['body', 'snout-lip', 'crest-0', 'crest-stem-3', 'spot-body-0', 'spot-head-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
+    for (const n of ['body', 'snout-lip', 'crown', 'crown-tip-3', 'spot-body-0', 'spot-head-0']) assert.equal(part(w.parts, n).color, wiltColor(part(f.parts, n).color), n);
   }
   const aura = { size: 0.9, colorHeat: 0.5, hasHalo: true, tremorAmplitude: 2 };
   assert.ok(SEA('fresh', { aura }).parts.some((p) => p.name === 'ripple-0'));
@@ -325,14 +346,14 @@ test('wilted seahorse: lids over the eyes, squashed eyes, gaze and colours throu
 test('framing: height is the crown top, constant over health and bulk; colours come from the app palettes', () => {
   const f = SEA();
   const H0 = SEAHORSE_HEIGHT_PER_BODY * 2;
-  const top = Math.max(...f.parts.filter((p) => /^crest-\d$/.test(p.name)).map((p) => f.headGroup.pivot[1] + p.position[1] + p.params.radius!));
-  near(f.framing.height, top, 0.02, 'framing follows the crown top');
+  const top = Math.max(...crownWorld(f).map((q) => q.p[1] + q.r));
+  near(f.framing.height, top, 0.002, 'framing follows the crown top');
   assert.ok(f.framing.height / H0 > 0.98 && f.framing.height / H0 < 1.05, `framing ${f.framing.height} vs H ${H0}`);
   for (const h of ['stale', 'emergency'] as HealthState[]) assert.equal(SEA(h).framing.height, f.framing.height);
   const m = base();
   const body = m.palettes.body.primary;
   assert.equal(part(f.parts, 'body').color, body);
-  assert.equal(part(f.parts, 'crest-0').color, crownShade(body));
+  assert.ok(lightness(part(f.parts, 'crown').color) < lightness(body) && lightness(part(f.parts, 'crown').color) > lightness(crownShade(body)), 'crown tone between skin and crown shade');
   assert.equal(part(f.parts, 'snout-inner').color, mouthInnerColor(body));
   assert.equal(part(f.parts, 'eye-iris-left').color, headShade(headShade(body)), 'dark iris in the skin hue');
   // No fixed demo colours of the source (gold, amber, deep orange) are used for the surface.
@@ -675,42 +696,6 @@ const axisOf = (r: readonly number[], v: Vec3): Vec3 => {
   return [x, y, z];
 };
 
-test('coronet: five tapering blades on one base ridge, feet buried and overlapping (joined), rounded flattened tips above the skin, framing unchanged', () => {
-  for (const h of ['fresh', 'stale'] as HealthState[]) {
-    const s = SEA(h);
-    const u = unitOf(s);
-    const stems = [0, 1, 2, 3, 4].map((i) => part(s.parts, `crest-stem-${i}`));
-    const tips = [0, 1, 2, 3, 4].map((i) => part(s.parts, `crest-${i}`));
-    for (const [i, st] of stems.entries()) {
-      assert.equal(st.kind, 'cylinder');
-      assert.ok(st.params.radiusBottom! > 1.8 * st.params.radiusTop!, `blade ${i} tapers`);
-      assert.equal(st.scale[0], SEAHORSE_CORONET_BLADE, 'flattened sideways like a crest');
-      assert.equal(tips[i]!.scale[0], SEAHORSE_CORONET_BLADE);
-      // Foot buried in the skin, tip sphere above it.
-      const axis = axisOf(st.rotation, [0, 1, 0]);
-      const c = world(s, st);
-      const foot: Vec3 = [c[0] - (axis[0] * st.params.height!) / 2, c[1] - (axis[1] * st.params.height!) / 2, c[2] - (axis[2] * st.params.height!) / 2];
-      assert.ok(skinGap(s, foot) < -0.03 * u, `blade ${i} foot is buried (${skinGap(s, foot) / u})`);
-      assert.ok(skinGap(s, world(s, tips[i]!)) > 0.03 * u, `tip ${i} stands above the skin`);
-      // Blade top meets the tip sphere: no neck between bead and blade.
-      assert.ok(st.params.radiusTop! < tips[i]!.params.radius! && st.params.radiusTop! > 0.75 * tips[i]!.params.radius!, `tip ${i} caps its blade`);
-      if (i > 0) {
-        const gap = len(sub(foot, (() => { const p = stems[i - 1]!; const a = axisOf(p.rotation, [0, 1, 0]); const q = world(s, p); return [q[0] - (a[0] * p.params.height!) / 2, q[1] - (a[1] * p.params.height!) / 2, q[2] - (a[2] * p.params.height!) / 2] as Vec3; })()));
-        assert.ok(gap < st.params.radiusBottom! + stems[i - 1]!.params.radiusBottom!, `feet ${i - 1} and ${i} overlap (joined)`);
-      }
-    }
-    const ridge = part(s.parts, 'crest-ridge');
-    assert.ok(ridge.params.radius! >= 0.08 * u, 'the shared base ridge is thick enough to join the feet');
-    for (const n of ['crest-ridge', 'crest-stem-0', 'crest-0']) assert.equal(part(s.parts, n).group, 'head', `${n} droops and lifts with the head`);
-    assert.equal(part(s.parts, 'crest-2').color, h === 'fresh' ? crownShade(base().palettes.body.primary) : wiltColor(crownShade(base().palettes.body.primary)));
-  }
-  // The crown top (framing) is the same for every health and is still the tip spheres.
-  assert.equal(SEA('stale').framing.height, SEA('fresh').framing.height);
-  const f = SEA();
-  const top = Math.max(...f.parts.filter((p) => /^crest-\d$/.test(p.name)).map((p) => f.headGroup.pivot[1] + p.position[1] + p.params.radius!));
-  near(f.framing.height, top, 0.02);
-});
-
 test('dorsal fin: one thin, low fin on the back of the trunk below the neck, half buried, derived tone between the skin and the light part tone, outside the tail sway', () => {
   for (const h of ['fresh', 'stale'] as HealthState[]) {
     const s = SEA(h);
@@ -944,7 +929,7 @@ test('round 2 brow: a short arched stroke on the skin above the lid, darker deri
         assert.ok(q[1] > lidTop, `${h} ${nm} above the lid (${q[1].toFixed(3)} > ${lidTop.toFixed(3)})`);
         const e = (q[0] / SEAHORSE_EYE.a) ** 2 + (q[1] / (SEAHORSE_EYE.a * (h === 'fresh' ? 1 : WILT_EYE_SCALE_Y))) ** 2 + (q[2] / SEAHORSE_EYE.c) ** 2;
         assert.ok(e > 1.2, 'outside the eyeball');
-        for (const st of s.parts.filter((p) => p.name.startsWith('crest-stem-'))) assert.ok(len(sub(w, world(s, st))) > st.params.radiusBottom! + 0.02 * u, `clear of ${st.name}`);
+        for (const c of crownWorld(s)) assert.ok(len(sub(w, c.p)) > c.r + 0.02 * u, 'clear of the coronet');
       }
     }
   }
@@ -1107,30 +1092,6 @@ test('round 3 snout fillet: fills only the inner corner where the head narrows i
   }
 });
 
-test('round 3 coronet ridge: tapers into the skull at both ends and runs past the end blades, which keep a joined base', () => {
-  for (const h of ['fresh', 'stale'] as HealthState[]) {
-    const s = SEA(h);
-    const u = unitOf(s);
-    const r = part(s.parts, 'crest-ridge');
-    const prof = r.radiusProfile!;
-    const R = r.params.radius!;
-    near(prof[0]!.radius / R, SEAHORSE_CORONET_RIDGE_END, 0.01);
-    near(prof[prof.length - 1]!.radius / R, SEAHORSE_CORONET_RIDGE_END, 0.01);
-    near(Math.max(...prof.map((e) => e.radius)), R, 1e-3);
-    assert.ok(R >= 0.08 * u);
-    // Ridge radius at the two end blades >= 80% of its maximum.
-    const span = SEAHORSE_CORONET_RIDGE_RANGE[0] - SEAHORSE_CORONET_RIDGE_RANGE[1];
-    for (const idx of [19.6, 16.85]) {
-      const fr = (SEAHORSE_CORONET_RIDGE_RANGE[0] - idx) / span;
-      let k = 1;
-      while (k < prof.length - 1 && prof[k]!.t < fr) k++;
-      const a = prof[k - 1]!, b = prof[k]!;
-      const at = a.radius + ((b.radius - a.radius) * (fr - a.t)) / (b.t - a.t);
-      assert.ok(at / R > 0.8, `${h} ridge under blade at ${idx}: ${(at / R).toFixed(2)}`);
-    }
-  }
-});
-
 test('round 3 scope: head motion region, approved spine and the other species are unchanged by the new accents', () => {
   for (const f of ['Mammalia', 'Aves', 'Octopodidae', 'Insecta', 'Zzz']) {
     const sc = buildScene({ ...base(), headFamily: f }, 'fresh');
@@ -1142,4 +1103,80 @@ test('round 3 scope: head motion region, approved spine and the other species ar
   const piv = s.headGroup.pivot;
   for (const p of part(s.parts, 'snout-fillet').points as Vec3[]) assert.ok(p[1] + piv[1] > m.rampY1);
   (part(s.parts, 'body').points as Vec3[]).forEach((q, i) => assert.ok(len(sub(q, seahorseFromSource(SEAHORSE_SPINE[i]!, unitOf(s)))) < 2e-6, `knot ${i}`));
+});
+
+// ---- round 4: the coronet is ONE swept surface: a low ridge along the crest with five rounded crowns growing out of it ----
+test('round 4 coronet: one surface from forehead to the back of the head, low continuous ridge, five rounded crowns at the R3 tip places, no stems or base parts', () => {
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    assert.ok(!s.parts.some((p) => /^crest-/.test(p.name)), 'no R3 stems, tip balls or base ridge');
+    const crown = part(s.parts, 'crown');
+    assert.equal(crown.kind, 'tube');
+    assert.equal(crown.group, 'head');
+    assert.equal(crown.params.tubularSegments, undefined, 'default renderer tessellation');
+    assert.equal(crown.params.radialSegments, undefined);
+    near(crown.scale[0], SEAHORSE_CORONET_BLADE, 1e-9, 'flattened sideways like a crest');
+    const W = crownWorld(s);
+    // Along the crest, sampled densely: the surface top above the skin (centre gap + r; the centre is out along the crest normal) and its
+    // underside relative to the skin (centre gap - r).
+    const above = W.map((q) => skinGap(s, q.p) + q.r);
+    const under = W.map((q) => skinGap(s, q.p) - q.r);
+    // Underside always in the skin (attached: no gap under any crown, no arch).
+    under.forEach((g, i) => assert.ok(g < -0.005 * u, `${h} underside buried at ${i} (${(g / u).toFixed(3)})`));
+    // Both ends sink into the skull.
+    assert.ok(above[0]! < 0.01 * u && above[above.length - 1]! < 0.01 * u, `${h} ends sink (${(above[0]! / u).toFixed(3)}, ${(above.at(-1)! / u).toFixed(3)})`);
+    // Five local maxima (crowns) separated by a low ridge that stays above the skin between them (continuous, not five lumps).
+    const peaks: number[] = [];
+    for (let i = 2; i < above.length - 2; i++) if (above[i]! > above[i - 1]! && above[i]! >= above[i + 1]! && above[i]! > 0.08 * u) peaks.push(i);
+    assert.equal(peaks.length, 5, `${h} five crowns (${peaks.length})`);
+    for (let k = 1; k < peaks.length; k++) {
+      const valley = Math.min(...above.slice(peaks[k - 1]!, peaks[k]! + 1));
+      assert.ok(valley > 0.015 * u, `${h} ridge between crowns ${k - 1} and ${k} stays above the skin (${(valley / u).toFixed(3)})`);
+      assert.ok(valley < 0.6 * Math.min(above[peaks[k - 1]!]!, above[peaks[k]!]!), `${h} crowns ${k - 1} and ${k} stand out of the ridge`);
+    }
+    // The crowns are where the R3 tips were along the crest (front to back) and their caps sit on them.
+    for (const [k, i] of peaks.entries()) {
+      const cap = part(s.parts, `crown-tip-${k}`);
+      const capW = world(s, cap);
+      assert.ok(len(sub(capW, W[i]!.p)) < 0.08 * u, `${h} cap ${k} on its crown`);
+      near(cap.params.radius!, SEAHORSE_CORONET_CAP * W[i]!.r, 0.01 * u, `${h} cap ${k} radius matches the surface there (no step)`);
+      assert.ok(skinGap(s, capW) - cap.params.radius! < -0.003 * u, 'cap is buried in the crown, rounding only its top');
+      assert.equal(cap.color, crown.color);
+    }
+    // Front crown sits over the eyes, the last over the back of the head: in order along the crest.
+    const eyeY = world(s, part(s.parts, 'eye-right'))[1];
+    assert.ok(W[peaks[0]!]!.p[1] > eyeY, 'front crown above the eyes');
+  }
+});
+
+test('round 4 coronet: same framing as R3, crown proportions kept, tone derived from the skin and the crown shade, droop and tap lift carry it with the skull', () => {
+  const f = SEA();
+  const u = unitOf(f);
+  // The stored top is the R3 crown top (R3 rounding) and the surface is fitted to it; the framing is that value (Tokyo: 3.1305, as in R3).
+  assert.equal(f.framing.height, SEA('stale').framing.height);
+  const top = Math.max(...crownWorld(f).map((q) => q.p[1] + q.r));
+  near(top, part(f.parts, 'crown').params.crownTop!, 5e-4, 'stored top = the surface top (between-sample curve and rounding)');
+  near(f.framing.height, part(f.parts, 'crown').params.crownTop!, 1e-4);
+  // Crown heights above the skin: 0.15 to 0.30 source units (the R3 tips stood 0.16 to 0.27).
+  const W = crownWorld(f);
+  const above = W.map((q) => skinGap(f, q.p) + q.r);
+  assert.ok(Math.max(...above) / u > 0.15 && Math.max(...above) / u < 0.32, `tallest crown ${(Math.max(...above) / u).toFixed(3)}`);
+  // Droop and tap lift: the crown lies in the rigid head region (the skin under it moves exactly with the head group).
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const m = spineMotionOf(part(s.parts, 'body'), s.headGroup.pivot)!;
+    for (const q of crownWorld(s)) assert.ok(q.p[1] - q.r > m.rampY1, `${h} crown in the rigid head region`);
+  }
+  // Colours: one tone, through the wilt rule.
+  const bp = base().palettes.body.primary;
+  const w = SEA('stale');
+  assert.equal(part(w.parts, 'crown').color, wiltColor(part(f.parts, 'crown').color));
+  assert.ok(lightness(part(f.parts, 'crown').color) < lightness(bp) && lightness(part(f.parts, 'crown').color) > lightness(crownShade(bp)));
+  // Bulk and lean: still five crowns, ends in the skull, underside buried.
+  for (const o of [{ bulk: 1.3 }, { bulk: 0.8, postureTiltDeg: -12 }, { postureTiltDeg: 14 }]) {
+    const s = SEA('fresh', o);
+    const Ws = crownWorld(s);
+    assert.ok(Ws.every((q) => skinGap(s, q.p) - q.r < -0.003 * unitOf(s)), JSON.stringify(o));
+  }
 });

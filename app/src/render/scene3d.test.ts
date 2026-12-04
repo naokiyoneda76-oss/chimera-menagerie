@@ -182,7 +182,7 @@ test('headFamily variants differ and unknown falls back to head and eyes', () =>
   const ave = names('Aves');
   const gen = names('Zzz');
   assert.equal(new Set([syn, mam, ave, gen]).size, 4);
-  assert.ok(syn.includes('body:tube') && syn.includes('snout-lip:torus') && syn.includes('crest-0:sphere') && syn.includes('crest-stem-0:cylinder') && syn.includes('smile-left:tube'));
+  assert.ok(syn.includes('body:tube') && syn.includes('snout-lip:torus') && syn.includes('crown:tube') && syn.includes('crown-tip-0:sphere') && syn.includes('smile-left:tube'));
   assert.ok(mam.includes('ear-left') && mam.includes('ear-right'));
   assert.ok(ave.includes('beak:cone'));
   assert.ok(gen.includes('head:sphere') && gen.includes('eye-left') && !gen.includes('snout') && !gen.includes('beak') && !gen.includes('ear'));
@@ -200,7 +200,8 @@ test('schema: radiusProfile is the only extra ScenePart field, the renderer inte
   for (const h of HEALTHS) for (const p of withFamily('Syngnathidae', h).parts) for (const k of Object.keys(p)) assert.ok(allowed.has(k), `${p.name} has field ${k}`);
   const withProfile = withFamily('Syngnathidae').parts.filter((p) => p.radiusProfile !== undefined).map((p) => p.name).sort();
   // round 2: the Fresh upper lids are tapered rolls; round 3: the tapered crown ridge, the snout fillet and the two tail lines.
-  assert.deepEqual(withProfile, ['body', 'crest-ridge', 'snout-fillet', 'snout-inner', 'tail-line-left', 'tail-line-right', 'upper-lid-left', 'upper-lid-right']);
+  // round 4: the coronet is one swept surface (crown) instead of the R3 ridge tube.
+  assert.deepEqual(withProfile, ['body', 'crown', 'snout-fillet', 'snout-inner', 'tail-line-left', 'tail-line-right', 'upper-lid-left', 'upper-lid-right']);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('radiusProfile') && src.includes('radiusAt('), 'renderer reads radiusProfile');
   for (const gone of ['snout-tip', 'neck-band', 'neck-ring', 'neck', 'tail', 'muzzle', 'cheek']) assert.ok(!withFamily('Syngnathidae').parts.some((p) => p.name === gone), gone);
@@ -286,7 +287,10 @@ test('palette: the seahorse surface is the body primary; crest and eyes are deri
   const { secondary } = m.palettes.head;
   assert.equal(part(s.parts, 'body').color, bp);
   assert.equal(part(s.parts, 'snout-lip').color, bp);
-  for (const n of ['crest-0', 'crest-1', 'crest-2', 'crest-3', 'crest-4']) assert.equal(part(s.parts, n).color, crownShade(bp));
+  // round 4: one coronet surface and its five apex caps share one tone between the skin and the crown shade (the root blends into the skin).
+  const crown = part(s.parts, 'crown').color;
+  for (const n of ['crown-tip-0', 'crown-tip-1', 'crown-tip-2', 'crown-tip-3', 'crown-tip-4']) assert.equal(part(s.parts, n).color, crown);
+  assert.ok(hsl(crown)[2] < hsl(bp)[2] && hsl(crown)[2] > hsl(crownShade(bp))[2], `crown tone ${crown} between ${bp} and ${crownShade(bp)}`);
   assert.equal(part(s.parts, 'eye-iris-left').color, headShade(headShade(bp)), 'dark iris in the skin hue (round 2), not the head secondary');
   assert.ok(!s.parts.some((p) => p.name.startsWith('blush')), 'no cheek blush: head.secondary can be lime and read as a stain');
   assert.ok(!s.parts.some((p) => p.color === secondary), 'no part in the head secondary (the Tokyo lime)');

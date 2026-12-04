@@ -524,33 +524,98 @@ function buildSeahorse(
     color: inner, params: { radiusTop: r4(0.74 * R), radiusBottom: r4(0.74 * R), height: r4(0.04 * R) }, ...head3,
   });
 
-  // --- Crown (coronet): five tapering blade ridges that stand on one shared base ridge, so the crown reads as one joined coronet and not
-  // as separate beads. Tip positions and tip heights are the previous ones (crown proportions and the framing are unchanged); each blade is
-  // wide and buried at its foot (the feet of neighbours overlap) and narrow at the rounded tip, and is flattened sideways like a crest.
-  const shade = col(crownShade(body.primary));
-  const knobs: readonly (readonly [number, number, number])[] = [[19.6, 0.125, 0.15], [19.0, 0.14, 0.2], [18.35, 0.13, 0.22], [17.65, 0.115, 0.2], [16.85, 0.1, 0.17]];
-  knobs.forEach(([idx, size, len], i) => {
-    const sf = sp.surface(idx, Math.PI / 2, -0.07 * s);
-    const dir = vnorm(vadd(sf.normal, sf.T, -0.3));
-    const tip = vadd(sf.pos, dir, len * s);
-    const base = vadd(sf.pos, dir, -SEAHORSE_CORONET_FOOT * s);
-    const mid: Vec3 = [(base[0] + tip[0]) / 2, (base[1] + tip[1]) / 2, (base[2] + tip[2]) / 2];
-    add({
-      kind: 'cylinder', name: `crest-stem-${i}`, position: v3(...hp(mid)), scale: v3(SEAHORSE_CORONET_BLADE, 1, 1), rotation: v3(...eulerFromQuat(quatFromTo([0, 1, 0], dir))),
-      color: shade, params: { radiusTop: r4(size * 0.72 * s), radiusBottom: r4(size * SEAHORSE_CORONET_FOOT_WIDTH[i]! * s), height: r4((len + SEAHORSE_CORONET_FOOT) * s) }, ...head3,
+  // --- Crown (coronet, round 4): ONE swept surface along the crest line of the skull, from the forehead over the vertex to the back of the
+  // head. Its height above the skin and its radius vary along the line: a low continuous ridge with five rounded crowns growing out of it,
+  // so tips, roots and ridge are one surface and one colour (no stem + ball, no separate base). It stands on the skin (its underside is
+  // always buried), is in the head group and lies in the rigid head region, so droop and the tap lift carry it with the skull.
+  // The crown tips keep the R3 positions along the crest; the highest one keeps the R3 crown top exactly (the framing does not change).
+  const crownTone = col(mixHex(body.primary, crownShade(body.primary), SEAHORSE_CORONET_TONE));
+  {
+    const knobs: readonly (readonly [number, number, number])[] = [[19.6, 0.125, 0.15], [19.0, 0.14, 0.2], [18.35, 0.13, 0.22], [17.65, 0.115, 0.2], [16.85, 0.1, 0.17]];
+    const ci0 = SEAHORSE_EYE_INDEX - 3.5, ci1 = Math.min(SPINE_N, SEAHORSE_EYE_INDEX + 2);
+    // R3 tip spheres: their spine index (nearest skin point), top height above the skin and tip radius, from the R3 placement rule.
+    const peaks = knobs.map(([idx, size, len]) => {
+      const sf = sp.surface(idx, Math.PI / 2, -0.07 * s);
+      const dir = vnorm(vadd(sf.normal, sf.T, -0.3));
+      const tip = vadd(sf.pos, dir, len * s);
+      const tipR = size * 0.85 * s;
+      const hit = sp.nearest(tip, ci0, ci1);
+      // top: the R3 framing value exactly as the R3 description gave it (rounded head-local position + rounded pivot + rounded radius).
+      return { index: hit.index, height: hit.gap + tipR, tipR, top: r4(tip[1] - pivot[1]) + r4(pivot[1]) + r4(tipR) };
     });
-    add({ kind: 'sphere', name: `crest-${i}`, position: v3(...hp(tip)), scale: v3(SEAHORSE_CORONET_BLADE, 1, 1), rotation: v3(0, 0, 0), color: shade, params: { radius: r4(size * 0.85 * s) }, ...head3 });
-  });
-  // Base ridge (round 3): its two ends taper into the skull (radius 35% at the ends), so the coronet rises out of the head without a step.
-  const ridge: Vec3[] = [];
-  // (Correction: the taper reached the end blades and loosened the joined look; the ridge now runs 0.7 index past both end blades and keeps 86% of its radius there.)
-  for (let q = 0; q <= 8; q++) ridge.push(hp(sp.surface(SEAHORSE_CORONET_RIDGE_RANGE[0] - (SEAHORSE_CORONET_RIDGE_RANGE[0] - SEAHORSE_CORONET_RIDGE_RANGE[1]) * (q / 8), Math.PI / 2, -0.05 * s).pos));
-  const ridgeTaper = (f: number): number => SEAHORSE_CORONET_RIDGE_END + (1 - SEAHORSE_CORONET_RIDGE_END) * Math.sin(Math.PI * f) ** 0.35;
-  add({
-    kind: 'tube', name: 'crest-ridge', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: shade,
-    params: { radius: r4(SEAHORSE_CORONET_RIDGE * s) }, points: ridge.map((p) => v3(p[0], p[1], p[2])),
-    radiusProfile: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].map((t) => ({ t, radius: r4(SEAHORSE_CORONET_RIDGE * s * ridgeTaper(t)) })), ...head3,
-  });
+    const oldTop = Math.max(...peaks.map((k) => k.top)); // the R3 crown top: the framing
+    const [e0, e1] = SEAHORSE_CORONET_RIDGE_RANGE; // front and back ends (spine index)
+    const R0 = SEAHORSE_CORONET_RIDGE * s; // ridge radius
+    const H0 = SEAHORSE_CORONET_RIDGE_HEIGHT * s; // ridge top above the skin
+    const W = SEAHORSE_CORONET_PEAK_WIDTH; // half width of a crown along the crest (index units)
+    const bell = (x: number): number => (Math.abs(x) >= 1 ? 0 : Math.cos((Math.PI / 2) * x) ** 2);
+    const endFade = (i: number): number => { // 1 on the crest, 0 at both ends (where it sinks into the skull)
+      const f = (e0 - i) / (e0 - e1);
+      return Math.min(1, f / 0.12, (1 - f) / 0.12);
+    };
+    const profileAt = (i: number, k: number): { h: number; r: number } => {
+      const e = Math.max(0, endFade(i));
+      let h = H0 * e - (1 - e) * 0.04 * s;
+      let r = R0 * (SEAHORSE_CORONET_RIDGE_END + (1 - SEAHORSE_CORONET_RIDGE_END) * e);
+      for (const pk of peaks) {
+        const b = bell((i - pk.index) / W);
+        if (b === 0) continue;
+        const hk = H0 + (pk.height - H0) * k;
+        const rk = Math.max(pk.tipR, (hk + SEAHORSE_CORONET_BURY * s) / 2); // underside of the crown stays in the skin
+        h += (hk - H0) * b;
+        r += (rk - R0) * b;
+      }
+      return { h, r };
+    };
+    const N = Math.round((e0 - e1) / 0.025);
+    const build = (k: number): { pts: Vec3[]; rad: number[] } => {
+      const pts: Vec3[] = [];
+      const rad: number[] = [];
+      for (let j = 0; j <= N; j++) {
+        const i = e0 - ((e0 - e1) * j) / N;
+        const { h, r } = profileAt(i, k);
+        pts.push(sp.surface(i, Math.PI / 2, h - r).pos); // centre: (height - radius) out of the skin along the crest normal
+        rad.push(r);
+      }
+      return { pts, rad };
+    };
+    // Scale the crown heights so the highest point of the swept surface equals the R3 crown top (a fixed framing). Monotone in k: bisection.
+    const topOf = (k: number): number => { const b = build(k); return Math.max(...b.pts.map((p, j) => p[1] + b.rad[j]!)); };
+    let lo = 0.5, hi = 1.2;
+    for (let it = 0; it < 50; it++) { const m = (lo + hi) / 2; if (topOf(m) > oldTop) hi = m; else lo = m; }
+    const kFit = (lo + hi) / 2;
+    const { pts, rad } = build(kFit);
+    // Local frame of the part: x = the head's sideways axis at the crown (so the crown can be flattened sideways by the part scale), origin at
+    // the middle of the crest line. Points are stored in that frame; the renderer applies position, rotation and scale.
+    const mid = sp.frameAt((e0 + e1) / 2);
+    const q = quatFromTo([1, 0, 0], mid.B);
+    const qi: Quat = [-q[0], -q[1], -q[2], q[3]];
+    const origin = pts[Math.round(N / 2)]!;
+    const local = pts.map((p) => rotateByQuat(qi, vsub(p, origin)));
+    const flat = SEAHORSE_CORONET_BLADE;
+    const cum = [0];
+    for (let j = 1; j <= N; j++) cum.push(cum[j - 1]! + Math.hypot(...vsub(pts[j]!, pts[j - 1]!)));
+    add({
+      kind: 'tube', name: 'crown', position: v3(...hp(origin)), scale: v3(flat, 1, 1), rotation: v3(...eulerFromQuat(q)), color: crownTone,
+      params: {
+        radius: r4(Math.max(...rad)), coronet: 1, // default renderer tessellation (48 rings, 14 sides): no seahorse tessellation override
+        crownTop: Math.round(oldTop * 1e6) / 1e6, // the swept surface's highest point (world y), used for the fixed framing
+      },
+      points: local.map((p) => [Math.round(p[0] * 1e6) / 1e6 + 0, Math.round(p[1] * 1e6) / 1e6 + 0, Math.round(p[2] * 1e6) / 1e6 + 0] as Vec3),
+      radiusProfile: rad.map((r, j) => ({ t: j === N ? 1 : Math.round((cum[j]! / cum[N]!) * 1e6) / 1e6, radius: Math.round(r * 1e6) / 1e6 })), ...head3,
+    });
+    // Rounded apexes (correction after the second render): at the renderer's default 48 rings a crown spans about 7 rings, so its top came
+    // out flat and faceted. Each apex gets a cap that coincides with the surface's own swept section there (same centre, 98% of its radius,
+    // the same sideways flattening and colour), so it only rounds the top and adds no step. Below the framing top by construction.
+    peaks.forEach((pk, i) => {
+      const { h, r } = profileAt(pk.index, kFit);
+      const c = sp.surface(pk.index, Math.PI / 2, h - r).pos;
+      add({
+        kind: 'sphere', name: `crown-tip-${i}`, position: v3(...hp(c)), scale: v3(flat, 1, 1), rotation: v3(...eulerFromQuat(q)), color: crownTone,
+        params: { radius: r4(SEAHORSE_CORONET_CAP * r) }, ...head3,
+      });
+    });
+  }
 
   // --- Snout fillet (round 3): the head narrows from radius 0.40 to the 0.22 tube snout within one control step, so the snout read as stuck on.
   // A short skin-coloured tube on the same centre line carries a cubic Hermite radius over the fillet range that matches the skin radius and
@@ -790,13 +855,18 @@ export function seahorseLidArc(close: number, wy: number): { points: [number, nu
   return { points, profile, r, edge, top: Ry + r, Ry };
 }
 // Coronet (crown): blade flattening (x), buried foot depth and foot width (in source units / knob sizes), and the shared base ridge radius.
-export const SEAHORSE_CORONET_BLADE = 0.6;
-export const SEAHORSE_CORONET_FOOT = 0.2;
-// Foot radius / knob size per blade; the rearmost blade stands 0.8 index behind its neighbour (the others 0.6 to 0.7), so its foot is wider.
-export const SEAHORSE_CORONET_FOOT_WIDTH: readonly number[] = [1.7, 1.7, 1.7, 1.7, 2.4];
+export const SEAHORSE_CORONET_BLADE = 0.6; // round 4: sideways flattening of the one coronet surface (part scale x)
 export const SEAHORSE_CORONET_RIDGE = 0.085;
 export const SEAHORSE_CORONET_RIDGE_RANGE: readonly [number, number] = [20.3, 16.15]; // spine index of the ridge ends (front, back)
 export const SEAHORSE_CORONET_RIDGE_END = 0.35; // ridge end radius share (round 3: the ends taper into the skull)
+// Round 4 coronet surface: ridge top above the skin, crown half width along the crest (spine index), how deep a crown's underside stays in the
+// skin, and tone (share of the crown shade mixed into the skin colour: the root blends toward the skin).
+export const SEAHORSE_CORONET_RIDGE_HEIGHT = 0.035;
+// (Correction after the first render: 0.42 overlapped neighbouring crowns (spacing 0.6 to 0.8) and the coronet read as one solid fin.)
+export const SEAHORSE_CORONET_PEAK_WIDTH = 0.3;
+export const SEAHORSE_CORONET_BURY = 0.03;
+export const SEAHORSE_CORONET_TONE = 0.75;
+export const SEAHORSE_CORONET_CAP = 0.98; // apex cap radius / the surface radius there
 // Dorsal fin on the back of the trunk: spine index, radius and ellipsoid shape (thin across, long along the spine, low out of the back).
 // (Correction after the first preview: at index 9.8, round and pale, it read as a pebble on the lower belly. It is now higher on the trunk,
 // long and low along the spine, and only a little lighter than the skin.)
@@ -2339,6 +2409,7 @@ function partTop(p: ScenePart, pivotY: number): number {
     }));
   } else if (p.kind === 'tube') {
     // The continuous seahorse spine is stored normalised by a uniform mesh factor: its own scale and position apply.
+    if (p.params.coronet === 1 && p.params.crownTop !== undefined) return p.params.crownTop; // the seahorse coronet: its stored top (world y)
     if (p.params.spineUnit !== undefined) {
       // The continuous seahorse spine: the profile is keyed by arc-length fraction of the curve through its knots; its own scale applies.
       const c = arcCurve(p.points ?? []);
