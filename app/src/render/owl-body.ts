@@ -744,8 +744,10 @@ export interface OwlHem {
   lobes: number;
   depth: number;
   crown: number; // the top edge: the loft's top at the centre, falling by crown x (1 - sqrt(1 - u^2)) toward the sides (a circular arc: flat over the nape, no peak)
+  shoulder?: number; // R6: the outer half of the hem (|u| from 0.5 to 1) drops by this much more, so the outer tips run down onto the wing shoulders (0 = R5)
 }
-export const owlHemY = (h: OwlHem, u: number): number => h.base - h.droop * u * u - h.depth * Math.abs(Math.cos((Math.PI * h.lobes * u) / 2));
+export const owlHemY = (h: OwlHem, u: number): number =>
+  h.base - h.droop * u * u - (h.shoulder ?? 0) * sstep(0.5, 1, Math.abs(u)) - h.depth * Math.abs(Math.cos((Math.PI * h.lobes * u) / 2));
 // Shares of the loft length where the column at u starts (the top arc) and ends (the hem; 1 at its lowest point, which is the loft's bottom).
 const hemStart = (W: OwlLoftSpec, u: number): number => (W.hem === undefined ? 0 : (W.hem.crown * (1 - Math.sqrt(Math.max(0, 1 - u * u)))) / (W.top - W.bottom));
 const hemEnd = (W: OwlLoftSpec, u: number): number => (W.hem === undefined ? 1 : (W.top - owlHemY(W.hem, u)) / (W.top - W.bottom));
@@ -826,10 +828,11 @@ const owlUnderHeight = (W: OwlLoftSpec, scale: number, y: number, psi: number): 
   return m;
 };
 const owlLoftOffset = (W: OwlLoftSpec, scale: number, s: number, u: number, d: number): number => {
-  // the mantle (lens 5) grows out of the head along its top arc (0 there) and eases down to the surface over the last 35% of each column before the hem, so it lies low
+  // the mantle (lens 5) grows out of the head along its top arc (0 there) and rolls down to the layer under it over the last 18% of each column (R6; R5 35%): the hem stays
+  // closed (no open edge or gap) but its rounded tips now turn into shade like the ends of feathers lying over the wing
   const T =
     W.lens === 5
-      ? W.thick * scale * smooth(0, W.rootLen, hemT(W, s, Math.abs(u))) * Math.sqrt(Math.max(0, 1 - smooth(0.65, 1, hemT(W, s, Math.abs(u)))))
+      ? W.thick * scale * smooth(0, W.rootLen, hemT(W, s, Math.abs(u))) * Math.sqrt(Math.max(0, 1 - smooth(OWL_MANTLE_HEM_ROLL, 1, hemT(W, s, Math.abs(u)))))
       : W.thick * scale * Math.pow(d, W.thickPow) * (W.lens === 1 || W.lens === 2 ? 1 : 1 - 0.4 * s);
   return (-W.sink + W.lift) * scale + W.reach * scale * Math.pow(s, W.reachPow) + T * Math.pow(Math.max(0, 1 - u * u), W.edgePow);
 };
@@ -843,6 +846,7 @@ export class OwlWing {
   readonly side: number;
   readonly spec: OwlLoftSpec;
   private readonly k: number;
+  readonly fade: Float32Array; // per vertex: weight of the scene's fade colour (R6: the mantle's top arc; 0 elsewhere)
   private readonly ringOf: Int32Array; // dense spine index of each vertex (one per row, except the mantle whose columns end on the hem at different heights)
   private readonly ox: Float64Array; // per vertex: offset in the ring frame (world units): across (x, already mirrored) and front to back (z)
   private readonly oz: Float64Array;
@@ -860,6 +864,7 @@ export class OwlWing {
     this.positions = new Float32Array(this.vertexCount * 3);
     this.normals = new Float32Array(this.vertexCount * 3);
     this.ringOf = new Int32Array(this.vertexCount);
+    this.fade = new Float32Array(this.vertexCount);
     this.ox = new Float64Array(this.vertexCount);
     this.oz = new Float64Array(this.vertexCount);
     const nearestRing = (y0: number): number => {
@@ -895,6 +900,7 @@ export class OwlWing {
           const y0 = W.top + (W.bottom - W.top) * (s0 + q * (hemEnd(W, u) - s0));
           const i = nearestRing(y0);
           place(r * C + c, i, r === 0 || r === R - 1 ? y0 : sp.uy[i]!, u);
+          this.fade[r * C + c] = 1 - sstep(0, OWL_MANTLE_FADE, q);
         }
         continue;
       }
@@ -1192,8 +1198,14 @@ const OWL_VOLUME: OwlLoftSpec = { ...OWL_WING, ...OWL_WING_PATH, rows: 40, cols:
 // 1.2 rad: it ends just behind each side line, on the wing tops) down to the shoulders, and only its lower edge is shaped: 5 shallow rounded feather tips (depth 0.06), the
 // centre one on the midline, the hem dropping by 0.12 toward the sides into the wings. It is thin (0.035), grows out of the head along the top arc and eases back to the
 // surface before the hem and toward the sides, so it lies low along the body. Dark tone (group 0), like the felt reference's darker back.
-export const OWL_MANTLE_HEM: OwlHem = { base: 1.66, droop: 0.12, lobes: 5, depth: 0.06, crown: 0.5 };
-export const OWL_MANTLE = { group: 0, top: 2.42, half: 1.2, thick: 0.035 } as const;
+// R6: the outer tips run on down over the wing shoulders (shoulder 0.28, about 11% of the height) and the mantle reaches a little further toward each side line (half width
+// 1.35 rad; R5 1.2), so the shoulder feathers lie back over the wing in the same direction as its tiers instead of stopping above it.
+export const OWL_MANTLE_HEM: OwlHem = { base: 1.66, droop: 0.12, lobes: 5, depth: 0.06, crown: 0.5, shoulder: 0.28 };
+export const OWL_MANTLE = { group: 0, top: 2.42, half: 1.35, thick: 0.035 } as const;
+// R6: the mantle's colour fades from the body's back tone (the scene's edgeColor of the dark feathers) at its top arc to its own colour over the first 45% of each column,
+// so its upper edge has no hard colour step; the hem keeps its contrast.
+export const OWL_MANTLE_FADE = 0.45;
+export const OWL_MANTLE_HEM_ROLL = 0.82; // R6: start of the hem's roll-off along each column (R5 0.65)
 export function owlFeatherLayouts(spread: number, side = 1): { group: number; spec: OwlLoftSpec; mantle?: boolean }[] {
   const out: { group: number; spec: OwlLoftSpec; mantle?: boolean }[] = [];
   const base = { ...OWL_WING, cols: 21, sink: 0, thick: 0.03, edgePow: 1.6, thickPow: 0.8, rootLen: 0.3, lift: 0.007 + spread * 0.02, lens: 0, reach: 0, reachPow: 2.2 };
@@ -1230,6 +1242,7 @@ export class OwlFeathers {
   readonly normals: Float32Array;
   readonly indices: Uint16Array;
   readonly vertexCount: number;
+  readonly fade: Float32Array; // per vertex, see OwlWing.fade
   private readonly wings: OwlWing[];
   private readonly offsets: number[] = [];
 
@@ -1245,6 +1258,8 @@ export class OwlFeathers {
     this.vertexCount = n;
     this.positions = new Float32Array(n * 3);
     this.normals = new Float32Array(n * 3);
+    this.fade = new Float32Array(n);
+    this.wings.forEach((w, i) => this.fade.set(w.fade, this.offsets[i]!));
     const idx = new Uint16Array(tris);
     let t = 0;
     this.wings.forEach((w, i) => {

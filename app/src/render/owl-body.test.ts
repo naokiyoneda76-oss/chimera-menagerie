@@ -6,7 +6,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
 import {
-  OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface,
+  OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface, OwlWing,
   owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlHemY, owlLoftAxis, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
   owlTuftFeather, type OwlLoftSpec, type OwlShape,
 } from './owl-body.ts';
@@ -211,7 +211,12 @@ test('owl folded wing and mantle (R4, R5): one wing mass per side from the upper
     const d = 0.8 + 0.2 * Math.min(1, Math.max(0, s / 0.7)); // only to locate the angle roughly; the assertion is on the wing
     const psi = m.axis0 + u * m.half * d;
     assert.ok(owlLoftHeight(m, 1, y, psi) > 0, `the mantle covers its hem end at u ${u}`);
-    assert.ok(owlLoftHeight(u > 0 ? vol : leftVol!, 1, y, psi) > 0, `and the ${u > 0 ? 'right' : 'left'} wing lies under it`);
+    // R6: the hem ends now reach down onto the shoulder, where the wing's top layer is its covert tier (the volume is sunk 0.04 and has no height near its own edge):
+    // a layer of THAT side's wing (the volume or a tier; the right side's from this layout, the left side's mirrored) must stand above the body there
+    const rightWing = L.filter((e) => !e.mantle).map((e) => e.spec);
+    const leftWing = m.under!.filter((x) => !rightWing.includes(x));
+    assert.ok(leftWing.includes(leftVol!) && leftWing.length === rightWing.length, 'the mantle lies on the whole mirrored left wing');
+    assert.ok((u > 0 ? rightWing : leftWing).some((w) => owlLoftHeight(w, 1, y, psi) > 0), `and the ${u > 0 ? 'right' : 'left'} wing lies under it`);
   }
   // the hem: 3 to 5 shallow rounded tips, one on the centre line (a rounded end there, never a notch or a point)
   const hy = (u: number): number => owlHemY(hem, u);
@@ -236,21 +241,26 @@ test('owl folded wing and mantle (R4, R5): one wing mass per side from the upper
     const curv = owlLoftHeight(m, 1, y, back + 0.02) + owlLoftHeight(m, 1, y, back - 0.02) - 2 * h0;
     assert.ok(curv <= 1e-9 && -curv < 0.002, `smooth across the midline at y ${y.toFixed(2)} (${curv})`);
   }
-  // low along the body: never more than its own thickness plus lift above the layers under it
+  // low along the body: never more than its own thickness plus lift above the layers under it, measured as the stacking code sees them (asUnder: with their short
+  // fall-off band, which is what the mantle actually rests on; the R6 mantle is wide enough to cross a left wing tier's band)
   for (let y = m.bottom + 0.01; y < m.top; y += 0.04) {
     for (let i = 0; i < 180; i++) {
       const psi = -Math.PI + (2 * Math.PI * i) / 180;
       const h = owlLoftHeight(m, 1, y, psi);
       if (h === 0) continue;
       let under = 0;
-      for (const u of m.under!) under = Math.max(under, owlLoftHeight(u, 1, y, psi));
+      for (const u of m.under!) under = Math.max(under, owlLoftHeight(u, 1, y, psi, true));
       assert.ok(h - under <= m.thick + m.lift + 1e-9 && m.thick <= 0.04, `low at y ${y.toFixed(2)} psi ${psi.toFixed(2)}`);
     }
   }
-  // the head tilt: a feather moves with the surface under it (its distance to the nearest surface vertex changes by less than its own lift)
+  // head motion (R6: every feather group, down to the wing roots, over the real motion range): the Wilted droop (WILT_DROOP_DEG.owl, 5 deg), the tap's head lift (6 deg,
+  // the head angle tilt - lift going below 0) and the idle head roll (0.24 rad), alone and together. A feather vertex's distance to the nearest body vertex must not change by
+  // its lift (0.007) or more, so no pose opens a gap at the shoulder or the wing root.
   const sh = owlShapeOf({ s: 1 });
   const surf = new OwlSurface(sh, 1);
-  for (const group of [0, 1]) {
+  const deg = Math.PI / 180;
+  const poses: [number, number][] = [[0, 0.24], [5 * deg, 0], [-6 * deg, 0], [5 * deg, 0.24], [-6 * deg, -0.24]];
+  for (const group of [0, 1, 2]) {
     const feathers = new OwlFeathers(sh, 1, 1, group, 0);
     const nearest = (P: Float32Array, S: Float32Array): number[] => {
       const d: number[] = [];
@@ -264,11 +274,73 @@ test('owl folded wing and mantle (R4, R5): one wing mass per side from the upper
     surf.update(0, 0);
     feathers.update(0, 0);
     const d0 = nearest(feathers.positions, surf.positions);
-    surf.update(0, 0.24);
-    feathers.update(0, 0.24);
-    const d1 = nearest(feathers.positions, surf.positions);
-    const moved = Math.max(...d0.map((v, i) => Math.abs(v - d1[i]!)));
-    assert.ok(moved < 0.007, `group ${group}: the feathers follow the tilted surface (${moved})`);
+    for (const [theta, roll] of poses) {
+      surf.update(theta, roll);
+      feathers.update(theta, roll);
+      const d1 = nearest(feathers.positions, surf.positions);
+      const moved = Math.max(...d0.map((v, i) => Math.abs(v - d1[i]!)));
+      assert.ok(moved < 0.007, `group ${group} theta ${theta.toFixed(3)} roll ${roll}: the feathers follow the moving surface (${moved})`);
+    }
+  }
+});
+
+test('owl shoulder overlap (R6): the mantle\'s rounded tips run on over each wing shoulder (visible overlap on the wing top at least 15%, R5 6.5%; tips below y 1.45), still 5 shallow tips with a closed hem; its top arc fades into the body\'s back tone in Fresh and Wilted; no other feather is tinted', () => {
+  const L = owlFeatherLayouts(0, 1);
+  const vol = L.find((e) => e.group === 2)!.spec;
+  const m = L.find((e) => e.mantle)!.spec;
+  assert.ok(m.hem!.shoulder! > 0 && m.hem!.depth <= 0.06 && m.hem!.lobes === 5, 'the tips continue in the same shallow form');
+  let wingCells = 0;
+  let visible = 0;
+  let lowY = Infinity;
+  for (let y = 1.0; y <= 1.9; y += 0.01) {
+    for (let i = 0; i < 720; i++) {
+      const psi = -Math.PI + (2 * Math.PI * i) / 720;
+      if (owlLoftHeight(vol, 1, y, psi) <= 0) continue;
+      wingCells++;
+      const h = owlLoftHeight(m, 1, y, psi);
+      if (h <= 0) continue;
+      let under = 0;
+      for (const u of m.under!) under = Math.max(under, owlLoftHeight(u, 1, y, psi));
+      if (h - under >= 0.01) {
+        visible++;
+        lowY = Math.min(lowY, y);
+      }
+    }
+  }
+  assert.ok(visible / wingCells >= 0.15, `visible overlap ${(visible / wingCells).toFixed(3)}`);
+  assert.ok(lowY < 1.45, `the tips reach down onto the shoulder (lowest ${lowY.toFixed(2)})`);
+  // the hem stays closed: at the hem the mantle is back down to the layers under it plus its lift (no open edge, no gap)
+  for (let k = -9; k <= 9; k++) {
+    const u = k / 10;
+    const y = owlHemY(m.hem!, u) + 1e-4;
+    const s = (m.top - y) / (m.top - m.bottom);
+    const psi = owlLoftAxis(m, y) + u * m.half * (0.8 + 0.2 * Math.min(1, Math.max(0, s / 0.7)));
+    const h = owlLoftHeight(m, 1, y, psi);
+    if (h === 0) continue;
+    let under = 0;
+    for (const w of m.under!) under = Math.max(under, owlLoftHeight(w, 1, y, psi, true));
+    assert.ok(h - under <= m.lift + 0.004, `closed hem at u ${u}: ${(h - under).toFixed(4)}`);
+  }
+  // the colour fade: only the mantle's vertices, 1 on its top arc, 0 from 45% of each column on
+  const sh = owlShapeOf({ s: 1 });
+  const wing = new OwlWing(sh, 1, 1, m);
+  const C = m.cols;
+  for (let c = 0; c < C; c++) {
+    near(wing.fade[c]!, 1, 1e-9, 'top arc');
+    for (let r = Math.ceil(0.45 * (m.rows - 1)); r < m.rows; r++) near(wing.fade[r * C + c]!, 0, 1e-9, 'below the fade');
+  }
+  for (const group of [0, 1, 2]) {
+    const f = new OwlFeathers(sh, 1, -1, group, 0); // the left side has no mantle
+    assert.ok(f.fade.every((v) => v === 0), `no fade on the left side's group ${group}`);
+  }
+  assert.ok(new OwlFeathers(sh, 1, 1, 1, 0).fade.every((v) => v === 0), 'nor on the tan tiers');
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const ps = buildScene(owl(), h).parts;
+    const cape = part(ps, 'body').edgeColor2!;
+    for (const side of ['left', 'right']) {
+      assert.equal(part(ps, `wing-${side}-dark`).edgeColor, cape, `${h}: the dark feathers fade into the body's back tone`);
+      for (const g of ['tan', 'base']) assert.equal(part(ps, `wing-${side}-${g}`).edgeColor, undefined);
+    }
   }
 });
 

@@ -188,6 +188,11 @@ function owlGeometry(part: ScenePart): BufferGeometry {
       const w2 = src.tone[v * 2 + 1]!;
       c.copy(base).lerp(cape, w2).lerp(cream, w1);
     }, src.vertexCount);
+  } else if (src instanceof OwlFeathers && part.edgeColor !== undefined) {
+    // The owl's dark feathers: the mantle's top arc fades into the body's back tone (fade weight per vertex; 0 for the wing tiers).
+    const base = new Color(part.color);
+    const edge = new Color(part.edgeColor);
+    colorize((v, c) => c.copy(base).lerp(edge, src.fade[v]!), src.vertexCount);
   } else if (src instanceof OwlEyeball && part.palette !== undefined) {
     const pal = part.palette.map((h) => new Color(h));
     colorize((v, c) => c.copy(pal[src.slot[v]!] ?? pal[0]!), src.vertexCount);

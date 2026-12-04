@@ -1721,7 +1721,7 @@ function buildOwl(add: AddPart, col: (hex: string) => string, body: CreatureMode
   const tan = col(mixHex(mixHex(body.primary, headShade(body.primary), 0.3), body.accent, 0.1));
   for (const side of [-1, 1]) {
     const nm = side < 0 ? 'left' : 'right';
-    [2, 0, 1].forEach((group) => add({ kind: 'feathers', name: `wing-${nm}-${group === 0 ? 'dark' : group === 1 ? 'tan' : 'base'}`, position: Z0, scale: v3(k, k, k), rotation: Z0, color: group === 0 ? dark : group === 1 ? tan : deep, params: { ...owlShapeParams(sh), side, group, spread: storm } }));
+    [2, 0, 1].forEach((group) => add({ kind: 'feathers', name: `wing-${nm}-${group === 0 ? 'dark' : group === 1 ? 'tan' : 'base'}`, position: Z0, scale: v3(k, k, k), rotation: Z0, color: group === 0 ? dark : group === 1 ? tan : deep, ...(group === 0 ? { edgeColor: cape } : {}), params: { ...owlShapeParams(sh), side, group, spread: storm } })); // dark: the mantle fades into the body's back tone at its top arc
   }
 
   // A short tail wedge peeking out under the primaries.
