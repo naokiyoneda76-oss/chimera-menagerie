@@ -63,24 +63,34 @@ export const EAR = { c: [0.19, 0.908, -0.03] as P3, r: [0.12, 0.0985, 0.07] as P
 export const INNER_EAR = { offset: 0.074, r: [0.075, 0.062, 0.03] as P3 } as const; // the shallow dish on the ear front (following the rounder ear)
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
-const FOOT = { c: [0.16, 0.042, 0.09] as P3, r: [0.125, 0.082, 0.165] as P3 } as const; // a round foot on a wide, flat sole: a fuller foot whose side curves down to the ground; the toes a little ahead of the belly
-const ARM = { a: [0.3, 0.56, 0.12] as P3, b: [0.155, 0.405, 0.285] as P3, ra: 0.085, rb: 0.078 } as const; // a thick oval arm from the shoulder at the side, flowing in, forward and down; the hands rest in front of the belly, apart
-const ARM_K = { root: 0.05, hand: 0.02 } as const; // the arm's fillet with the body: soft at the shoulder, but not so soft that the upper arm sinks into the body; a little tighter at the hand
+const FOOT = { c: [0.16, 0.042, 0.096] as P3, r: [0.12, 0.08, 0.158] as P3 } as const; // a round foot under the body on a wide, flat sole, the heel kept in; the toes a little ahead of the belly
+const ARM = { a: [0.29, 0.58, 0.14] as P3, e: [0.245, 0.47, 0.225] as P3, b: [0.16, 0.405, 0.29] as P3, ra: 0.082, re: 0.08, rb: 0.078 } as const; // shoulder at the side, elbow a little out and in front of the body, forepaw in front of the belly: the arm runs down and in along the body's front
+const ARM_K = { root: 0.045, elbow: 0.02, hand: 0.02 } as const; // the arm's fillet with the body: soft at the shoulder only; from the elbow on a tight crease, so the forearm's outline reads
 // The face: a broad, shallow forehead over the eyes, joined with a wide fillet, and the muzzle's own wide fillet below them (the shallow cheek plane), so the
 // eyes sit in the head's own flesh and the face is part of the round head, not a flat front of the egg. No step, no separate piece.
 const MUZZLE_K = 0.07;
 export const BROW = { c: [0, 0.8, 0.12] as P3, r: [0.27, 0.13, 0.2] as P3, k: 0.1 } as const;
 
-// the arm: one long rounded capsule from the shoulder to the hand
+// the arm: two rounded capsules, the upper arm (shoulder to elbow) and the forearm (elbow to forepaw), joined smoothly at the elbow
 function armDist(p: P3): number {
-  return cap(p, ARM.a, ARM.b, ARM.ra, ARM.rb);
+  return smin(cap(p, ARM.a, ARM.e, ARM.ra, ARM.re), cap(p, ARM.e, ARM.b, ARM.re, ARM.rb), 0.02);
 }
-// the fillet radius of the arm with the body, by the place along the arm (0 = shoulder, 1 = paw); continuous, so the field stays smooth
+// the place along a segment (0 to 1) of the point's projection
+function along(p: P3, a: P3, b: P3): number {
+  const ab: P3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  return Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])));
+}
+// the fillet radius of the arm with the body: soft at the shoulder, easing to a tight crease by the elbow and kept tight to the forepaw. Weighted by the
+// nearer segment, so it is continuous and the field stays smooth.
 function armK(p: P3): number {
-  const ab: P3 = [ARM.b[0] - ARM.a[0], ARM.b[1] - ARM.a[1], ARM.b[2] - ARM.a[2]];
-  const t = Math.max(0, Math.min(1, ((p[0] - ARM.a[0]) * ab[0] + (p[1] - ARM.a[1]) * ab[1] + (p[2] - ARM.a[2]) * ab[2]) / (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2])));
+  const t = along(p, ARM.a, ARM.e);
   const w = t * t * (3 - 2 * t);
-  return ARM_K.root + (ARM_K.hand - ARM_K.root) * w;
+  const upper = ARM_K.root + (ARM_K.elbow - ARM_K.root) * w;
+  const fore = ARM_K.elbow + (ARM_K.hand - ARM_K.elbow) * along(p, ARM.e, ARM.b);
+  const du = cap(p, ARM.a, ARM.e, ARM.ra, ARM.re);
+  const df = cap(p, ARM.e, ARM.b, ARM.re, ARM.rb);
+  const m = Math.max(0, Math.min(1, 0.5 + (du - df) / 0.04)); // 0 near the upper arm, 1 near the forearm
+  return upper + (fore - upper) * m;
 }
 // the egg: wider low, narrower at the top
 // The body (head and body are one volume): a superellipsoid of revolution with an elliptic cross-section. Fitted to the reference's front outline (bear.jpeg,
@@ -373,6 +383,8 @@ function bakeField(field: (p: P3) => number, eyeLandmark: Landmark): Baked {
     { c: dishC(-1), r: 0.085, edge: 0.012 },
     { c: [ARM.b[0], ARM.b[1], ARM.b[2] + 0.02], r: 0.1, edge: 0.026 }, // the hands
     { c: [-ARM.b[0], ARM.b[1], ARM.b[2] + 0.02], r: 0.1, edge: 0.026 },
+    { c: [ARM.e[0], ARM.e[1] - 0.02, ARM.e[2]], r: 0.1, edge: 0.024 }, // the elbow and the forearm's crease with the body
+    { c: [-ARM.e[0], ARM.e[1] - 0.02, ARM.e[2]], r: 0.1, edge: 0.024 },
     { c: [0, 0.64, 0.36], r: 0.13, edge: 0.018 }, // the muzzle, its edge and the nose
     { c: [EYE.x, EYE.y, eyeLandmark.p[2]], r: 0.08, edge: 0.013 }, // the eyes, centred on the skin at the eye: the bowl, its rim and the lid fold
     { c: [-EYE.x, EYE.y, eyeLandmark.p[2]], r: 0.08, edge: 0.013 },
