@@ -1170,7 +1170,7 @@ test('Koala reference 5: the ears are real cup meshes, in the ear colour, tilted
     assert.equal(e.kind, 'mesh');
     assert.equal(e.group, 'head');
     assert.equal(e.color, m.palettes.head.secondary);
-    near(e.position[0] / H, side * 0.21, 0.002);
+    near(e.position[0] / H, side * 0.24, 0.002);
     assert.ok(e.position[1] > koalaFrameY(s), 'ear sits on the upper side of the head');
     assert.equal(e.rotation[1] * side > 0, true, 'turned outward');
     assert.equal(e.rotation[2] * side < 0, true, 'top leans outward');
@@ -1180,8 +1180,9 @@ test('Koala reference 5: the ears are real cup meshes, in the ear colour, tilted
     const xs = v.map((q) => q[0]! / H);
     const ys = v.map((q) => q[1]! / H);
     const wide = Math.max(...xs) - Math.min(...xs);
-    assert.ok(wide > 0.4 && wide < 0.47, `outline width ${wide}: the broad ear read of round 2 is kept, and the size is not raised`);
-    assert.ok(Math.max(...ys) - Math.min(...ys) > 0.33 && Math.max(...ys) - Math.min(...ys) < 0.4, 'outline height about 0.36H');
+    assert.ok(wide > 0.37 && wide < 0.44, `outline width ${wide}: a rounder, shorter ear than round 7 (0.44H), never larger`);
+    assert.ok(Math.max(...ys) - Math.min(...ys) > 0.29 && Math.max(...ys) - Math.min(...ys) < 0.35, 'outline height about 0.32H: a short round mass, not an upright oval');
+    assert.ok((Math.max(...ys) - Math.min(...ys)) / wide > 0.78, 'round: the height is close to the width');
     for (const q of v) top = Math.max(top, s.headGroup.pivot[1] + earWorld(e, q)[1]!);
     // joined to the head: the inward-most vertex of the ear, in the head frame, lies inside the head width at its height
     const sweep = part(s.parts, 'body').sweep!;
@@ -1210,8 +1211,8 @@ test('Koala reference 4: the ear cup has a thick rounded shell and a real shallo
     const front = v.filter((q) => q[2]! > 0.0);
     const centre = front.reduce((a, q) => (rad(q) < rad(a) ? q : a));
     const rim = front.reduce((a, q) => (q[2]! > a[2]! ? q : a));
-    assert.ok(rim[2]! / H - centre[2]! / H > 0.004, 'the rim stands above the dish');
-    assert.ok(rad(rim) > 0.6 && rad(rim) < 1.15, 'the highest ring is a rounded rim near the outline, not the centre');
+    assert.ok(rim[2]! / H - centre[2]! / H > 0.003, 'the ring around the hollow stands above its centre: a real, but very shallow, depression (round 8 made the ear surface shallower on purpose)');
+    assert.ok(rad(rim) > 0.35 && rad(rim) < 1.15, 'the highest ring is a soft ring around the hollow, not the centre');
     // a smooth rim: the front ring with the highest z (the rounded rim) has no jump larger than 0.05H between neighbouring vertices
     const S = KOALA_EAR_CUP.segs;
     let bestRow = 1;

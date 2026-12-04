@@ -1519,9 +1519,9 @@ export const KOALA_SKULL = { semi: [0.3, 0.275, 0.25] } as const; // width 0.60H
 export const KOALA_HEAD_OVERLAP = 0.22; // 40% of the head height sinks into the body, so no neck shows
 // Reference build. The top of the ears stays at H (the framing is unchanged); the ears are broad cups turned out to the sides: each one is tilted
 // outward (top away from the head) and turned about the vertical axis (face outward and forward), thick enough to read as fluffy from the side.
-export const KOALA_EAR_TILT = 0.25; // rad, top leans outward
+export const KOALA_EAR_TILT = 0.15; // rad, top leans outward
 export const KOALA_EAR_TURN = 0.7; // rad, face turns outward
-export const KOALA_EAR = { size: [0.44, 0.36, 0.2], x: 0.21, y: 0.38 - 0.5 * Math.hypot(0.44 * Math.sin(KOALA_EAR_TILT), 0.36 * Math.cos(KOALA_EAR_TILT)), z: -0.18 } as const; // z: set back behind the head dome (round 7; round 6 -0.15, round 5 -0.075). Not further: the wilt droop turns the head about the neck pivot and lifts parts that lie behind it, and the wilted ear top must stay under the framing
+export const KOALA_EAR = { size: [0.4, 0.32, 0.2], x: 0.24, y: 0.38 - 0.5 * Math.hypot(0.4 * Math.sin(KOALA_EAR_TILT), 0.32 * Math.cos(KOALA_EAR_TILT)), z: -0.18 } as const; // z: set back behind the head dome (round 7; round 6 -0.15, round 5 -0.075). Not further: the wilt droop turns the head about the neck pivot and lifts parts that lie behind it, and the wilted ear top must stay under the framing
 export const KOALA_BODY_TOP_PER_H = 0.565; // body top / H (it used to follow the ear top; the ears keep that top, so the value is unchanged)
 // Face (reference build 2). Heights are in H above the ground (the head frame origin is KOALA_SKULL_CENTRE_H). The nose is one vertically rounded
 // near-black form whose top sinks into the face and runs up to the brow (no separate bridge part). The mouth is one carved smile with a short
@@ -1594,7 +1594,7 @@ function buildKoalaHead(add: AddPart, col: (hex: string) => string, body: Creatu
   // The cup keeps the round-3 outline (0.44H x 0.36H) and the same top, so the framing is unchanged; there is no separate root lump or disc.
   const E = KOALA_EAR;
   const earColor = col(head.secondary);
-  const innerColor = col(mixHex(head.secondary, lightPartTone(head.secondary), 0.3));
+  const innerColor = col(mixHex(head.secondary, lightPartTone(head.secondary), 0.25));
   for (const side of [-1, 1] as const) {
     const nm = side < 0 ? 'left' : 'right';
     const rot = v3(0, r4(side * KOALA_EAR_TURN), r4(-side * KOALA_EAR_TILT));
