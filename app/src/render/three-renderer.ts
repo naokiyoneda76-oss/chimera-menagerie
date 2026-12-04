@@ -38,7 +38,7 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflyRibbonUV, butterflySpineMesh, butterflyWingTexture, BUTTERFLY_WING_TEXTURE_SIZE, composeButterflyPose, liftButterflySpine,
+  advanceMotionTime, buildScene, butterflyEyeLayerY, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflyRibbonUV, butterflySpineMesh, butterflyWingTexture, BUTTERFLY_WING_TEXTURE_SIZE, composeButterflyPose, liftButterflySpine,
   clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
   type ButterflyWingKind, type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
@@ -318,7 +318,7 @@ function buildCreature(
   group.add(rig);
   rig.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
@@ -371,7 +371,7 @@ function buildCreature(
       mesh.position.set(part.position[0] - part.flap.pivot[0], part.position[1] - part.flap.pivot[1], part.position[2] - part.flap.pivot[2]);
       fg.add(mesh);
     } else (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2] });
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
     if (part.kind === 'spine') {
       bfSpineMesh = mesh;
       bfSpineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
@@ -610,7 +610,11 @@ function buildCreature(
       const composed = composeButterflyPose(bi, pose, description.headGroup.tilt);
       group.position.y = composed.groupY;
       headGroup.rotation.x = composed.headRotX;
-      for (const e of eyeMeshes) e.mesh.scale.y = e.scaleY * composed.eyeScale;
+      // The butterfly's eye closes as one squashed copy: every layer (the highlight too) is squashed about its own centre and moved toward the eye centre.
+      for (const e of eyeMeshes) {
+        e.mesh.scale.y = e.scaleY * composed.eyeScale;
+        e.mesh.position.y = butterflyEyeLayerY(e.restY, e.centerY, composed.eyeScale);
+      }
       group.rotation.set(bi.rotX, 0, bi.rotZ);
       group.scale.set(1 + bi.breath, 1 + bi.breath * 0.32, 1 + bi.breath);
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * bi.shadow, contactBase.y * bi.shadow, 1);

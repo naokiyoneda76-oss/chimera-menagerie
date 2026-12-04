@@ -6,7 +6,7 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import {
   BUTTERFLY_ANTENNA, BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_FLAP_MAX, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
-  advanceMotionTime, buildScene, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
+  advanceMotionTime, buildScene, butterflyEyeLayerY, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
   butterflyRibbonUV, butterflyWingEdge, butterflyWingGround, butterflyWingPoint, butterflyWingTexture, composeButterflyPose, headShade, liftButterflySpine, motionRates, mouthInnerColor, wiltColor,
   type ButterflyWingKind, type MotionRates, type ScenePart, type Vec3,
 } from './scene3d.ts';
@@ -750,7 +750,7 @@ test('head lift on the spine: rings below the neck base stay, the head rings tur
 
 test('renderer wiring: the butterfly mesh builders, flap groups, idle composition and the L70 hooks are all used; other species keep the old paths and the 48 x 14 tube', () => {
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
-  for (const needle of ['butterflySpineMesh', 'butterflyRibbonMesh', 'liftButterflySpine', 'composeButterflyPose', 'butterflyIdle', 'butterflyFlapRotationY', 'motionRates', 'advanceMotionTime', 'flapGroups']) {
+  for (const needle of ['butterflySpineMesh', 'butterflyRibbonMesh', 'liftButterflySpine', 'composeButterflyPose', 'butterflyIdle', 'butterflyFlapRotationY', 'butterflyEyeLayerY(e.restY, e.centerY, composed.eyeScale)', 'motionRates', 'advanceMotionTime', 'flapGroups']) {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(src.includes('reaction.pose(now, description.wilted, sizes)'), 'the L70 reaction is still the source of hop, head lift and blink');
@@ -1095,36 +1095,133 @@ test('R3 determinism and clearances: the mouth, eyes and antennae never touch th
 });
 
 // ---- R4: eyes set into the face, the wilted lid on the face, a rounded chest joined smoothly to the abdomen ----
-// ---- R5: the R3 eye set is back (R4 had sunk it so that the iris and the pupil were cut by the face); the R4 chest stays ----
-// R3 eye geometry (commit bbaf2d8, upright Tokyo test model, right eye): [name, radius, scale, rotation, position relative to the eye ball], Fresh and Wilted.
-const R3_EYE = {
-  fresh: [
-    ['eye-right', 0.3113, [1, 1.1818, 0.4242], [0, 0.2443, 0], [0, 0, 0]],
-    ['eye-iris-right', 0.2755, [1, 1.1781, 0.274], [0, 0.2443, 0], [0.0183, 0, 0.0732]],
-    ['eye-pupil-right', 0.1887, [1, 1.24, 0.3], [0, 0.2443, 0], [0.0311, 0, 0.1245]],
-    ['eye-highlight-right', 0.0604, [1, 1, 1], [0, 0.2443, 0], [0.0457, 0.1509, 0.183]],
-  ],
-  emergency: [
-    ['eye-right', 0.3113, [1, 0.8273, 0.4242], [0.1047, 0.2443, 0], [0, 0, 0]],
-    ['eye-iris-right', 0.2755, [1, 0.8247, 0.274], [0.1047, 0.2443, 0], [0.0183, 0.0114, 0.0748]],
-    ['eye-pupil-right', 0.1887, [1, 0.868, 0.3], [0.1047, 0.2443, 0], [0.0311, 0.0061, 0.1258]],
-    ['lid-right', 0.3892, [1, 0.4, 0.2704], [0.1047, 0.2443, 0], [0.0073, 0.2179, 0.0523]],
-    ['eye-highlight-right', 0.0604, [1, 0.7, 1], [0.1047, 0.2443, 0], [0.0457, -0.098, 0.1737]],
-  ],
-} as const;
-test('R5 eyes: the R3 eye set is back as one set (sizes, rotations, ball and lid places); only the iris / pupil / highlight stack is 0.004 H further out', () => {
-  for (const h of ['fresh', 'emergency'] as const) {
-    const s = buildScene(upright(), h);
-    const ball = part(s.parts, 'eye-right');
-    for (const [name, radius, scale, rotation, rel] of R3_EYE[h]) {
-      const p = part(s.parts, name);
-      near(p.params.radius!, radius, 6e-4, `${h} ${name} radius`);
-      scale.forEach((v, i) => near(p.scale[i]!, v, 6e-4, `${h} ${name} scale`));
-      rotation.forEach((v, i) => near(p.rotation[i]!, v, 6e-4, `${h} ${name} rotation`));
-      const d = [0, 1, 2].map((i) => p.position[i]! - ball.position[i]! - rel[i]!);
-      const moved = Math.hypot(d[0]!, d[1]!, d[2]!);
-      if (name === 'eye-right' || name === 'lid-right') assert.ok(moved < 6e-4, `${h} ${name} is where R3 put it (${moved})`);
-      else assert.ok(Math.abs(moved - 0.004 * Hb(s)) < 0.0015, `${h} ${name} is 0.004 H out along the eye normal (${moved})`);
+// ---- R6: the eye sits in the face (R5 numbers below), the wilted lid lies on it, the highlight is a flat disc that follows the closing eye ----
+// R5 (commit 62b4aa8) front point of each eye layer beyond the head surface, neutral Naha model, in framing heights (R6-00-r5-numbers.txt).
+const R5_PROTRUSION = { ball: 0.0205, iris: 0.0325, pupil: 0.0436, highlight: 0.0756, lid: 0.0352 };
+const protrusion = (s: ReturnType<typeof buildScene>, name: string): number => {
+  const sp = spineOf(s);
+  const k = sp.scale[0];
+  const R = 64;
+  const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 200, R);
+  const cs: Vec3[] = [];
+  const rs: number[] = [];
+  for (let i = 0; i <= 200; i++) {
+    const c: Vec3 = [0, 0, 0];
+    for (let q = 0; q < R; q++) for (let a = 0; a < 3; a++) c[a] = c[a]! + (mesh.positions[(i * R + q) * 3 + a]! * k) / R;
+    cs.push(c);
+    rs.push(Math.hypot(mesh.positions[i * R * 3]! * k - c[0], mesh.positions[i * R * 3 + 2]! * k - c[2]));
+  }
+  const p = part(s.parts, name);
+  const pv = s.headGroup.pivot;
+  const front: Vec3 = [p.position[0] + pv[0], p.position[1] + pv[1], p.position[2] + pv[2] + p.params.radius! * p.scale[2]];
+  let b = 0;
+  for (let i = 0; i <= 200; i++) if (Math.abs(cs[i]![1] - front[1]) < Math.abs(cs[b]![1] - front[1])) b = i;
+  return (Math.hypot(front[0] - cs[b]![0], front[2] - cs[b]![2]) - rs[b]!) / s.framing.height;
+};
+test('R6 eyes: the eye layers and the wilted lid stand much less out of the face than in R5 (the highlight is a flat disc, the layers are thin and turned to the face)', () => {
+  const m = butterfly(61, 20);
+  const f = buildScene(m, 'fresh');
+  const w = buildScene(m, 'emergency');
+  const e = protrusion(f, 'eye-right'), iris = protrusion(f, 'eye-iris-right'), pupil = protrusion(f, 'eye-pupil-right'), hi = protrusion(f, 'eye-highlight-right');
+  assert.ok(e <= 0.012 && e < 0.6 * R5_PROTRUSION.ball, `ball ${e.toFixed(4)} H beyond the face (R5 ${R5_PROTRUSION.ball})`);
+  assert.ok(iris <= 0.022 && iris < 0.7 * R5_PROTRUSION.iris, `iris ${iris.toFixed(4)} H (R5 ${R5_PROTRUSION.iris})`);
+  assert.ok(pupil <= 0.028 && pupil < 0.7 * R5_PROTRUSION.pupil, `pupil ${pupil.toFixed(4)} H (R5 ${R5_PROTRUSION.pupil})`);
+  assert.ok(hi <= 0.05 && hi < 0.7 * R5_PROTRUSION.highlight, `highlight ${hi.toFixed(4)} H (R5 ${R5_PROTRUSION.highlight})`);
+  const lid = protrusion(w, 'lid-right');
+  assert.ok(lid <= 0.026 && lid < 0.75 * R5_PROTRUSION.lid, `lid ${lid.toFixed(4)} H beyond the face (R5 ${R5_PROTRUSION.lid})`);
+  // the highlight is a flat disc, the layers are thin discs: none is a ball standing on the one below
+  const hlPart = part(f.parts, 'eye-highlight-right');
+  assert.ok(hlPart.scale[2] < 0.2, 'flat highlight');
+  for (const nm of ['eye-right', 'eye-iris-right', 'eye-pupil-right']) assert.ok(part(f.parts, nm).scale[2] < 0.45, `${nm} is a thin disc`);
+  // the layers still stand in front of each other and the white ring stays narrow (existing tests), the iris rim is above the ball
+  assert.ok(e < iris && iris < pupil && pupil < hi);
+});
+
+// Closing eye: every layer is squashed about its own centre by `eyeScale` and moved toward the eye centre (renderer: butterflyEyeLayerY).
+const layerYAt = (s: ReturnType<typeof buildScene>, name: string, eyeScale: number): number => butterflyEyeLayerY(part(s.parts, name).position[1], part(s.parts, 'eye-right').position[1], eyeScale);
+test('R6 eyes: no layer is hidden by the layer under it (the iris rim stays outside the white ball, the pupil outside the iris) in both eyes, every posture, Fresh and Wilted', () => {
+  const invert = (q: Vec3, r: Vec3): Vec3 => {
+    let v: Vec3 = [q[0], q[1] * Math.cos(-r[0]) - q[2] * Math.sin(-r[0]), q[1] * Math.sin(-r[0]) + q[2] * Math.cos(-r[0])];
+    v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
+    return [v[0] * Math.cos(-r[2]) - v[1] * Math.sin(-r[2]), v[0] * Math.sin(-r[2]) + v[1] * Math.cos(-r[2]), v[2]];
+  };
+  for (const m of variants()) {
+    for (const h of ['fresh', 'emergency'] as HealthState[]) {
+      const s = buildScene(m, h);
+      for (const side of ['left', 'right']) {
+        for (const [over, under] of [['eye-iris', 'eye'], ['eye-pupil', 'eye-iris']] as const) {
+          const u = part(s.parts, `${under}-${side}`);
+          const R = u.params.radius!;
+          const pv = s.headGroup.pivot;
+          for (const q of capSamples(s, part(s.parts, `${over}-${side}`), 1)) {
+            const rel: Vec3 = [q.world[0] - u.position[0] - pv[0], q.world[1] - u.position[1] - pv[1], q.world[2] - u.position[2] - pv[2]];
+            const v = invert(rel, u.rotation);
+            const k = (v[0] / (R * u.scale[0])) ** 2 + (v[1] / (R * u.scale[1])) ** 2 + (v[2] / (R * u.scale[2])) ** 2;
+            assert.ok(k >= 0.97, `${h} ${over}-${side} is hidden by ${under} (${k.toFixed(3)})`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('R6 blink: the highlight, the pupil and the iris stay one eye while it closes (blink, half closed, tap), Fresh and Wilted', () => {
+  for (const m of variants()) {
+    for (const h of ['fresh', 'emergency'] as HealthState[]) {
+      const s = buildScene(m, h);
+      const ball = part(s.parts, 'eye-right');
+      const pu = part(s.parts, 'eye-pupil-right');
+      const hl = part(s.parts, 'eye-highlight-right');
+      const puSemi = pu.params.radius! * pu.scale[1];
+      const hlSemi = hl.params.radius! * hl.scale[1];
+      for (const sc of [1, 0.7, 0.5, 0.3, 0.15, 0.05]) {
+        const dy = Math.abs(layerYAt(s, 'eye-highlight-right', sc) - layerYAt(s, 'eye-right', sc));
+        const dPupil = Math.abs(layerYAt(s, 'eye-pupil-right', sc) - layerYAt(s, 'eye-right', sc));
+        assert.ok(dy + hlSemi * sc <= puSemi * sc + dPupil + 1e-9, `${h} scale ${sc}: the highlight (${(dy + hlSemi * sc).toFixed(4)}) is inside the pupil (${(puSemi * sc + dPupil).toFixed(4)})`);
+        assert.ok(Math.abs(layerYAt(s, 'eye-right', sc) - ball.position[1]) < 1e-12, 'the eye centre does not move');
+      }
+      // without the move (R5) the highlight offset would stay while the eye closes: at scale 0.15 it is far outside the squashed pupil
+      assert.ok(Math.abs(hl.position[1] - ball.position[1]) > puSemi * 0.15 + hlSemi * 0.15, 'the move is needed');
+    }
+  }
+});
+
+test('R6 tap: with the head lifted and the eye closing the iris and the pupil stay uncut, the highlight stays in the pupil, the wilted lid stays on the face, the wing roots stay in the body', () => {
+  for (const m of variants()) {
+    for (const h of ['fresh', 'emergency'] as HealthState[]) {
+      const s = buildScene(m, h);
+      const H = s.framing.height;
+      const sizes = { height: H, width: 2 * spineOf(s).scale[0] };
+      for (const u of [0.15, 0.3, 0.45, 0.6, 0.8]) {
+        const pose = reactionPose(u, h !== 'fresh', sizes);
+        const c = composeButterflyPose(butterflyIdle(0, 0, 1), pose, s.headGroup.tilt);
+        const sd = faceDistance(s, c.spineLift);
+        const pv = s.headGroup.pivot;
+        const a = c.headRotX; // the head group turns about the neck base
+        const turn = (p: Vec3): Vec3 => [p[0], pv[1] + (p[1] - pv[1]) * Math.cos(a) - (p[2] - pv[2]) * Math.sin(a), pv[2] + (p[1] - pv[1]) * Math.sin(a) + (p[2] - pv[2]) * Math.cos(a)];
+        const ballY = part(s.parts, 'eye-right').position[1];
+        for (const nm of ['iris', 'pupil']) {
+          for (const side of ['left', 'right']) {
+            const p = part(s.parts, `eye-${nm}-${side}`);
+            const moved: ScenePart = { ...p, position: [p.position[0], butterflyEyeLayerY(p.position[1], part(s.parts, `eye-${side}`).position[1], c.eyeScale), p.position[2]] as Vec3 };
+            let worst = Infinity;
+            for (const q of capSamples(s, moved, c.eyeScale)) worst = Math.min(worst, sd(turn(q.world)));
+            assert.ok(worst >= -0.004, `${h} tap u=${u} ${nm}-${side}: ${worst.toFixed(4)} H below the lifted face`);
+          }
+        }
+        if (h !== 'fresh') {
+          const lid = part(s.parts, 'lid-right');
+          const frontLid = turn([lid.position[0] + pv[0], lid.position[1] + pv[1], lid.position[2] + pv[2] + lid.params.radius! * lid.scale[2]]);
+          const g = sd(frontLid);
+          assert.ok(g > -0.01 && g < 0.04, `${h} tap u=${u}: the lid front is ${g.toFixed(4)} H from the lifted face`);
+        }
+        void ballY;
+        // the wing roots lie below the neck base: they stay inside the lifted body
+        for (const p of ribbons(s)) {
+          const mesh = wingMesh(s, p.name);
+          for (let j = 0; j <= BUTTERFLY_WING_ROWS; j += 8) assert.ok(sd(vert(mesh, j)) < 0.002, `${h} tap u=${u}: ${p.name} root vertex ${j} is in the body`);
+        }
+      }
     }
   }
 });
@@ -1153,12 +1250,19 @@ const capSamples = (s: ReturnType<typeof buildScene>, p: ScenePart, blink: numbe
   return out;
 };
 // Signed distance of a point to the head surface (negative inside), in framing heights: nearest vertex of a 120 x 48 copy of the spine surface and its normal.
-const faceDistance = (s: ReturnType<typeof buildScene>): ((p: Vec3) => number) => {
+const faceDistance = (s: ReturnType<typeof buildScene>, headLift = 0): ((p: Vec3) => number) => {
   const sp = spineOf(s);
   const k = sp.scale[0];
   const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 120, 48);
   const n = mesh.positions.length / 3;
-  const P: Vec3[] = Array.from({ length: n }, (_, i) => [mesh.positions[i * 3]! * k, mesh.positions[i * 3 + 1]! * k, mesh.positions[i * 3 + 2]! * k]);
+  let pos: ArrayLike<number> = mesh.positions;
+  if (headLift !== 0) { // the tap lifts the head side of the skin about the neck base, exactly as the renderer does
+    const lifted = new Float32Array(mesh.positions.length);
+    const pv = s.headGroup.pivot;
+    liftButterflySpine(mesh.positions, lifted, mesh, [pv[0] / k, pv[1] / k, pv[2] / k], sp.params.liftFrom!, sp.params.liftTo!, headLift);
+    pos = lifted;
+  }
+  const P: Vec3[] = Array.from({ length: n }, (_, i) => [pos[i * 3]! * k, pos[i * 3 + 1]! * k, pos[i * 3 + 2]! * k]);
   const N: Vec3[] = P.map((): Vec3 => [0, 0, 0]);
   for (let i = 0; i < mesh.indices.length; i += 3) {
     const [a, b, c] = [mesh.indices[i]!, mesh.indices[i + 1]!, mesh.indices[i + 2]!];
