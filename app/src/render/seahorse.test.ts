@@ -8,7 +8,7 @@ import {
   SEAHORSE_FULLNESS_RESPONSE, seahorseFullness, SEAHORSE_RENDER_ARC_DIVISIONS, seahorseFromSource, SEAHORSE_HEIGHT_PER_BODY, SEAHORSE_SPINE, SEAHORSE_NECK_BASE, SEAHORSE_SPINE_SEGMENTS, SEAHORSE_SNOUT_PITCH_RAD, MOTION_FRESH, MOTION_WILTED,
   advanceMotionTime, buildScene, clampMotion, crownShade, deformSeahorseSpine, headShade, motionRates, mouthInnerColor, seahorseFullnessWeight, seahorseIdle,
   spineMotionOf, wiltColor, WILT_EYE_SCALE_Y, WILT_LID_RADIUS_MULT, WILT_DROOP_DEG,
-  SEAHORSE_CORONET_BLADE, SEAHORSE_CORONET_CAP, SEAHORSE_TAIL_BANDS, SEAHORSE_SNOUT_FILLET, seahorseFilletRadius, seahorseSpine, SEAHORSE_CORONET_RIDGE_END, SEAHORSE_CORONET_RIDGE_RANGE, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
+  SEAHORSE_CORONET_BLADE, SEAHORSE_CORONET_CAP, SEAHORSE_CORONET_RIDGE_HEIGHT, SEAHORSE_CROWN_ROOT, SEAHORSE_BODY_MESH_RINGS, SEAHORSE_TAIL_BANDS, SEAHORSE_SNOUT_FILLET, seahorseFilletRadius, seahorseSpine, SEAHORSE_CORONET_RIDGE_END, SEAHORSE_CORONET_RIDGE_RANGE, SEAHORSE_FIN_INDEX, lightPartTone, SEAHORSE_LID_SHAPE, SEAHORSE_EYE, SEAHORSE_LID_CLOSE_FRESH, seahorseLidArc, WILT_LID_CLOSE,
 } from './scene3d.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
@@ -499,6 +499,7 @@ test('renderer wiring (source): rates on mount, setMotion, composed with the tap
   assert.ok(src.includes('reduced ? 0 : 2'), 'reduced motion caps the amplitude at 0');
   // Static tube tessellation: the renderer defaults stay 48 x 14 (profiled) / 24 x 14 (unprofiled); only the octopus sets per-part counts,
   // so every seahorse tube (the spine body and any other) carries no override and falls through to those defaults, fresh and wilted.
+  // Round 5: the one exception is the added crown-root fillet mesh, which carries its own finer counts (the body and all others are unchanged).
   assert.ok(src.includes('const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);') && src.includes('const radial = p.radialSegments ?? 14;'), 'renderer tube defaults are the original');
   assert.ok(src.includes('p.meridianRings === 1 &&'), 'ring remapping only for parts that opt in');
   for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
@@ -506,6 +507,10 @@ test('renderer wiring (source): rates on mount, setMotion, composed with the tap
       const tubes = SEA(h, o).parts.filter((p) => p.kind === 'tube');
       assert.ok(tubes.some((p) => p.name === 'body' && p.radiusProfile !== undefined), 'the profiled spine body is a tube');
       for (const p of tubes) {
+        if (p.name === 'crown-root') {
+          assert.deepEqual([p.params.tubularSegments, p.params.radialSegments, p.params.meridianRings], [SEAHORSE_CROWN_ROOT.rings, SEAHORSE_CROWN_ROOT.sides, undefined]);
+          continue;
+        }
         for (const k of ['tubularSegments', 'radialSegments', 'meridianRings']) assert.equal(p.params[k], undefined, `${h} ${p.name} ${k}: seahorse tubes use the renderer defaults`);
       }
     }
@@ -1179,4 +1184,196 @@ test('round 4 coronet: same framing as R3, crown proportions kept, tone derived 
     const Ws = crownWorld(s);
     assert.ok(Ws.every((q) => skinGap(s, q.p) - q.r < -0.003 * unitOf(s)), JSON.stringify(o));
   }
+});
+
+// ---- round 5: the crown root: a skin-coloured fillet carries the scalp up to the coronet (no dark ribbon on the head) ----
+// The fillet surface in world units: dense rings (centre, radius, in-plane up and side axes) as the renderer builds the tube.
+const rootRings = (s: ReturnType<typeof buildScene>, n = 240): { c: Vec3; r: number; up: Vec3 }[] => {
+  const L = part(s.parts, 'crown-root');
+  const piv = s.headGroup.pivot;
+  const P = (L.points as Vec3[]).map((p): Vec3 => [p[0] + piv[0], p[1] + piv[1], p[2] + piv[2]]);
+  const m = arcMap(P, 200);
+  return Array.from({ length: n + 1 }, (_, j) => {
+    const t = m.u2t(j / n);
+    const c = crEval(P, t);
+    const T = sub(crEval(P, Math.min(1, t + 1e-3)), crEval(P, Math.max(0, t - 1e-3)));
+    const tl = len(T);
+    const up: Vec3 = [0, -T[2] / tl, T[1] / tl]; // x cross T: the in-plane normal (the spine is planar in x = const)
+    return { c, r: profileAt(L.radiusProfile!, j / n), up };
+  });
+};
+const rootGap = (rr: { c: Vec3; r: number }[], w: readonly number[]): number => Math.min(...rr.map((q) => len(sub(w, q.c)) - q.r));
+
+test('round 5 crown root: one skin-coloured fillet in the head group, centre line parallel to the spine, low, ends buried; only this mesh is finer', () => {
+  for (const h of ['fresh', 'stale', 'emergency'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const L = part(s.parts, 'crown-root');
+    assert.equal(L.kind, 'tube');
+    assert.equal(L.group, 'head');
+    assert.equal(L.color, part(s.parts, 'body').color, 'skin colour: no colour step where it meets the scalp');
+    assert.deepEqual([L.params.tubularSegments, L.params.radialSegments], [SEAHORSE_CROWN_ROOT.rings, SEAHORSE_CROWN_ROOT.sides]);
+    assert.ok(L.params.crownTop! <= s.framing.height + 1e-9, 'below the coronet top (framing unchanged)');
+    const rr = rootRings(s);
+    // Centre line: on the spine's crest normal at offset share x local radius from the spine (rings stay in the head's sections).
+    for (const [j, q] of rr.entries()) {
+      if (j % 12) continue;
+      const g = skinGap(s, q.c) / u; // the centre is inside the head
+      assert.ok(g < -0.1, `${h} centre ${j} inside the head (${g.toFixed(3)})`);
+    }
+    // Heights above the skin along the crest: at most 0.08 (under the crowns), both ends buried.
+    const top = rr.map((q) => skinGap(s, [q.c[0] + q.up[0] * q.r, q.c[1] + q.up[1] * q.r, q.c[2] + q.up[2] * q.r]) / u);
+    const upSign = top[Math.floor(top.length / 2)]! > 0 ? 1 : -1;
+    const tops = rr.map((q) => skinGap(s, [q.c[0] + upSign * q.up[0] * q.r, q.c[1] + upSign * q.up[1] * q.r, q.c[2] + upSign * q.up[2] * q.r]) / u);
+    assert.ok(Math.max(...tops) < 0.085, `${h} low: ${Math.max(...tops).toFixed(3)}`);
+    assert.ok(tops[0]! < 0 && tops[tops.length - 1]! < 0, `${h} ends buried (${tops[0]!.toFixed(3)}, ${tops.at(-1)!.toFixed(3)})`);
+    assert.ok(tops.filter((t) => t > 0.02).length > 0.6 * tops.length, 'stands along most of the crest');
+  }
+});
+
+test('round 5 crown root: covers the low ridge (no dark band), the five crowns still stand out of it, no stray coronet specks', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const rr = rootRings(s);
+    const W = crownWorld(s, 360);
+    // Height of the coronet surface above the skin and above the fillet, along its crest line (its top point: centre + r along the crest normal).
+    const above = W.map((q) => skinGap(s, q.p) + q.r);
+    const peaks: number[] = [];
+    for (let i = 2; i < above.length - 2; i++) if (above[i]! > above[i - 1]! && above[i]! >= above[i + 1]! && above[i]! > 0.08 * u) peaks.push(i);
+    assert.equal(peaks.length, 5, `${h} five crowns`);
+    // The top of a coronet section: centre + r along the skin's outward normal there (numerical gradient of the skin gap).
+    const normalAt = (p: Vec3): Vec3 => {
+      const e = 0.003 * u;
+      const g: Vec3 = [0, 1, 2].map((a) => { const d: Vec3 = [0, 0, 0]; d[a] = e; return (skinGap(s, [p[0] + d[0], p[1] + d[1], p[2] + d[2]]) - skinGap(s, [p[0] - d[0], p[1] - d[1], p[2] - d[2]])) / (2 * e); }) as Vec3;
+      const gl = len(g) || 1;
+      return [g[0] / gl, g[1] / gl, g[2] / gl];
+    };
+    const normals = new Map<Vec3, Vec3>();
+    const nrmOf = (p: Vec3): Vec3 => { let n = normals.get(p); if (!n) { n = normalAt(p); normals.set(p, n); } return n; };
+    const topOf = (q: { p: Vec3; r: number }): Vec3 => { const n = nrmOf(q.p); return [q.p[0] + n[0] * q.r, q.p[1] + n[1] * q.r, q.p[2] + n[2] * q.r]; };
+    // Each crown stands out of the fillet by at least 55% of its height above the skin (5 rounded crowns kept).
+    for (const [k, i] of peaks.entries()) {
+      const tip = topOf(W[i]!);
+      const abovefillet = rootGap(rr, tip);
+      assert.ok(abovefillet > 0.55 * above[i]!, `${h} crown ${k} stands ${(abovefillet / u).toFixed(3)} out of the fillet (height ${(above[i]! / u).toFixed(3)})`);
+    }
+    // Between the crowns, where the coronet is only its low ridge, the ridge is inside the fillet everywhere (top and flanks): the dark band is
+    // gone and those gaps are skin. (Where two crowns stand close their bases join in a higher saddle, which is part of the crowns.)
+    const valleys: number[] = [];
+    let lowValleys = 0;
+    // A point on the coronet section at angle a from its top (sideways = x, flattened by the blade scale; up = the skin normal).
+    const sideways = (q: { p: Vec3; r: number }, a: number): Vec3 => { const n = nrmOf(q.p); return [q.p[0] + Math.sin(a) * q.r * SEAHORSE_CORONET_BLADE + n[0] * Math.cos(a) * q.r, q.p[1] + n[1] * Math.cos(a) * q.r, q.p[2] + n[2] * Math.cos(a) * q.r]; };
+    for (let k = 1; k < peaks.length; k++) {
+      const vi = peaks[k - 1]! + above.slice(peaks[k - 1]!, peaks[k]! + 1).indexOf(Math.min(...above.slice(peaks[k - 1]!, peaks[k]! + 1)));
+      valleys.push(above[vi]! / u);
+      if (above[vi]! > (SEAHORSE_CORONET_RIDGE_HEIGHT + 0.02) * u) continue; // a high saddle where two crowns meet is part of the crowns
+      lowValleys++;
+      for (const a of [-1.2, -0.6, 0, 0.6, 1.2]) {
+        const pt = sideways(W[vi]!, a);
+        assert.ok(rootGap(rr, pt) < 0 || skinGap(s, pt) < 0, `${h} ridge between crowns ${k - 1} and ${k} covered (angle ${a}): pokes ${(rootGap(rr, pt) / u).toFixed(4)}, skin ${(skinGap(s, pt) / u).toFixed(4)}, valley height ${(above[vi]! / u).toFixed(4)}`);
+      }
+    }
+    // No slivers: each crown breaks out of the fillet steeply. Along the crest, from where a crown first shows (0.003 out of the fillet) to where
+    // it stands 0.02 out takes less than 0.03 of the crest length; a long thin tail would show as a stray speck (the R5 first fillet left one
+    // at the forehead, 0.07 long).
+    const outAt = W.map((q) => Math.max(...[-1.4, -0.9, -0.5, -0.2, 0, 0.2, 0.5, 0.9, 1.4].map((a) => { const pt = sideways(q, a); return skinGap(s, pt) > 0 ? rootGap(rr, pt) : -1; })));
+    const tails: number[] = [];
+    for (let i = 1; i < W.length; i++) {
+      if (outAt[i]! >= 0.003 * u && outAt[i - 1]! < 0.003 * u) { // a crown starts showing (front side)
+        let j = i; while (j < W.length - 1 && outAt[j]! < 0.02 * u && outAt[j]! >= 0.003 * u) j++;
+        tails.push(W[j]!.f - W[i]!.f);
+      }
+      if (outAt[i - 1]! >= 0.003 * u && outAt[i]! < 0.003 * u) { // a crown stops showing (back side)
+        let j = i - 1; while (j > 0 && outAt[j]! < 0.02 * u && outAt[j]! >= 0.003 * u) j--;
+        tails.push(W[i - 1]!.f - W[j]!.f);
+      }
+    }
+    if (process.env.SPECK_DEBUG) console.log('TAILS', h, tails.map((t) => t.toFixed(3)).join(' '));
+    for (const t of tails) assert.ok(t < 0.03, `${h} thin coronet tail ${t.toFixed(3)} long`);
+    assert.ok(lowValleys >= 2, `${h} low ridge gaps between crowns: ${valleys.map((v) => v.toFixed(3)).join(', ')}`);
+    // No specks: the coronet is visible (outside skin and fillet) only around the crowns, in at most five runs (one per crown or joined pair).
+    const vis = W.map((q, i) => [-1.4, -0.8, -0.3, 0, 0.3, 0.8, 1.4].some((a) => { const pt = sideways(q, a); return skinGap(s, pt) > 0 && rootGap(rr, pt) > 0.003 * u; }) ? i : -1).filter((i) => i >= 0);
+    let runs = 0;
+    for (let j = 0; j < vis.length; j++) if (j === 0 || vis[j]! !== vis[j - 1]! + 1) runs++;
+    assert.ok(runs >= 5 - (peaks.length - 1 - lowValleys) && runs <= 5, `${h} visible coronet in ${runs} runs`);
+    // Every visible coronet sample is within a crown's half width of a crown apex (no stray speck along the ridge or at the ends).
+    for (const i of vis) assert.ok(peaks.some((pk) => Math.abs(W[pk]!.f - W[i]!.f) < 0.09), `${h} visible coronet at arc ${W[i]!.f.toFixed(3)} belongs to a crown`);
+  }
+});
+
+test('round 5 crown root: meets the drawn skin at a shallow angle along a smooth seam (it follows the 48-ring body chords, no sawtooth)', () => {
+  const s = SEA();
+  const u = unitOf(s);
+  const b = part(s.parts, 'body');
+  const k = b.scale[0];
+  const P = (b.points as Vec3[]).map((p): Vec3 => [p[0] * k, p[1] * k, p[2] * k]);
+  const m = arcMap(P, 200);
+  const rings48 = Array.from({ length: SEAHORSE_BODY_MESH_RINGS + 1 }, (_, i) => ({ c: crEval(P, m.u2t(i / SEAHORSE_BODY_MESH_RINGS)), r: profileAt(b.radiusProfile!, i / SEAHORSE_BODY_MESH_RINGS) * k }));
+  // The body mesh as the renderer draws it along its length: straight between its 48 rings.
+  const meshGap = (X: Vec3): number => {
+    let best = Infinity;
+    for (let i = 0; i < rings48.length - 1; i++) {
+      const A = rings48[i]!, B = rings48[i + 1]!;
+      if (Math.min(len(sub(X, A.c)), len(sub(X, B.c))) > 3 * (A.r + B.r)) continue;
+      for (let q = 0; q <= 16; q++) {
+        const w = q / 16;
+        const c: Vec3 = [A.c[0] + (B.c[0] - A.c[0]) * w, A.c[1] + (B.c[1] - A.c[1]) * w, A.c[2] + (B.c[2] - A.c[2]) * w];
+        best = Math.min(best, len(sub(X, c)) - (A.r + (B.r - A.r) * w));
+      }
+    }
+    return best;
+  };
+  const rr = rootRings(s, 160);
+  const seam: number[] = [];
+  const cross: number[] = [];
+  for (const q of rr) {
+    let up = q.up;
+    const at = (a: number, sg = 1): Vec3 => [q.c[0] + q.r * Math.sin(a), q.c[1] + sg * q.r * Math.cos(a) * up[1], q.c[2] + sg * q.r * Math.cos(a) * up[2]];
+    if (meshGap(at(0)) < meshGap(at(0, -1))) up = [0, -up[1], -up[2]];
+    if (meshGap(at(0)) <= 0) continue; // buried ends
+    let lo = 0, hi = Math.PI / 2;
+    for (let it = 0; it < 26; it++) { const a = (lo + hi) / 2; if (meshGap(at(a)) > 0) lo = a; else hi = a; }
+    seam.push(lo);
+    // Crossing angle: between the fillet's surface direction and the skin's at the seam (in the section): from the gap slope across the seam.
+    const d = 0.01;
+    const slope = (meshGap(at(lo - d)) - meshGap(at(lo + d))) / (2 * d * q.r);
+    cross.push(Math.asin(Math.min(1, Math.max(0, slope))));
+  }
+  assert.ok(seam.length > 100, 'the fillet stands along most of its length');
+  // Smooth seam, no sawtooth from the body chords or kinks: away from the two buried ends, the seam's second difference between neighbouring
+  // samples (about 0.03 apart) stays below 1.5 degrees, and its first difference below 4 degrees.
+  let zig = 0, step = 0;
+  for (let i = 6; i < seam.length - 6; i++) {
+    zig = Math.max(zig, Math.abs(seam[i + 1]! - 2 * seam[i]! + seam[i - 1]!));
+    step = Math.max(step, Math.abs(seam[i]! - seam[i - 1]!));
+  }
+  if (process.env.SEAM_DEBUG) console.log('SEAM', seam.map((x) => ((x * 180) / Math.PI).toFixed(1)).join(' '));
+  assert.ok((zig * 180) / Math.PI < 1.5, `seam zigzag ${((zig * 180) / Math.PI).toFixed(2)} deg`);
+  assert.ok((step * 180) / Math.PI < 4, `seam step ${((step * 180) / Math.PI).toFixed(2)} deg`);
+  // Shallow: the median crossing angle is below 40 degrees (R4's coronet met the scalp nearly square).
+  const sorted = [...cross].sort((a, b2) => a - b2);
+  const med = (sorted[Math.floor(sorted.length / 2)]! * 180) / Math.PI;
+  assert.ok(med < 40 && med > 5, `median crossing angle ${med.toFixed(1)} deg`);
+  void u;
+});
+
+test('round 5 crown root: in the rigid head region (tap lift and breathing carry it with the skull), clear of eyes, lids, brows and head spots', () => {
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const s = SEA(h);
+    const u = unitOf(s);
+    const m = spineMotionOf(part(s.parts, 'body'), s.headGroup.pivot)!;
+    const rr = rootRings(s, 120);
+    for (const q of rr) for (let a = 0; a < 48; a++) {
+      const ang = (2 * Math.PI * a) / 48;
+      const p: Vec3 = [q.c[0] + q.r * Math.sin(ang), q.c[1] + q.r * Math.cos(ang) * q.up[1], q.c[2] + q.r * Math.cos(ang) * q.up[2]];
+      if (skinGap(s, p) > 0) assert.ok(p[1] > m.rampY1, `${h} visible fillet at y ${p[1].toFixed(3)} is in the rigid region (> ${m.rampY1})`);
+    }
+    const piv = s.headGroup.pivot;
+    for (const p of s.parts.filter((x) => x.group === 'head' && /^(eye-|upper-lid-|lid-|brow-|spot-head-)/.test(x.name))) {
+      const pts: Vec3[] = p.points ? (p.points as Vec3[]).map((q) => [q[0] + piv[0], q[1] + piv[1], q[2] + piv[2]]) : [world(s, p)];
+      for (const w of pts) assert.ok(rootGap(rr, w) > 0.03 * u, `${h} ${p.name} clear of the fillet`);
+    }
+  }
+  for (const f of ['Mammalia', 'Aves', 'Octopodidae', 'Insecta', 'Zzz']) assert.ok(!buildScene({ ...base(), headFamily: f }, 'fresh').parts.some((p) => p.name === 'crown-root'), f);
 });

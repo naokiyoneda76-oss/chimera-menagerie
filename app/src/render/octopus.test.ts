@@ -370,7 +370,8 @@ test('octopus tessellation: per-tube counts within the per-creature budget; ever
   for (let i = 1; i < ts.length; i++) assert.ok(ts[i]! > ts[i - 1]!);
   assert.ok(1 - ts.at(-2)! < 1 / 104 / 3, 'the last ring before the pole is much closer than a uniform ring');
   for (const f of ['Syngnathidae', 'Mammalia', 'Aves', 'Ursidae']) {
-    for (const p of buildScene({ ...octo(), headFamily: f }, 'fresh').parts) assert.ok(p.params.tubularSegments === undefined && p.params.radialSegments === undefined && p.params.meridianRings === undefined, `${f} ${p.name}`);
+    // (Seahorse round 5: only its added crown-root fillet mesh sets its own counts; seahorse.test.ts pins them. Every other part keeps the defaults.)
+    for (const p of buildScene({ ...octo(), headFamily: f }, 'fresh').parts.filter((q) => !(f === 'Syngnathidae' && q.name === 'crown-root'))) assert.ok(p.params.tubularSegments === undefined && p.params.radialSegments === undefined && p.params.meridianRings === undefined, `${f} ${p.name}`);
   }
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('const tubular = p.tubularSegments ?? (profile !== undefined ? 48 : 24);') && src.includes('const radial = p.radialSegments ?? 14;'), 'renderer defaults kept');

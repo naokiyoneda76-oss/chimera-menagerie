@@ -201,7 +201,8 @@ test('schema: radiusProfile is the only extra ScenePart field, the renderer inte
   const withProfile = withFamily('Syngnathidae').parts.filter((p) => p.radiusProfile !== undefined).map((p) => p.name).sort();
   // round 2: the Fresh upper lids are tapered rolls; round 3: the tapered crown ridge, the snout fillet and the two tail lines.
   // round 4: the coronet is one swept surface (crown) instead of the R3 ridge tube.
-  assert.deepEqual(withProfile, ['body', 'crown', 'snout-fillet', 'snout-inner', 'tail-line-left', 'tail-line-right', 'upper-lid-left', 'upper-lid-right']);
+  // round 5: plus the crown-root fillet.
+  assert.deepEqual(withProfile, ['body', 'crown', 'crown-root', 'snout-fillet', 'snout-inner', 'tail-line-left', 'tail-line-right', 'upper-lid-left', 'upper-lid-right']);
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
   assert.ok(src.includes('radiusProfile') && src.includes('radiusAt('), 'renderer reads radiusProfile');
   for (const gone of ['snout-tip', 'neck-band', 'neck-ring', 'neck', 'tail', 'muzzle', 'cheek']) assert.ok(!withFamily('Syngnathidae').parts.some((p) => p.name === gone), gone);

@@ -425,6 +425,23 @@ function buildSeahorse(
   const rad = cum.map((_, j) => sp.radiusAt((j / DIV) * SPINE_N));
   const maxR = Math.max(...rad);
   const bodyMaxR = Math.max(...Array.from({ length: 21 }, (_, i) => sp.radiusAt(7 + i * 0.25)));
+  // The renderer's body mesh along its length (round 5): rings at arc fractions m / 48 of the curve through the knots (its 200-division arc map,
+  // the same as cum), radius from the profile at m / 48, straight between rings. meshSag(i) is how far that mesh lies inside the true skin at the
+  // crest (the spine's N side) at spine index i: the chord dip between two rings on the outer side of the head bend.
+  const bodyRings = SEAHORSE_BODY_MESH_RINGS;
+  const arcOfParam = (i: number): number => { const x = (Math.max(0, Math.min(SPINE_N, i)) / SPINE_N) * DIV; const j = Math.min(DIV - 1, Math.floor(x)); return (cum[j]! + (cum[j + 1]! - cum[j]!) * (x - j)) / total; };
+  const paramOfArc = (f: number): number => { const g = f * total; let j = 0; while (j < DIV - 1 && cum[j + 1]! <= g) j++; return ((j + Math.min(1, (g - cum[j]!) / (cum[j + 1]! - cum[j]! || 1))) / DIV) * SPINE_N; };
+  const profileRadius = (f: number): number => { const x = f * total; let j = 0; while (j < DIV - 1 && cum[j + 1]! < x) j++; const w = Math.max(0, Math.min(1, (x - cum[j]!) / (cum[j + 1]! - cum[j]! || 1))); return rad[j]! + (rad[j + 1]! - rad[j]!) * w; };
+  const ringCrest = (m: number): Vec3 => { const i = paramOfArc(m / bodyRings); return vadd(sp.pointAt(i), sp.frameAt(i).N, profileRadius(m / bodyRings)); };
+  const meshSag = (i: number): number => {
+    const f = arcOfParam(i) * bodyRings;
+    const m = Math.min(bodyRings - 1, Math.floor(f));
+    const w = f - m;
+    const a = ringCrest(m), b = ringCrest(m + 1);
+    const chord: Vec3 = [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w];
+    const f0 = sp.frameAt(i);
+    return vdot(vsub(vadd(f0.P, f0.N, sp.radiusAt(i)), chord), f0.N);
+  };
   add({
     kind: 'tube', name: 'body', position: v3(0, 0, 0), scale: v3(k, k, k), rotation: v3(0, 0, 0), color: surf,
     params: {
@@ -614,6 +631,110 @@ function buildSeahorse(
         kind: 'sphere', name: `crown-tip-${i}`, position: v3(...hp(c)), scale: v3(flat, 1, 1), rotation: v3(...eulerFromQuat(q)), color: crownTone,
         params: { radius: r4(SEAHORSE_CORONET_CAP * r) }, ...head3,
       });
+    });
+
+    // Crown root (round 5): the dark coronet surface met the scalp at a steep edge along its whole length and read as a ribbon laid on the
+    // head. A skin-coloured fillet now carries the scalp up to the coronet in a narrow strip along the crest: in each section of the head
+    // (the ring of the swept body around the spine) it is a circle whose centre lies on the spine's crest normal, chosen so it stands
+    // `height` above the skin at the crest and crosses the skin a half angle `phi` either side of it, at a shallow angle (about 16 degrees).
+    // Height: just enough to cover the low ridge between the crowns (the ridge no longer shows as a dark band), and under each crown a root
+    // swelling of 30% of the crown height, so every crown grows out of the scalp. Tips, gaps and the head outline are unchanged; the ends
+    // sink into the skull. Only this added mesh is finer (its own ring and side counts); the body and every other mesh keep theirs.
+    const C = SEAHORSE_CROWN_ROOT;
+    // The circle's centre sits a fixed share of the local head radius out along the crest normal, so the fillet's centre line runs parallel to the
+    // spine (its rings stay in the head's own sections); only the radius changes the height. (Correction after the first previews: a centre
+    // offset that followed the height made the centre line wobble under the crowns, tilted the rings and broke the seam into a sawtooth.)
+    const lens = (R: number, h: number): { e: number; Rl: number } => {
+      const e = C.offset * R;
+      return { e, Rl: R - e + h };
+    };
+    // Height above the skin at the crest that just contains a coronet section at index i (the ridge only, or the full section), plus a margin.
+    const cover = (i: number, full: boolean): number => {
+      const R = sp.radiusAt(i);
+      const ef = Math.max(0, endFade(i));
+      const sec = profileAt(i, kFit);
+      const rh = full ? sec.h : H0 * ef - (1 - ef) * 0.04 * s;
+      const rr = full ? sec.r : R0 * (SEAHORSE_CORONET_RIDGE_END + (1 - SEAHORSE_CORONET_RIDGE_END) * ef);
+      const cy = R + rh - rr; // ridge section centre along the crest normal, from the spine centre
+      const inside = (h: number): boolean => {
+        const L = lens(R, h);
+        for (let k = 0; k <= 24; k++) {
+          const psi = (Math.PI * k) / 24;
+          const u = flat * rr * Math.sin(psi), v = cy + rr * Math.cos(psi);
+          if (Math.hypot(u, v - L.e) > L.Rl - C.margin * s) return false;
+        }
+        return true;
+      };
+      if (rh + rr <= 0 || inside(0)) return 0;
+      let lo = 0, hi = 0.5 * s;
+      for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (inside(m)) hi = m; else lo = m; }
+      return hi;
+    };
+    const rootH = (i: number): number => {
+      const ef = Math.max(0, endFade(i));
+      const crown = profileAt(i, kFit).h;
+      const a = cover(i, false), b = C.rootShare * Math.max(0, crown);
+      // Smooth max: ridge cover between crowns, root swelling under them; it sinks into the skull at both ends.
+      let target = ((a ** 6 + b ** 6) ** (1 / 6)) * ef - (1 - ef) * 0.03 * s;
+      // Where the coronet would poke only a little above the fillet (the flanks of a crown, the tapering ends) it would show as a stray dark
+      // speck: there the fillet covers the whole section instead. (Corrections after the third and fourth previews: also at the ends.)
+      const all = cover(i, true);
+      const poke = all - target;
+      const w = poke <= C.speck * s * 0.5 ? 1 : poke >= C.speck * s ? 0 : 1 - (poke - C.speck * s * 0.5) / (C.speck * s * 0.5);
+      if (all > 0) target += (all - target) * Math.max(0, w);
+      return target;
+    };
+    const Nl = Math.round((e0 - e1) / 0.02);
+    // Heights along the crest, then a short Gaussian smoothing (sigma 0.06 index): the speck cover switches on over a short run and would
+    // otherwise leave narrow bumps that show as flicking kinks in the seam. (Correction after the seam measurement.)
+    // Beyond the outermost crowns (forehead and back of the head) the coronet is only its tapering ridge: there the fillet covers the whole
+    // section (blended in over 0.3 index). (Correction after the fourth preview: a thin tail of the front crown showed as a dot on the forehead.)
+    const idxF = Math.max(...peaks.map((k) => k.index)) + W, idxB = Math.min(...peaks.map((k) => k.index)) - W;
+    const endCover = (i: number): { w: number; all: number } => {
+      const outside = Math.max(i - idxF, idxB - i);
+      const w = Math.max(0, Math.min(1, (outside + 0.3) / 0.3));
+      const c0 = w > 0 ? cover(i, true) : 0;
+      return { w: c0 > 0 ? w : 0, all: c0 + C.margin * s };
+    };
+    const raw = Array.from({ length: Nl + 1 }, (_, j) => {
+      const i = e0 - ((e0 - e1) * j) / Nl;
+      const h = rootH(i);
+      const ec = endCover(i);
+      return h + Math.max(0, ec.all - h) * ec.w;
+    });
+    const sig = C.smooth / ((e0 - e1) / Nl);
+    const hs = raw.map((_, j) => {
+      let acc = 0, ws = 0;
+      for (let d = -Math.ceil(3 * sig); d <= Math.ceil(3 * sig); d++) {
+        const q = Math.min(Nl, Math.max(0, j + d));
+        const w = Math.exp(-0.5 * (d / sig) ** 2);
+        acc += w * raw[q]!; ws += w;
+      }
+      return acc / ws;
+    });
+    const lp: Vec3[] = [];
+    const lr: number[] = [];
+    let lensTop = -Infinity;
+    for (let j = 0; j <= Nl; j++) {
+      const i = e0 - ((e0 - e1) * j) / Nl;
+      const L = lens(sp.radiusAt(i), hs[j]!);
+      const c = vadd(sp.pointAt(i), sp.frameAt(i).N, L.e);
+      // Follow the body mesh's chord dips (not the true skin), so the fillet edge crosses the drawn skin along a smooth line, not a sawtooth.
+      const Rl = L.Rl - Math.max(0, meshSag(i));
+      lp.push(c);
+      lr.push(Rl);
+      lensTop = Math.max(lensTop, c[1] + Rl);
+    }
+    const lc = [0];
+    for (let j = 1; j <= Nl; j++) lc.push(lc[j - 1]! + Math.hypot(...vsub(lp[j]!, lp[j - 1]!)));
+    add({
+      kind: 'tube', name: 'crown-root', position: v3(0, 0, 0), scale: v3(1, 1, 1), rotation: v3(0, 0, 0), color: surf,
+      params: {
+        radius: r4(Math.max(...lr)), tubularSegments: C.rings, radialSegments: C.sides, coronet: 1,
+        crownTop: Math.round(Math.min(lensTop, oldTop) * 1e6) / 1e6, // an upper bound of its top, below the coronet top (the framing is unchanged)
+      },
+      points: lp.map((q) => { const h = hp(q); return [Math.round(h[0] * 1e6) / 1e6 + 0, Math.round(h[1] * 1e6) / 1e6 + 0, Math.round(h[2] * 1e6) / 1e6 + 0] as Vec3; }),
+      radiusProfile: lr.map((r, j) => ({ t: j === Nl ? 1 : Math.round((lc[j]! / lc[Nl]!) * 1e6) / 1e6, radius: Math.round(r * 1e6) / 1e6 })), ...head3,
     });
   }
 
@@ -867,6 +988,11 @@ export const SEAHORSE_CORONET_PEAK_WIDTH = 0.3;
 export const SEAHORSE_CORONET_BURY = 0.03;
 export const SEAHORSE_CORONET_TONE = 0.75;
 export const SEAHORSE_CORONET_CAP = 0.98; // apex cap radius / the surface radius there
+export const SEAHORSE_BODY_MESH_RINGS = 48; // the renderer's ring count for a profiled tube (three-renderer.ts default), used to follow its chords
+// Round 5 crown root fillet: centre offset along the crest normal as a share of the local head radius (0.6: it meets the skin about 21 to 29
+// degrees either side of the crest at a 26 to 32 degree angle), share of a crown's height its root swelling reaches, cover margin over the
+// ridge (source units), and the fillet mesh's own ring and side counts.
+export const SEAHORSE_CROWN_ROOT = { offset: 0.6, rootShare: 0.3, margin: 0.006, speck: 0.05, smooth: 0.06, rings: 200, sides: 72 } as const; // speck: a coronet that would stand out less than this is covered; smooth: sigma (index)
 // Dorsal fin on the back of the trunk: spine index, radius and ellipsoid shape (thin across, long along the spine, low out of the back).
 // (Correction after the first preview: at index 9.8, round and pale, it read as a pebble on the lower belly. It is now higher on the trunk,
 // long and low along the spine, and only a little lighter than the skin.)
