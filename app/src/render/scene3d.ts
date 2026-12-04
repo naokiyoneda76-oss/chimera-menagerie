@@ -1934,6 +1934,10 @@ export const BUTTERFLY_EYE = {
   lidPitchRad: (-30 * Math.PI) / 180, lidYawRad: (22 * Math.PI) / 180, lidWidth: 0.75, // blink lid: start turn from the eye normal (up and outward; refined per eye), width factor
   wiltLidRot: true,
   socket: 1.12, // Wilted eye socket lens: width and height factor of the ball
+  freshSocket: false, // (R9: the Fresh eye root is closed by the skin lip; the socket lens stays Wilted only)
+  // R9 skin lip around each eye: a torus in the eye frame lying on the outline of the white (ring size / ball semi axes, tube radius H, centre plane H in
+  // front of the ball centre along the eye normal)
+  rimRing: 1.04, rimTube: 0.012, rimZ: -0.005,
 } as const;
 // One compact mouth: a single dark curve on the face under the eyes (head frame, units of H). Fresh: a gentle smile (corners up); wilted: nearly flat
 // with the corners slightly down.
@@ -2696,7 +2700,35 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     for (const l of specs) {
       add({ kind: 'sphere', name: l.name, position: l.pos, scale: l.scale, rotation: l.rv, color: l.color, params: { radius: r4((l.size[0]! / 2) * Hb) }, blink: layerKeys(l), ...head3 });
     }
-    if (o.wilted) {
+    {
+      // R9 skin lip: the face closes over the outline of the eye (a torus in the head skin colour on the edge of the white, in the eye frame)
+      const ball = specs[0]!;
+      const nz = eulerXYZ([0, 0, 1], rot);
+      const Rx = E.rimRing * ball.ax[0], Ry = E.rimRing * ball.ax[1];
+      const c = bv3(ball.pos[0] + nz[0] * E.rimZ * Hb, ball.pos[1] + nz[1] * E.rimZ * Hb, ball.pos[2] + nz[2] * E.rimZ * Hb);
+      // it closes with the eye: it sinks along the eye normal with the layers (same hold and sink timing) until all of it is under the skin
+      const rt = E.rimTube * Hb;
+      const rimPoints = (q: Vec3): Vec3[] => {
+        const out: Vec3[] = [];
+        for (let i = 0; i < 24; i++) {
+          for (let j = 0; j < 6; j++) {
+            const u = (2 * Math.PI * i) / 24, v = (2 * Math.PI * j) / 6;
+            const w = eulerXYZ([(Rx + rt * Math.cos(v)) * Math.cos(u), (Rx + rt * Math.cos(v)) * Math.sin(u) * (Ry / Rx), rt * Math.sin(v)], rot);
+            out.push([q[0] + w[0], q[1] + w[1], q[2] + w[2]]);
+          }
+        }
+        return out;
+      };
+      const at2 = (d: number): Vec3 => [c[0] - nz[0] * d, c[1] - nz[1] * d, c[2] - nz[2] * d];
+      let sink = restOnly ? 0 : Math.max(0, 1.25 * Math.max(...rimPoints(c).map((q) => faceGap(q))) + 0.004 * Hb);
+      while (!restOnly && sink < 0.3 * Hb && rimPoints(at2(sink)).some((q) => faceGap(q) > -0.002 * Hb)) sink += 0.005 * Hb;
+      const sc = bv3(1, Ry / Rx, 1);
+      add({
+        kind: 'torus', name: `eyerim-${nm}`, position: c, scale: sc, rotation: rot, color: prim, params: { radius: r4(Rx), tube: r4(rt) },
+        blink: layerKeys({ pos: c, closed: bv3(...at2(sink)), scale: sc }), ...head3,
+      });
+    }
+    if (o.wilted || E.freshSocket) {
       // Wilted eye root (R7): the half shut ball stands off the face on its inner side; a head-colour socket lens behind it, aligned with the eye, holds every
       // point of the ball rim, so no skin or background gap shows between the eye and the head. It lies behind the ball's front, and sinks with the eye.
       const ballSpec = specs[0]!;
@@ -2735,6 +2767,8 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
           params: { radius: r4(ballSpec.ax[0]) }, blink: layerKeys({ pos: socket.pos, closed, scale: sc }), ...head3,
         });
       }
+    }
+    if (o.wilted) {
       const eyeR = (E.ball[0] / 2) * Hb;
       // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
       const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;

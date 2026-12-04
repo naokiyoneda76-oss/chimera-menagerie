@@ -1270,6 +1270,30 @@ const insidePart = (s: ReturnType<typeof buildScene>, q: ScenePart, w: Vec3, k =
   return (v[0] / (R * q.scale[0])) ** 2 + (v[1] / (R * q.scale[1])) ** 2 + (v[2] / (R * q.scale[2])) ** 2 < k;
 };
 const EYE_LAYERS = ['eye', 'eye-iris', 'eye-pupil', 'eye-highlight'];
+// R9 skin lip (torus, three.js TorusGeometry: ring in the local xy plane, axis z; scaled, XYZ Euler): is the world point w inside its tube?
+const insideRim = (s: ReturnType<typeof buildScene>, q: ScenePart, w: Vec3): boolean => {
+  const pv = s.headGroup.pivot;
+  const rel: Vec3 = [w[0] - q.position[0] - pv[0], w[1] - q.position[1] - pv[1], w[2] - q.position[2] - pv[2]];
+  const r = q.rotation;
+  let v: Vec3 = [rel[0], rel[1] * Math.cos(-r[0]) - rel[2] * Math.sin(-r[0]), rel[1] * Math.sin(-r[0]) + rel[2] * Math.cos(-r[0])];
+  v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
+  v = [v[0] * Math.cos(-r[2]) - v[1] * Math.sin(-r[2]), v[0] * Math.sin(-r[2]) + v[1] * Math.cos(-r[2]), v[2]];
+  const l: Vec3 = [v[0] / q.scale[0], v[1] / q.scale[1], v[2] / q.scale[2]];
+  return Math.hypot(Math.hypot(l[0], l[1]) - q.params.radius!, l[2]) < q.params.tube!;
+};
+// points of the R9 lip surface (world): 24 places round the ring x 8 round the tube
+const rimSurface = (s: ReturnType<typeof buildScene>, q: ScenePart): { ring: number; world: Vec3 }[] => {
+  const pv = s.headGroup.pivot;
+  const out: { ring: number; world: Vec3 }[] = [];
+  for (let i = 0; i < 24; i++) {
+    for (let j = 0; j < 8; j++) {
+      const u = (2 * Math.PI * i) / 24, v = (2 * Math.PI * j) / 8, R = q.params.radius!, rt = q.params.tube!;
+      const w = eulerXYZ([(R + rt * Math.cos(v)) * Math.cos(u) * q.scale[0], (R + rt * Math.cos(v)) * Math.sin(u) * q.scale[1], rt * Math.sin(v) * q.scale[2]], q.rotation);
+      out.push({ ring: i, world: [w[0] + q.position[0] + pv[0], w[1] + q.position[1] + pv[1], w[2] + q.position[2] + pv[2]] });
+    }
+  }
+  return out;
+};
 const lidOf = (s: ReturnType<typeof buildScene>, side: string): ScenePart => s.parts.find((p) => p.name === `lid-${side}` || p.name === `blinklid-${side}`)!;
 // The tap reaction at `ms` after the tap: composed pose, blink amount, the head turn about the neck base and the face of the lifted skin.
 const tapAt = (s: ReturnType<typeof buildScene>, h: HealthState, ms: number) => {
@@ -1292,7 +1316,7 @@ test('R7 blink keys: the blink amount follows the shared eye scale (0.1 is BLINK
       const s = buildScene(m, h);
       const keyed = s.parts.filter((p) => p.blink !== undefined).map((p) => p.name).sort();
       const lid = h === 'fresh' ? 'blinklid' : 'lid';
-      assert.deepEqual(keyed, ['left', 'right'].flatMap((sd) => [...EYE_LAYERS.map((l) => `${l}-${sd}`), `${lid}-${sd}`, ...(h === 'fresh' ? [] : [`eyesocket-${sd}`])]).sort(), `${h}: only the eye layers, the lids and the Wilted sockets have blink keys`);
+      assert.deepEqual(keyed, ['left', 'right'].flatMap((sd) => [...EYE_LAYERS.map((l) => `${l}-${sd}`), `${lid}-${sd}`, `eyerim-${sd}`, ...(h === 'fresh' ? [] : [`eyesocket-${sd}`])]).sort(), `${h}: only the eye layers, the lids, the R9 skin lips and the Wilted sockets have blink keys`);
       assert.equal(s.parts.some((p) => p.name.startsWith(h === 'fresh' ? 'lid-' : 'blinklid-')), false, `${h}: one lid per eye`);
       for (const p of s.parts.filter((q) => q.blink !== undefined)) {
         const ks = p.blink!.keys;
@@ -1350,16 +1374,17 @@ test('R7 tap at 0 / 150 / 225 / 300 ms (Fresh and Wilted, every posture, both ey
           v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
           const ax = pu.params.radius! * pu.scale[0], ay = pu.params.radius! * pu.scale[1], hr = hl.params.radius! * hl.scale[1];
           assert.ok((v[0] / (ax - hr)) ** 2 + (v[1] / (ay - hr)) ** 2 <= 1, `${h} ${ms} ms: the highlight leaves the ${side} pupil`);
-          // the eye root: the rim of the white ball stays in the face or under the lid (no exposed skin or background gap between the eye and the head); Wilted at every time, and the
-          // closed eye in both states (the Fresh open eye is the R5 eye, whose upper rim stands up to about 0.006 H off the face, kept as it was)
+          // the eye root: the rim of the white ball stays in the face, under the lid, in the Wilted socket or under the R9 skin lip (no exposed skin or background
+          // gap between the eye and the head), in both states at every time (R7 left the Fresh open eye out: its upper rim stood about 0.006 H off the face)
           const ball = layers[0]!;
-          for (let ph = 0; ph < 360 && (h !== 'fresh' || ms === 225); ph += 15) {
+          const lip = posed(part(s.parts, `eyerim-${side}`), t);
+          for (let ph = 0; ph < 360; ph += 15) {
             const f = (ph * Math.PI) / 180, R = ball.params.radius!;
             const w = eulerXYZ([R * ball.scale[0] * Math.cos(f), R * ball.scale[1] * Math.sin(f), 0], ball.rotation);
             const root: Vec3 = [w[0] + ball.position[0] + s.headGroup.pivot[0], w[1] + ball.position[1] + s.headGroup.pivot[1], w[2] + ball.position[2] + s.headGroup.pivot[2]];
             const g = sd(turn(root));
             const socket = s.parts.find((q) => q.name === `eyesocket-${side}`);
-            assert.ok(g <= 0.001 || insidePart(s, lid, root) || (socket !== undefined && insidePart(s, posed(socket, t), root)), `${h} ${ms} ms: the ${side} eye root stands ${g.toFixed(4)} H off the face at ${ph} deg, not under the lid or in the socket`);
+            assert.ok(g <= 0.001 || insidePart(s, lid, root) || (socket !== undefined && insidePart(s, posed(socket, t), root)) || insideRim(s, lip, root), `${h} ${ms} ms: the ${side} eye root stands ${g.toFixed(4)} H off the face at ${ph} deg, not under the lid, the socket or the lip`);
           }
         }
         for (const p of ribbons(s)) {
@@ -1386,6 +1411,56 @@ test('R7 Wilted: the lid covers the upper part of the half open iris and pupil (
           if (insidePart(s, lid, q.world)) covered++;
         }
         assert.ok(above > 0 && covered / above >= 0.7, `${m.posture} ${side} ${nm}: ${covered}/${above} covered`);
+      }
+    }
+  }
+});
+
+// ---- R9: the face closes over the outline of the eye: a skin lip (head skin colour) on the edge of the white, grown out of the head surface ----
+test('R9 skin lip: one per eye in the head skin colour, in the eye frame, never over the iris or the pupil, highlight in the pupil (rest and tap 150 - 300 ms every 25 ms), joined to the head all round, no higher than the eye', () => {
+  for (const m of variants()) {
+    for (const h of ['fresh', 'emergency'] as HealthState[]) {
+      const s = buildScene(m, h);
+      const sdRest = faceDistance(s);
+      for (const side of ['left', 'right']) {
+        const lip = part(s.parts, `eyerim-${side}`);
+        const ball = part(s.parts, `eye-${side}`);
+        assert.equal(lip.kind, 'torus');
+        assert.equal(lip.color, h === 'fresh' ? m.palettes.head.primary : wiltColor(m.palettes.head.primary), `${h} ${side}: the lip is head skin`);
+        assert.deepEqual(lip.rotation, ball.rotation, 'the lip lies in the eye frame');
+        near(lip.params.radius!, BUTTERFLY_EYE.rimRing * ball.params.radius! * ball.scale[0], 2e-4, 'ring on the outline of the white');
+        // it is joined to the head or rests on the white at every place round the ring (no floating arc), and stands at most 0.04 H off the face
+        const pts = rimSurface(s, lip);
+        for (let i = 0; i < 24; i++) {
+          const ring = pts.filter((q) => q.ring === i);
+          assert.ok(ring.some((q) => sdRest(q.world) <= 0.001 || insidePart(s, ball, q.world, 1.02)), `${h} ${side}: lip arc ${i} floats`);
+        }
+        const top = Math.max(...pts.map((q) => sdRest(q.world)));
+        // (it lies on the edge of the white: at most one tube diameter above the white's own highest point off the face)
+        const ballTop = Math.max(...capSamples(s, ball, 1).map((q) => sdRest(q.world)));
+        assert.ok(top <= ballTop + 0.012, `${h} ${side}: the lip stands ${top.toFixed(4)} H off the face, the white ${ballTop.toFixed(4)} H`);
+        // it covers part of the white that stands out of the face (the side wall and the margin), not none of it
+        let out = 0, covered = 0;
+        for (const q of capSamples(s, ball, 1)) { if (q.local[2] > 0.5 * ball.params.radius! * ball.scale[2] || sdRest(q.world) <= 0.001) continue; out++; if (insideRim(s, lip, q.world)) covered++; }
+        assert.ok(out === 0 || covered / out >= 0.25, `${h} ${side}: the lip covers ${covered}/${out} of the white wall out of the face`);
+      }
+      for (const ms of [0, 150, 175, 200, 225, 250, 275, 300]) {
+        const { t, turn, sd } = tapAt(s, h, ms);
+        for (const side of ['left', 'right']) {
+          const lip = posed(part(s.parts, `eyerim-${side}`), t);
+          for (const nm of ['iris', 'pupil']) {
+            for (const q of capSamples(s, posed(part(s.parts, `eye-${nm}-${side}`), t), 1)) assert.ok(!insideRim(s, lip, q.world), `${h} ${ms} ms: the ${side} lip covers the ${nm}`);
+          }
+          // the highlight stays inside the pupil outline at every one of these frames (front view of the pupil)
+          const pu = posed(part(s.parts, `eye-pupil-${side}`), t), hl = posed(part(s.parts, `eye-highlight-${side}`), t);
+          const rel = sub(hl.position, pu.position), r = pu.rotation;
+          let v: Vec3 = [rel[0], rel[1] * Math.cos(-r[0]) - rel[2] * Math.sin(-r[0]), rel[1] * Math.sin(-r[0]) + rel[2] * Math.cos(-r[0])];
+          v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
+          const hr = hl.params.radius! * hl.scale[1];
+          assert.ok((v[0] / (pu.params.radius! * pu.scale[0] - hr)) ** 2 + (v[1] / (pu.params.radius! * pu.scale[1] - hr)) ** 2 <= 1, `${h} ${ms} ms: the ${side} highlight leaves the pupil`);
+          // the closed eye: the lip has gone under the skin with the eye (no empty ring on the face)
+          if (ms === 225) for (const q of rimSurface(s, lip)) assert.ok(sd(turn(q.world)) <= 0.002, `${h} 225 ms: the ${side} lip stays on the face (${sd(turn(q.world)).toFixed(4)})`);
+        }
       }
     }
   }
