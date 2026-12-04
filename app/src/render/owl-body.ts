@@ -312,8 +312,11 @@ export function owlSpineFacts(sh: OwlShape, theta: number): { pivot: V3; top: nu
 export const OWL_FACE = {
   eyeX: 0.43, eyeY: 1.95, // eye centres (x mirrored)
   discX: 0.43, discY: 1.9, discRx: 0.48, discRy: 0.45, // disc centres and semi axes (feather round 2: 12% larger than 0.43 x 0.40; the eyes and the beak do not move)
-  lobes: 10, scallop: 0.04, // shallow feather ripples on the LOWER half of the outline only (5 lobes there); the upper half is a smooth arc
-  dish: 0.03, rim: 0.012, rimWidth: 0.16, // depth of the dish, height and width (in rho) of its soft rim
+  lobes: 8, scallop: 0.05, // shallow feather ripples on the LOWER half of the outline only (R8: 3 tips there, at -45, -90 and -135 deg, about 6.7 head vertices per tip so they do not alias; R2: 10 lobes, 4 tips); the upper half is a smooth arc
+  // R8: ONE disc. The two lobes are joined by a smooth union of width `blend` (in rho), so the disc has no crease on the centre line, is fully cream through the beak root
+  // and its outline has a shallow waist at the top centre and at the chin. The R2 raised rim (a symmetric ring) is replaced by a lip: the dish rises to `lip` just inside
+  // the outline (at rho lipAt) and eases back to the head outside it over lipOut, so the outline reads as the soft edge of a feathered disc, not as a flat ring.
+  blend: 0.2, dish: 0.03, lip: 0.016, lipAt: 0.96, lipIn: 0.34, lipOut: 0.22,
   creamFrom: 0.8, creamTo: 1.04, // the cream fades over this rho range: about 0.11 units, more than two vertex spacings of the head mesh, so the colour edge does not alias
   socket: 0.05, socketSigma: 0.23, // extra depth around the eye
 } as const;
@@ -326,31 +329,49 @@ const wrapPi = (a: number): number => {
   const t = (((a + Math.PI) % TAU) + TAU) % TAU;
   return t - Math.PI;
 };
-// Normalised radius of the nearer disc at (x, y): 1 on its outline. The outline ripples only below the disc centre: the ripple is weighted by how far the angle points down
-// (sin th < 0), so the lower half reads as short feather tips and the upper half and the centre line stay smooth.
+// Normalised radius of one lobe (sx = -1 left, 1 right) at (x, y): 1 on its outline. The outline ripples only below the lobe centre: the ripple is weighted by how far the
+// angle points down (sin th < 0), so the lower half reads as short feather tips and the upper half stays a smooth arc.
+export function owlLobeRho(x: number, y: number, sx: number): number {
+  const F = OWL_FACE;
+  const u = (x - sx * F.discX) / F.discRx;
+  const v = (y - F.discY) / F.discRy;
+  const th = Math.atan2(v, u * sx);
+  const lower = sstep(0, 0.5, -Math.sin(th));
+  return Math.hypot(u, v) / (1 + F.scallop * lower * Math.cos(F.lobes * th));
+}
+// Normalised radius of the face disc at (x, y) (R8): the smooth union (log-sum-exp minimum, width blend) of the two lobes, symmetric in x and smooth everywhere.
 export function owlDiscRho(x: number, y: number): number {
   const F = OWL_FACE;
-  let best = Infinity;
-  for (const sx of [-1, 1]) {
-    const u = (x - sx * F.discX) / F.discRx;
-    const v = (y - F.discY) / F.discRy;
-    const th = Math.atan2(v, u * sx);
-    const lower = sstep(0, 0.5, -Math.sin(th));
-    best = Math.min(best, Math.hypot(u, v) / (1 + F.scallop * lower * Math.cos(F.lobes * th)));
-  }
-  return best;
+  const a = owlLobeRho(x, y, -1);
+  const b = owlLobeRho(x, y, 1);
+  const m = Math.min(a, b);
+  return m - F.blend * Math.log(Math.exp(-(a - m) / F.blend) + Math.exp(-(b - m) / F.blend));
 }
 // Displacement of the surface (unit space, negative = into the head) and the cream weight at the front-view point (x, y).
 export function owlFaceField(x: number, y: number): { dh: number; cream: number } {
   const F = OWL_FACE;
   const rho = owlDiscRho(x, y);
   const dish = -F.dish * (1 - sstep(0.4, 1, rho));
-  const rim = F.rim * Math.exp(-(((rho - 1.0) / F.rimWidth) ** 2));
+  // the lip: rises over lipIn to its top at lipAt (as the dish ends), falls over lipOut beyond it (smooth on both sides: no ring, no step)
+  const rim = F.lip * (rho < F.lipAt ? sstep(F.lipAt - F.lipIn, F.lipAt, rho) : 1 - sstep(F.lipAt, F.lipAt + F.lipOut, rho));
   const de = Math.min(Math.hypot(x - F.eyeX, y - F.eyeY), Math.hypot(x + F.eyeX, y - F.eyeY));
   const socket = -F.socket * Math.exp(-((de / F.socketSigma) ** 2));
   return { dh: dish + rim + socket, cream: 1 - sstep(F.creamFrom, F.creamTo, rho) };
 }
 export const owlFaceHeight = (x: number, y: number): number => owlFaceField(x, y).dh;
+// R8: head-roll weight of a body vertex at unit height y and ring angle psi (rxu: the ring's half width in unit space; ringW: the ring's own weight owlRollWeight(y)).
+// Within OWL_FACE_ROLL.core of an eye centre (front view, front half of the head) it is the eye's weight owlRollWeight(eyeY), easing back to the ring weight by
+// OWL_FACE_ROLL.out; the beak root (0.46 from the eye centres) keeps its ring weight, like the beak part.
+export const OWL_FACE_ROLL = { core: 0.34, out: 0.43 } as const;
+export function owlFaceRollWeight(y: number, psi: number, rxu: number, ringW: number): number {
+  const sinP = Math.sin(psi);
+  if (sinP <= 0) return ringW;
+  const x = rxu * Math.cos(psi);
+  const F = OWL_FACE;
+  const de = Math.min(Math.hypot(x - F.eyeX, y - F.eyeY), Math.hypot(x + F.eyeX, y - F.eyeY));
+  const m = (1 - sstep(OWL_FACE_ROLL.core, OWL_FACE_ROLL.out, de)) * smooth(0.05, 0.3, sinP);
+  return ringW + (owlRollWeight(F.eyeY) - ringW) * m;
+}
 // rxu, rzu: the section half axes in unit space at this ring. Returns the radial scale of the vertex at angle psi (0 = +x side, pi / 2 = front, negative = back), the
 // cream weight (face discs) and the cape weight (the darker back, sides of the head and crown).
 export function owlSection(y: number, psi: number, rxu: number, rzu: number): { scale: number; cream: number; cape: number } {
@@ -465,6 +486,7 @@ export class OwlSurface {
   private readonly k: number;
   private readonly sect: Float32Array; // per vertex section scale (face discs and sockets)
   readonly tone: Float32Array; // two colour weights per vertex: [cream face, darker cape]; 0 0 = the body colour
+  private readonly rollW: Float32Array; // R8: head-roll weight per ring vertex (the ring weight, or the eye's weight around each eye)
   private worldPivot: V3 = [0, 0, 0];
 
   // k: the mesh is scaled by k in the scene (world = k x local); positions are written in local units.
@@ -499,6 +521,15 @@ export class OwlSurface {
         this.tone[(1 + r * S + j) * 2] = sec.cream;
         this.tone[(1 + r * S + j) * 2 + 1] = sec.cape;
       }
+    }
+    // R8: around each eye the face rolls with the eyeball's own weight (it is one rigid part placed by its centre), fading back to the ring weight a little outside the ball,
+    // so the head tilt no longer shears the face past the eye (owlFaceRollWeight)
+    this.rollW = new Float32Array(R * S);
+    for (let r = 0; r < R; r++) {
+      const i = this.ring[r + 1]!;
+      const y = this.spine.uy[i]!;
+      const rxu = Math.sqrt(Math.max(0, table().u[i]!)) * owlRadiusFactor(shape, y);
+      for (let j = 0; j < S; j++) this.rollW[r * S + j] = owlFaceRollWeight(y, (2 * Math.PI * j) / S, rxu, this.spine.rw[i]!);
     }
     const tri: number[] = [];
     const top = this.vertexCount - 1;
@@ -550,8 +581,8 @@ export class OwlSurface {
       const f = sp.frame(i, theta);
       const rx = sp.rx[i]! * this.push;
       const rz = sp.rz[i]! * this.push;
-      const psi = roll * sp.rw[i]!;
       for (let j = 0; j < S; j++) {
+        const psi = roll * this.rollW[r * S + j]!;
         const sc = this.sect[r * S + j]!;
         const a = rx * this.cs[j]! * sc;
         const b = rz * this.sn[j]! * sc;
@@ -682,6 +713,7 @@ export function owlTuftFeather(k: number): { points: V3[]; radius: number[] } {
 // Beak (feather round): short, central, curving down; its root sits ON the face (0.02 under the surface, not buried), it is 0.07 H long and ends in a fine point.
 export const OWL_BEAK_84 = { x: 0, y: 1.78, radius: 0.12, length: 0.2, drop: 0.85, off: -0.02, narrow: 0.85 } as const;
 // Eyes: a big recessed eyeball (radius r, sunk `sink` under the surface so about a third of it stands out), with an iris of angular radius `ia`, a pupil of `pa`.
+export const OWL_LID_TUCK = 0.14; // R8, radians (at rest 0; Fresh rest 0.1 gives 0.07; gone from rest 0.2, so Wilted (0.35) is unchanged)
 export const OWL_EYE = { x: 0.43, y: 1.95, r: 0.29, sink: 0.15, ia: 0.95, pa: 0.42 } as const;
 
 // ---- analytic surface of the weathered body, for placement and projection of surface details ----
@@ -1472,7 +1504,9 @@ export class OwlLid {
       const a = a0 + (mid - 0.03 * ia - a0) * c;
       return a + 0.25 * ia * x2 * (1 - c);
     }
-    const b0 = -ia * (1 - 0.3 * sp.rest);
+    // R8: at rest the lower lid's edge lies OWL_LID_TUCK below where the eyeball enters the face (the Fresh edge used to fall exactly on that line, a coincident edge that
+    // read as a thin gap under the eye); the tuck fades out as the rest closure grows (Wilted keeps its raised lower lid), and the blink still closes to the middle
+    const b0 = -ia * (1 - 0.3 * sp.rest) - OWL_LID_TUCK * (1 - Math.min(1, sp.rest / 0.2));
     const b = b0 + (mid + 0.03 * ia - b0) * c;
     return b - 0.15 * ia * x2 * (1 - c);
   }

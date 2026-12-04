@@ -5,9 +5,11 @@ import { CITIES } from '../data/cities.ts';
 import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import { buildScene, wiltColor, OWL_IRIS_COLOR, WILT_DROOP_DEG, WILT_LID_CLOSE, type ScenePart } from './scene3d.ts';
+import { owlPartPose } from './owl-motion.ts';
+import { REACTION_MS, reactionPose } from './interaction.ts';
 import {
   OWL_BEAK_84, OWL_EYE, OWL_FACE, OWL_TORSO, OWL_NEUTRAL_HEIGHT, OWL_SCALE, OWL_TESSELLATION, OWL_TUFT_TIP_TOP, OWL_YB, OwlEyeball, OwlFeathers, OwlFoot, OwlLid, OwlPlume, OwlSpine, OwlSurface, OwlWing,
-  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlFeatherLayout, owlFeatherLayouts, owlHemY, owlLoftAxis, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
+  owlBodyRange, owlChestZ, owlEyeSpecOf, owlFaceField, owlDiscRho, owlLobeRho, owlFeatherLayout, owlFeatherLayouts, owlHemY, owlLoftAxis, owlFootSpecOf, owlLoftHeight, owlHalf, owlLidSpecOf, owlMapY, owlNeutralHalf, owlSection, owlShapeOf, owlSpineFacts, owlTorsoRx,
   owlTuftFeather, type OwlLoftSpec, type OwlShape,
 } from './owl-body.ts';
 
@@ -378,22 +380,26 @@ test('owl shoulder overlap (R6): the mantle\'s rounded tips run on over each win
   }
 });
 
-test('owl face discs (feather round 2): 12% larger around unchanged eyes and beak, a smooth upper outline and shallow feather ripples on the lower half only, a colour edge wider than two head vertices; the lids take the disc cream', () => {
+test('owl face discs (feather rounds 2 and 8): 12% larger around unchanged eyes and beak, a smooth upper outline and shallow feather ripples on the lower half only, a colour edge wider than two head vertices; the lids take the disc cream', () => {
   near(OWL_FACE.discRx / 0.43, 1.12, 0.03, 'disc width');
   near(OWL_FACE.discRy / 0.4, 1.12, 0.03, 'disc height');
   assert.deepEqual([OWL_FACE.eyeX, OWL_FACE.eyeY, OWL_EYE.x, OWL_EYE.y, OWL_FACE.discX, OWL_FACE.discY], [0.43, 1.95, 0.43, 1.95, 0.43, 1.9], 'the eyes and the disc centres do not move');
   assert.deepEqual([OWL_BEAK_84.y, OWL_BEAK_84.length], [1.78, 0.2], 'nor the beak');
   let lowerDev = 0;
+  let unionDev = 0;
   for (let i = 0; i <= 180; i++) {
-    // the outer half of the right disc (x >= its centre, where the other disc is not nearer), on the plain ellipse
+    // the outer half of the right lobe (x >= its centre), on the plain ellipse. R8: the smooth-upper / rippled-lower rule is held exactly by each lobe (owlLobeRho); the
+    // united disc (owlDiscRho) may differ from its lobe there only by the far lobe's union term, bounded below
     const th = -Math.PI / 2 + (Math.PI * i) / 180;
     const x = OWL_FACE.discX + OWL_FACE.discRx * Math.cos(th);
     const y = OWL_FACE.discY + OWL_FACE.discRy * Math.sin(th);
-    const r = owlDiscRho(x, y);
+    const r = owlLobeRho(x, y, 1);
     if (Math.sin(th) >= 0) near(r, 1, 1e-9, 'upper half: a plain ellipse');
     else lowerDev = Math.max(lowerDev, Math.abs(r - 1));
+    unionDev = Math.max(unionDev, Math.abs(owlDiscRho(x, y) - r));
   }
   assert.ok(lowerDev > 0.01 && lowerDev <= OWL_FACE.scallop * 1.1, `lower half ripples, shallow (${lowerDev})`);
+  assert.ok(unionDev < 2e-3, `on its outer half the united disc keeps the lobe's outline within 0.2% of its radius (${unionDev})`);
   assert.ok((OWL_FACE.creamTo - OWL_FACE.creamFrom) * OWL_FACE.discRy >= 2 * 0.04, 'cream fade spans more than two head ring spacings (0.04)');
   assert.ok(owlFaceField(OWL_FACE.discX, OWL_FACE.discY).cream === 1 && owlFaceField(OWL_FACE.discX + OWL_FACE.discRx * 1.1, OWL_FACE.discY).cream === 0);
   const hex = (h: string): number[] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -404,6 +410,133 @@ test('owl face discs (feather round 2): 12% larger around unchanged eyes and bea
     for (const n of ['owl-lid-upper-left', 'owl-lid-lower-right']) {
       const c = part(ps, n).color;
       assert.ok(dist(c, body.edgeColor!) < dist(c, body.color) && dist(c, body.edgeColor!) < dist(c, body.edgeColor2!), `${h} ${n}: the lid is the face cream, not a separate skin tone`);
+    }
+  }
+});
+
+test('owl face disc (R8): one continuous disc - smooth across the centre line (no crease), fully cream through the beak root, a shallow waist at the top centre and the chin; 3 feather tips per lower half; a soft lip (no ring, no step); the Fresh lower lid is tucked into the face, Wilted unchanged', () => {
+  const F = OWL_FACE;
+  // smooth across the centre line: symmetric, and the one-sided slope at x = 0 vanishes (a crease, like the R7 min() of two discs, has a slope of order 1/discRx there)
+  const h = 1e-5;
+  for (let y = 1.5; y <= 2.3; y += 0.05) {
+    near(owlDiscRho(0.01, y), owlDiscRho(-0.01, y), 1e-12, `symmetric at y ${y.toFixed(2)}`);
+    const slope = (owlDiscRho(h, y) - owlDiscRho(0, y)) / h;
+    assert.ok(Math.abs(slope) < 0.01, `no crease at y ${y.toFixed(2)} (${slope})`);
+  }
+  const creased = (x: number, y: number): number => Math.min(owlLobeRho(x, y, -1), owlLobeRho(x, y, 1));
+  assert.ok(Math.abs((creased(h, 1.9) - creased(0, 1.9)) / h) > 0.5, 'the check does see a crease');
+  // one disc through the beak root: from the beak root up to between the eyes it is fully cream and inside the dish
+  for (let y = OWL_BEAK_84.y; y <= F.eyeY; y += 0.02) assert.ok(owlFaceField(0, y).cream >= 0.995, `cream at the centre at y ${y.toFixed(2)} (${owlFaceField(0, y).cream})`);
+  // the waist: the outline on the centre line lies a little inside the lobe tops and bottoms (0.08 to 0.2 units), never cut through
+  const outlineY = (x: number, from: number, dir: number): number => {
+    let y = from;
+    while (owlDiscRho(x, y) < 1) y += dir * 0.0005;
+    return y;
+  };
+  const topC = outlineY(0, F.discY, 1);
+  const topL = outlineY(F.discX, F.discY, 1);
+  const botC = outlineY(0, F.discY, -1);
+  const botL = Math.max(...[F.discX - 0.1, F.discX, F.discX + 0.1].map((x) => outlineY(x, F.discY, -1)));
+  assert.ok(topL - topC >= 0.08 && topL - topC <= 0.2, `shallow top waist ${(topL - topC).toFixed(3)}`);
+  assert.ok(botC - botL >= 0.05 && botC - botL <= 0.2, `shallow chin waist ${(botC - botL).toFixed(3)}`);
+  assert.ok(botC < OWL_BEAK_84.y - 0.1, 'the chin runs below the beak root');
+  // 3 feather tips on each lower half: prominent local maxima (above 30% of the ripple depth) of the outline's reach from the lobe centre. On the lobe's own ellipse the
+  // reach is exactly 1 / rho, sampled finely
+  let tips = 0;
+  const reach = (th: number): number => 1 / owlLobeRho(F.discX + F.discRx * Math.cos(th), F.discY + F.discRy * Math.sin(th), 1);
+  for (let i = 1; i < 1439; i++) {
+    const th = -Math.PI + (Math.PI * i) / 1440;
+    const r0 = reach(th);
+    if (r0 > reach(th - Math.PI / 1440) && r0 >= reach(th + Math.PI / 1440) && r0 - 1 > 0.3 * F.scallop) tips++;
+  }
+  assert.equal(tips, 3, 'three tips on the lower half of each lobe');
+  // the lip: across the outline the height rises monotonically from the dish to its top and falls monotonically to the head beyond (one smooth swell: no ring, no step)
+  const prof: number[] = [];
+  for (let k = 0; k <= 200; k++) {
+    const t = 0.5 + k * 0.004; // along the lobe's outer side line, rho from about 0.5 to 1.3
+    prof.push(owlFaceField(F.discX + F.discRx * t, F.discY).dh);
+  }
+  const peak = prof.indexOf(Math.max(...prof));
+  for (let k = Math.max(1, peak - 80); k <= peak; k++) assert.ok(prof[k]! >= prof[k - 1]! - 1e-6, `rises to the lip (${k})`);
+  // beyond the lip it falls back to the head; the only later rise allowed is the eye socket's far tail (R2, unchanged), far below a ring (under 2% of the lip height)
+  let low = prof[peak]!;
+  for (let k = peak + 1; k < prof.length; k++) {
+    low = Math.min(low, prof[k]!);
+    assert.ok(prof[k]! - low <= 0.02 * F.lip, `no second swell beyond the lip (${k}: ${(prof[k]! - low).toExponential(2)})`);
+  }
+  assert.ok(Math.max(...prof) <= 0.02 && Math.abs(prof[prof.length - 1]!) < 1e-4, 'a shallow lip, back on the head beyond the disc (only the far tail of the eye socket remains)');
+  for (let k = 1; k < prof.length; k++) assert.ok(Math.abs(prof[k]! - prof[k - 1]!) < 0.002, 'no step');
+  // the lower lid: Fresh (rest 0.1) tucked at least 0.05 rad deeper than the old edge, which lay on the face line; from rest 0.2 on (Wilted 0.35) as before
+  const lid = (rest: number): number => -new OwlLid(owlLidSpecOf({ r: 0.3, ia: OWL_EYE.ia, upper: 0, rest })).edge(0, 0);
+  const old = (rest: number): number => OWL_EYE.ia * (1 - 0.3 * rest);
+  assert.ok(lid(0.1) - old(0.1) >= 0.05, `Fresh lower lid tucked (${lid(0.1).toFixed(3)} vs ${old(0.1).toFixed(3)})`);
+  for (const rest of [0.2, 0.35, 0.6]) near(lid(rest), old(rest), 1e-12, `rest ${rest} unchanged`);
+  near(new OwlLid(owlLidSpecOf({ r: 0.3, ia: OWL_EYE.ia, upper: 0, rest: 0.1 })).edge(0, 1), new OwlLid(owlLidSpecOf({ r: 0.3, ia: OWL_EYE.ia, upper: 0, rest: 0.35 })).edge(0, 1), 1e-12, 'the blink still closes to the same middle');
+});
+
+test('owl face and eyes in motion (R8): over the idle head tilt (+-0.24) and a tap sampled every 25 ms, Fresh and Wilted, the eyeball never comes out of the face where it was hidden and no gap opens between ball and face (the face around each eye rolls with the eye)', () => {
+  const rotX = (v: number[], a: number): number[] => [v[0]!, v[1]! * Math.cos(a) - v[2]! * Math.sin(a), v[1]! * Math.sin(a) + v[2]! * Math.cos(a)];
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const sc = buildScene(owl(), h);
+    const body = part(sc.parts, 'body');
+    const k = body.scale[0];
+    const surf = new OwlSurface(owlShapeOf(body.params), k);
+    const lifts: number[] = [];
+    for (let t = 0; t <= REACTION_MS; t += 25) lifts.push(reactionPose(t / REACTION_MS, h !== 'fresh', { height: sc.framing.height, width: 1 }).headLift);
+    const entry = new Map<string, { a: number; vis: number }>();
+    const measure = (lift: number, roll: number): { lift: number; gap: number } => {
+      const theta = sc.headGroup.tilt - lift;
+      surf.update(theta, roll);
+      const S = surf.positions;
+      const N = surf.normals;
+      let worstLift = -Infinity;
+      let worstGap = -Infinity;
+      for (const side of ['left', 'right']) {
+        const e = part(sc.parts, `owl-eye-${side}`);
+        const q = owlPartPose([e.position[0], e.position[1], e.position[2]], { rw: e.params.rw!, rcy: e.params.rcy! }, 0, roll);
+        const turn = (v: number[]): number[] => rotX([Math.cos(q.roll) * v[0]! - Math.sin(q.roll) * v[1]!, Math.sin(q.roll) * v[0]! + Math.cos(q.roll) * v[1]!, v[2]!], theta);
+        const c0 = rotX([q.x, q.y, q.z], theta);
+        const c = [c0[0]! + surf.pivot[0], c0[1]! + surf.pivot[1], c0[2]! + surf.pivot[2]];
+        const F0 = turn([e.params.fx!, e.params.fy!, e.params.fz!]);
+        const fl = Math.hypot(...F0);
+        const f = F0.map((v) => v / fl);
+        const up = [-f[0]! * f[1]!, 1 - f[1]! * f[1]!, -f[2]! * f[1]!];
+        const ul = Math.hypot(...up);
+        const U = up.map((v) => v / ul);
+        const R = [f[1]! * U[2]! - f[2]! * U[1]!, f[2]! * U[0]! - f[0]! * U[2]!, f[0]! * U[1]! - f[1]! * U[0]!];
+        const signed = (p: number[]): number => {
+          let m = Infinity;
+          let mi = 0;
+          for (let i = 0; i < S.length; i += 3) {
+            const d = (S[i]! * k - p[0]!) ** 2 + (S[i + 1]! * k - p[1]!) ** 2 + (S[i + 2]! * k - p[2]!) ** 2;
+            if (d < m) [m, mi] = [d, i];
+          }
+          return (p[0]! - S[mi]! * k) * N[mi]! + (p[1]! - S[mi + 1]! * k) * N[mi + 1]! + (p[2]! - S[mi + 2]! * k) * N[mi + 2]!;
+        };
+        for (let az = 0; az < 12; az++) {
+          const ph = (2 * Math.PI * az) / 12;
+          const dir = [0, 1, 2].map((j) => Math.cos(ph) * R[j]! + Math.sin(ph) * U[j]!);
+          const at = (ang: number): number => signed([0, 1, 2].map((j) => c[j]! + e.params.r! * (Math.cos(ang) * f[j]! + Math.sin(ang) * dir[j]!)));
+          const key = `${side}${az}`;
+          if (!entry.has(key)) {
+            let a = 0.6;
+            while (at(a) > 0 && a < 1.5) a += 0.005;
+            entry.set(key, { a, vis: at(a - 0.04) });
+          }
+          const { a, vis } = entry.get(key)!;
+          worstLift = Math.max(worstLift, at(a + 0.04));
+          worstGap = Math.max(worstGap, at(a - 0.04) - vis);
+        }
+      }
+      return { lift: worstLift, gap: worstGap };
+    };
+    measure(0, 0); // rest: where the ball enters the face
+    for (const lift of lifts) {
+      for (const roll of [-0.24, 0, 0.24]) {
+        const m = measure(lift, roll);
+        assert.ok(m.lift < 0, `${h} lift ${lift.toFixed(3)} roll ${roll}: the hidden edge of the ball stays inside the face (${m.lift.toFixed(4)})`);
+        assert.ok(m.gap < 0.005, `${h} lift ${lift.toFixed(3)} roll ${roll}: no gap opens (${m.gap.toFixed(4)})`);
+      }
     }
   }
 });
