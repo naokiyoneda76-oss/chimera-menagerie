@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -39,6 +40,8 @@ import {
 } from './scene3d.ts';
 import { applyDrag, initialOrbit, isTap, orbitOffset, REST_POSE, TapReaction, type PointerSample } from './interaction.ts';
 import { STAGE_BACKGROUND, STAGE_CONTACT_SHADOW, STAGE_GROUND_COLOR } from './stage.ts';
+import { SweepMesh } from './koala-body.ts';
+import { IdleClock, blinkedY, earTwitch, earWeight, eyeOpenness, headAngle, idlePose, koalaIdleSettings } from './koala-motion.ts';
 
 // The only module that imports 'three'. Loaded with a dynamic import() by
 // ui/creature-view.ts so tests and the SVG fallback never touch three.
@@ -189,6 +192,26 @@ function geometryFor(part: ScenePart): BufferGeometry {
     }
     case 'ring':
       return new RingGeometry(p.innerRadius ?? 0.9, p.outerRadius ?? 1, 64);
+    case 'mesh': {
+      // Koala belly patch and arms: a ready triangle mesh from the description.
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(Float32Array.from(part.mesh!.positions), 3));
+      g.setAttribute('normal', new BufferAttribute(Float32Array.from(part.mesh!.normals), 3));
+      g.setIndex(new BufferAttribute(Uint16Array.from(part.mesh!.indices), 1));
+      g.computeBoundingSphere();
+      return g;
+    }
+    case 'sweep': {
+      // Koala body and head: buffers are owned by the SweepMesh and rewritten in place when the head bends.
+      const sweep = new SweepMesh(part.sweep!);
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(sweep.positions, 3));
+      g.setAttribute('normal', new BufferAttribute(sweep.normals, 3));
+      g.setIndex(new BufferAttribute(sweep.indices, 1));
+      g.computeBoundingSphere();
+      g.userData.sweep = sweep;
+      return g;
+    }
   }
 }
 
@@ -243,6 +266,9 @@ function buildCreature(
 
   const group = new Group();
   scene.add(group);
+  // Koala only (a 'sweep' body): the idle motion (breathing, sway, bob) is set on the shared rig below, so the ground ripples stay put.
+  const sweepPart = description.parts.find((p) => p.kind === 'sweep');
+  const koalaIdle = sweepPart?.sweep !== undefined ? koalaIdleSettings(health) : null;
   const headGroup = new Group();
   headGroup.position.set(...description.headGroup.pivot);
   headGroup.rotation.x = description.headGroup.tilt; // wilt: droop forward about the neck base
@@ -252,7 +278,10 @@ function buildCreature(
   group.add(rig);
   rig.add(headGroup);
 
-  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const eyeMeshes: { mesh: Mesh; scaleY: number; scaleZ: number; restY: number; centerY: number }[] = []; // L70: blinked by the tap reaction (and the octopus idle blink)
+  const earMeshes: { mesh: Mesh; rest: Vector3; side: number }[] = []; // koala ear twitch
+  let sweepBody: SweepMesh | null = null;
+  let sweepGeometry: BufferGeometry | null = null;
   let bodyMesh: Mesh | null = null;
   let bodyScale: [number, number, number] = [1, 1, 1];
   // The continuous seahorse spine (a swept tube named 'body'): its rest vertices are cached so each frame is rebuilt from them (absolute, no drift).
@@ -275,6 +304,9 @@ function buildCreature(
       opacity: part.opacity,
       side: isRipple || part.name === 'snout-inner' ? DoubleSide : FrontSide, // the mouth's inner wall is seen from inside the open tube
       depthWrite: !isRipple,
+      polygonOffset: part.name === 'belly-patch', // the patch lies a hair above the body surface; keep it in front at any depth precision
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     geometries.push(geometry);
     materials.push(material);
@@ -286,7 +318,12 @@ function buildCreature(
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
     (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
-    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2] });
+    if (isEye) eyeMeshes.push({ mesh, scaleY: part.scale[1], scaleZ: part.scale[2], restY: part.position[1], centerY: description.parts.find((q) => q.name === `eye-${part.name.endsWith('left') ? 'left' : 'right'}`)?.position[1] ?? part.position[1] });
+    if (koalaIdle !== null && part.name.startsWith('ear-')) earMeshes.push({ mesh, rest: mesh.position.clone(), side: part.name.includes('-left') ? -1 : 1 });
+    if (geometry.userData.sweep !== undefined) {
+      sweepBody = geometry.userData.sweep as SweepMesh;
+      sweepGeometry = geometry;
+    }
     if (part.name === 'body') {
       const spine = spineMotionOf(part, description.headGroup.pivot);
       if (spine !== null) {
@@ -434,6 +471,18 @@ function buildCreature(
 
   // L70: tap reaction (hop, head lift, blink, ground ripple). Every value is set absolutely from the reaction's progress each frame,
   // so nothing accumulates. A tap during a reaction is ignored. Skipped when the user prefers reduced motion.
+  let idleBlink = 0; // koala: eyelid closure from the idle motion, composed with the tap blink
+  const bendBody = (): void => {
+    const g = sweepGeometry;
+    if (g === null) return;
+    g.attributes.position!.needsUpdate = true;
+    g.attributes.normal!.needsUpdate = true;
+    g.computeBoundingSphere();
+  };
+  if (sweepBody !== null) {
+    sweepBody.setBend(description.headGroup.tilt); // the wilt droop: one smooth headward bend of the body (the head group turns by the same angle)
+    bendBody();
+  }
   const reaction = new TapReaction();
   const sizes = { height: description.framing.height, width: bodyPart !== undefined ? bodyPart.scale[0] * 2 : unit };
   // Idle motion of the continuous seahorse spine, composed with the tap reaction (never added on top of it). Rates: Fresh 1 / 1, Wilted 0.55 / 0.35.
@@ -496,6 +545,10 @@ function buildCreature(
     // Every value below is absolute: hop + float, the head lift, and the blink on top of the tap blink.
     group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
+    if (sweepBody !== null) {
+      headGroup.rotation.x = headAngle(description.headGroup.tilt, pose.headLift); // koala: the same angle; the body bends headward by it
+      if (sweepBody.setBend(headGroup.rotation.x)) bendBody();
+    }
     const blink = applyOctopus(pose.headLift); // 0 for every species but the octopus
     if (idle !== null) {
       group.rotation.set(idle.rotX, 0, idle.rotZ);
@@ -505,6 +558,10 @@ function buildCreature(
     for (const e of eyeMeshes) {
       e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (idle === null ? 1 : 1 - idle.blink) * (1 - blink); // #85 blink: the eye collapses to its centre in y and 32% in z
       e.mesh.scale.z = e.scaleZ * (1 - 0.32 * blink);
+      if (koalaIdle !== null) {
+        e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
+        e.mesh.position.y = blinkedY(e.restY, e.centerY, eyeOpenness(pose.eyeScaleY, idleBlink));
+      }
     }
     if (sm !== null && spineMesh !== null && spineRest !== null) {
       // Tail sway and the L70 head lift rebuilt from the cached rest vertices, so raycasts follow the real surface.
@@ -521,6 +578,30 @@ function buildCreature(
     tapRippleMaterial.opacity = pose.rippleOpacity;
   };
 
+  // Koala idle (PR #85 numbers, in koala-motion.ts): breathing, sway, bob, blink and ear twitch. Speed and amplitude are fixed by the health state.
+  const clock = new IdleClock();
+  const idleUnit = sweepPart?.sweep?.scale ?? 1;
+  const earW = new Map<number, number>(); // per side: the PR #85 ear weight at the ear's centre, in #84 coordinates (rest pose)
+  for (const e of earMeshes) {
+    if (e.mesh.name !== 'ear-left' && e.mesh.name !== 'ear-right') continue;
+    const pivot = description.headGroup.pivot;
+    earW.set(e.side, earWeight((pivot[0] + e.rest.x) / idleUnit, (pivot[1] + e.rest.y) / idleUnit + (sweepPart?.sweep?.ground ?? 0), (pivot[2] + e.rest.z) / idleUnit));
+  }
+  const applyKoalaIdle = (ms: number): void => {
+    if (koalaIdle === null || !breathes) return;
+    const t = clock.advance(ms, koalaIdle.speed);
+    const p = idlePose(t, koalaIdle.amplitude, idleUnit);
+    rig.position.y = p.bobY;
+    rig.rotation.set(p.rotX, 0, p.rotZ);
+    rig.scale.set(...p.scale);
+    if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * p.shadowScale, contactBase.y * p.shadowScale, 1);
+    idleBlink = p.blink;
+    for (const e of earMeshes) {
+      const d = earTwitch(t, koalaIdle.amplitude, e.side, earW.get(e.side) ?? 0, idleUnit); // the whole ear moves with the weight at its centre
+      e.mesh.position.set(e.rest.x + d[0], e.rest.y + d[1], e.rest.z + d[2]);
+    }
+  };
+
   const tick = (ms: number): void => {
     frame = 0;
     if (disposed) return;
@@ -529,7 +610,8 @@ function buildCreature(
     motionLast = ms;
     if (octLast !== null) octTime = octopusAdvanceTime(octTime, (ms - octLast) / 1000, octRates.speed);
     octLast = ms;
-    if (breathes && bodyMesh !== null) {
+    if (koalaIdle !== null) applyKoalaIdle(ms);
+    else if (breathes && bodyMesh !== null) {
       const k = 1 + description.breathe.amplitude * Math.sin((t * 2 * Math.PI) / description.breathe.periodSeconds);
       const ky = description.breathe.axes === 'xz' ? 1 : k; // L68: the wilted breath is lateral only
       bodyMesh.scale.set(bodyScale[0] * k, bodyScale[1] * ky, bodyScale[2] * k);
