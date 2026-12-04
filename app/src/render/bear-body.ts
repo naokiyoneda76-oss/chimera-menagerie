@@ -21,18 +21,19 @@ export const BEAR_LID_LIFT = 0.1; // the lid's skin stands this far (in eye radi
 export const BEAR_LID_CLEAR = 0.15; // the lid clears the iris, the pupil and the highlight as if they were this much (eye radii) wider
 export const BEAR_LID_NORMAL_PASSES = 2; // the lid's change of the normals is averaged over the neighbours this many times
 export const BEAR_LID_EDGE_SHIFT = 0.1; // the lid edge is set a little lower than the nominal closure, so the closure measured on the soft edge is the nominal one
-export const BEAR_EYE_CENTRE = -0.45; // the eyeball's centre, sunk this far (in eye radii) behind the skin level at the eye (along the eye's axis)
-export const BEAR_EYE_DEPTH = 0.5; // and its half depth: its front is 0.05 eye radii in front of the skin level
+export const BEAR_EYE_CENTRE = -0.53; // the eyeball's centre, sunk this far (in eye radii) behind the skin level at the eye (along the eye's axis)
+export const BEAR_EYE_DEPTH = 0.5; // and its half depth: its front is 0.03 eye radii behind the skin level, so the eye sits in the face and does not stand out of it
+export const BEAR_EYE_WIDE = 1.15; // the eye is a little wider than high (its layers and the lid's model of it are this much wider across)
 // Eye layers: [name, radius factor of BEAR_EYE.r, depth semi axis factor, offset along the eye's facing direction in BEAR_EYE.r]. All layers share one
 // centre line, each front a little ahead of the one below, and the ball is sunk into the recess of the surface, so the eye is seated, not a decal.
 export const BEAR_EYE_LAYERS = [
   ['eye', 1, BEAR_EYE_DEPTH, BEAR_EYE_CENTRE], // sunk in its bowl: its front is just in front of the skin level
-  ['eye-iris', 0.88, 0.3, -0.2], // the iris nearly fills the ball; moved toward the nose it leaves a small white crescent on the outer side only
-  ['eye-pupil', 0.56, 0.2, -0.08],
+  ['eye-iris', 0.95, 0.3, -0.28], // the iris fills the ball; moved a little toward the nose it leaves only a thin white edge on the outer side
+  ['eye-pupil', 0.6, 0.2, -0.16],
 ] as const;
-export const BEAR_GAZE = 0.1; // the iris and pupil sit this far (in eye radii) toward the nose: the two eyes look in a little, as in the reference
+export const BEAR_GAZE = 0.05; // the iris and pupil sit this far (in eye radii, times BEAR_EYE_WIDE across) toward the nose: the eyes look in a little
 // The highlight, in the eye's frame (eye radii): across (times the side), up (times the eye's height scale), forward; its radius and its depth scale.
-export const bearHighlight = (wilted: boolean): { a: number; b: number; d: number; r: number; zs: number } => ({ a: 0.3, b: wilted ? -0.25 : 0.32, d: 0.1, r: 0.12, zs: 0.5 }); // a small, round glint
+export const bearHighlight = (wilted: boolean): { a: number; b: number; d: number; r: number; zs: number } => ({ a: 0.32, b: wilted ? -0.25 : 0.3, d: 0.02, r: 0.09, zs: 0.5 }); // a small, round glint, set into the eye
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -316,8 +317,8 @@ export class BearSurface {
       for (let j = 0; j < e.ids.length; j++) {
         const i = e.ids[j]!;
         const [a, b2] = [e.a[j]!, e.b[j]!];
-        const rho2 = a * a + (b2 / sh.eyeWy) ** 2; // the place on the eyeball's face (1 = its rim)
-        const ra = (a / 1.55) ** 2 + ((b2 - 0.45) / 2.0) ** 2;
+        const rho2 = (a / BEAR_EYE_WIDE) ** 2 + (b2 / sh.eyeWy) ** 2; // the place on the eyeball's face (1 = its rim)
+        const ra = (a / (1.55 * BEAR_EYE_WIDE)) ** 2 + ((b2 - 0.45) / 2.0) ** 2;
         const w = amount * smooth(edge - BEAR_LID_SOFT, edge + BEAR_LID_SOFT, b2) * (1 - smooth(0.45, 1, ra));
         // the depth (along the eye's axis, in eye radii) the lid's skin has to reach here: the eyeball's front plus the lift; outside the eyeball's face the skin
         // only has to keep the level of the lift above the ball's centre plane, so it joins the face smoothly
@@ -396,7 +397,7 @@ function eyeLayersIn(sh: BearShape, side: number): EyeLayer[] {
   const out: EyeLayer[] = [];
   for (const [name, rf, zf, df] of BEAR_EYE_LAYERS) {
     if (name === 'eye') continue;
-    out.push({ c: [-side * BEAR_GAZE + gaze[0], gaze[1], df + gaze[2]], r: [rf, rf * sh.eyeWy, zf] });
+    out.push({ c: [-side * BEAR_GAZE * BEAR_EYE_WIDE + gaze[0], gaze[1], df + gaze[2]], r: [rf * BEAR_EYE_WIDE, rf * sh.eyeWy, zf] });
   }
   const h = bearHighlight(sh.eyeWy < 1); // Wilted: the eye is squashed and its highlight sits low
   out.push({ c: [side * h.a, h.b * sh.eyeWy, h.d], r: [h.r, h.r * sh.eyeWy, h.r * h.zs] });
@@ -413,11 +414,11 @@ function frontOf(lay: EyeLayer[], a: number, b: number): number {
   return best;
 }
 // ---- face parts (sizes in u): small parts at the baked landmarks ----
-export const BEAR_EYE = { r: 0.05 } as const; // eye ball radius: larger than the drawing's (0.036), a calm, round eye seated in its bowl
+export const BEAR_EYE = { r: 0.046 } as const; // eye ball radius (its height; BEAR_EYE_WIDE across): a small, dark, slightly wide eye seated in its bowl
 export const BEAR_EYE_ROUGHNESS = 0.6; // the eye material: a soft sheen (the other species' eyes: 0.3), so the long ball does not shine as a capsule; the highlight is the glint
 export const BEAR_NOSE = { r: [0.0625, 0.039, 0.045] as V3, stand: 0.016 } as const; // a broad (25% wider than before), round pad standing out of the muzzle (sunk in it at its back, so it grows out of it)
 // The brows: a thin tube along the arc on the forehead, its axis sunk into the skin (sink x the radius), so only a shallow ridge shows, thinning to round ends.
-export const BEAR_BROW = { radius: 0.0075, sink: 0.45, profile: [[0, 0.12], [0.12, 0.6], [0.3, 0.92], [0.5, 1], [0.7, 0.92], [0.88, 0.6], [1, 0.12]] as [number, number][] } as const;
+export const BEAR_BROW = { radius: 0.0055, sink: 0.55, profile: [[0, 0.12], [0.12, 0.6], [0.3, 0.92], [0.5, 1], [0.7, 0.92], [0.88, 0.6], [1, 0.12]] as [number, number][] } as const;
 export const BEAR_SMILE = { radius: 0.0036, lift: 0.0015, profile: [[0, 0.18], [0.15, 0.6], [0.5, 1], [0.85, 0.6], [1, 0.18]] as [number, number][] } as const; // a thin line on the muzzle, fading out at both ends
 // The contact shadow ellipse (1.25 x the part scale in x and z) must cover the body and the feet.
 export const BEAR_FOOTPRINT = { x: 0.4, z: 0.34 } as const;

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BEAR_BROW, BEAR_EYE, BEAR_WIDTH_RESPONSE, bearWidthFullness, BEAR_EYE_AXIS, BEAR_EYE_LAYERS, BEAR_GAZE, bearBrow, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_BROW, BEAR_EYE, BEAR_EYE_WIDE, BEAR_EYE_CENTRE, BEAR_EYE_DEPTH, BEAR_WIDTH_RESPONSE, bearWidthFullness, BEAR_EYE_AXIS, BEAR_EYE_LAYERS, BEAR_GAZE, bearBrow, BEAR_HEIGHT_WORLD, BEAR_LEAN_RESPONSE, BearSurface, bearBendWeight, bearEyeFrame, bearLandmark, bearRest, bearScale, bearShapeOf, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 import { bearBaked, bearLandmarksRaw } from './bear-mesh.ts';
 import { BEAR_MESH_B64 } from './bear-mesh-data.ts';
 import { BAKE_QUANT, EYE_AXIS, bake, bakedModule, encodeBaked, eyeAxis } from '../../../scripts/bear-bake.ts';
@@ -297,12 +297,12 @@ function lidRows(shape: BearShape, closure: number): boolean[] {
   const fr = bearEyeFrame(shape, 1);
   const R = BEAR_EYE.r;
   const hb = R * shape.eyeWy;
-  const centre: V3 = [fr.p[0] - fr.n[0] * 0.45 * R, fr.p[1] - fr.n[1] * 0.45 * R, fr.p[2] - fr.n[2] * 0.45 * R];
+  const centre: V3 = [fr.p[0] + fr.n[0] * BEAR_EYE_CENTRE * R, fr.p[1] + fr.n[1] * BEAR_EYE_CENTRE * R, fr.p[2] + fr.n[2] * BEAR_EYE_CENTRE * R];
   const covered: boolean[] = [];
   const N = 40;
   for (let i = 0; i <= N; i++) {
     const b2 = hb - (2 * hb * i) / N; // from the top of the ball down
-    const depth = 0.5 * R * Math.sqrt(Math.max(0, 1 - (b2 / hb) ** 2));
+    const depth = BEAR_EYE_DEPTH * R * Math.sqrt(Math.max(0, 1 - (b2 / hb) ** 2));
     const front: V3 = [centre[0] + fr.up[0] * b2 + fr.n[0] * depth, centre[1] + fr.up[1] * b2 + fr.n[1] * depth, centre[2] + fr.up[2] * b2 + fr.n[2] * depth];
     const h = 0.2;
     const o: V3 = [front[0] + fr.n[0] * h, front[1] + fr.n[1] * h, front[2] + fr.n[2] * h];
@@ -477,9 +477,10 @@ test('bear eyes and brows: a small white crescent on the outer side of each eye 
   const iris = BEAR_EYE_LAYERS.find((l) => l[0] === 'eye-iris')!;
   const pupil = BEAR_EYE_LAYERS.find((l) => l[0] === 'eye-pupil')!;
   const [ri, g] = [iris[1], BEAR_GAZE];
-  const outer = 1 - (ri - g); // the white on the outer side, from the iris edge to the ball edge
-  const inner = 1 - (ri + g); // and on the nose side
-  assert.ok(outer >= 0.2 && outer <= 0.3, `the white crescent on the outer side is ${outer.toFixed(3)} eye radii wide`);
+  const outer = BEAR_EYE_WIDE * (1 - (ri - g)); // the white on the outer side, from the iris edge to the ball edge (across, in eye radii)
+  const inner = BEAR_EYE_WIDE * (1 - (ri + g)); // and on the nose side
+  // R14: only a thin white edge shows (the dark eye fills its bowl), still a crescent on the outer side only
+  assert.ok(outer >= 0.06 && outer <= 0.15, `the white crescent on the outer side is ${outer.toFixed(3)} eye radii wide`);
   assert.ok(inner <= 0.03, `on the nose side only ${inner.toFixed(3)} eye radii of white show`);
   assert.ok(pupil[1] / ri > 0.55 && pupil[1] / ri < 0.75, 'the pupil sits inside the iris with a ring of iris round it');
   // the white stays inside the bowl: the ball's front is behind the iris's, and only just in front of the skin level (no white standing out of the face)

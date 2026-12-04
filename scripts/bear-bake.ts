@@ -156,7 +156,7 @@ function bearSdfBase(q: P3): number {
   d = smin(d, ell(p, MUZZLE.c, MUZZLE.r), MUZZLE_K); // short round muzzle grown out of the face: its wide fillet is the shallow cheek plane
   return smax(d, -dentDist(p, 1), 0.055); // the inner ear is a shallow dish with a soft rim, not a patch laid on top
 }
-const SEAT_R: P3 = [0.06, 0.06, 0.036]; // the eye seat: a bowl about 0.054 wide at the surface and 0.024 deep, a little wider than the eyeball
+const SEAT_R: P3 = [0.062, 0.056, 0.04]; // the eye seat: a shallow wide bowl a little larger than the (wide) eyeball, which sits in it below the skin level
 // the complete field: the base volumes, the eye seats (one shallow recess per eye, mirrored) and the flat ground
 export function bearSdf(q: P3, seat: Landmark & { c: P3 }): number {
   const d = smax(bearSdfBase(q), -ellAlong([Math.abs(q[0]), q[1], q[2]], seat.c, SEAT_R, seat.n), 0.03); // a soft rim: the bowl turns into the brow and the cheek without an edge
@@ -183,7 +183,7 @@ export const REGION_COUNT = 3;
 const REGION_MIN = 6; // weights below 6 / 255 do not change a colour you can see
 // The brows (the +x side, front view x and y): a short arc above each eye and a little outside it, from the inner end to the outer end, its middle raised. The
 // baker puts the arc on the forehead (a landmark polyline with the surface normals); the app lays a thin tube along it, sunk into the skin (BEAR_BROW).
-export const BROW_ARC = { inner: [0.083, 0.836] as [number, number], outer: [0.163, 0.828] as [number, number], rise: 0.012 } as const;
+export const BROW_ARC = { inner: [0.09, 0.834] as [number, number], outer: [0.156, 0.828] as [number, number], rise: 0.01 } as const;
 let EYE_P: P3 | null = null;
 const eyeSkinPoint = (): P3 => (EYE_P ??= eyeSkin().p);
 export function regionWeights(p: P3): number[] {

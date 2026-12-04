@@ -2,7 +2,7 @@ import type { CreatureModel, HealthState } from '../types.ts';
 import { tremorAmplitude } from './svg.ts';
 import { fnv1a, mulberry32 } from '../creature/seed.ts';
 import { LIGHT_PART_LIGHTNESS_DELTA, LIGHT_PART_SATURATION_DELTA } from '../creature/color-rules.ts';
-import { BEAR_BROW, BEAR_EYE, BEAR_EYE_LAYERS, BEAR_FOOTPRINT, bearBrow, BEAR_GAZE, bearHighlight, BEAR_NOSE, BEAR_SMILE, bearEyeFrame, bearWidthFullness, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
+import { BEAR_BROW, BEAR_EYE, BEAR_EYE_LAYERS, BEAR_EYE_WIDE, BEAR_FOOTPRINT, bearBrow, BEAR_GAZE, bearHighlight, BEAR_NOSE, BEAR_SMILE, bearEyeFrame, bearWidthFullness, bearLandmark, bearScale, bearShapeOf, bearShapeParams, bearSmile, bearTopWorld, type BearShape, type V3 } from './bear-body.ts';
 
 // Pure, JSON-able description of the 3D creature. No three.js, no DOM, no clock,
 // no randomness: the same model and health always give the same description.
@@ -1511,9 +1511,9 @@ function buildBear(add: AddPart, col: (hex: string) => string, body: CreatureMod
     ];
     for (const [layerName, rf, zf, df] of BEAR_EYE_LAYERS) {
       const color = layerName === 'eye' ? ball : layerName === 'eye-iris' ? iris : col(EYE_COLOR);
-      const look = layerName === 'eye' ? 0 : -side * BEAR_GAZE * R;
+      const look = layerName === 'eye' ? 0 : -side * BEAR_GAZE * BEAR_EYE_WIDE * R;
       add({
-        kind: 'sphere', name: `${layerName}-${nm}`, position: toHead(place(look, 0, df * R)), scale: v3(1, wy, zf / rf), rotation: rot, color,
+        kind: 'sphere', name: `${layerName}-${nm}`, position: toHead(place(look, 0, df * R)), scale: v3(BEAR_EYE_WIDE, wy, zf / rf), rotation: rot, color,
         params: { radius: r4(rf * R * s) }, ...head3,
       });
     }
