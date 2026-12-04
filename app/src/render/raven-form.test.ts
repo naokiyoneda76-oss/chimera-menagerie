@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HOOD, RAVEN_PITCH, RAVEN_TOES, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, bodyRot, bodyUnrot, catmull,
+  RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HOOD, RAVEN_PITCH, RAVEN_FLIGHT_FEATHERS, RAVEN_TOES, RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, bodyRot, bodyUnrot, catmull,
   hoodBase, hoodEdge, hoodFollow, meshBounds, meshVolume, ravenFollowPose, ravenCentreY, ravenHead, ravenHeadStations, ravenHeadSurface, ravenHood, ravenLeg, ravenPivot, ravenTail, ravenTorsoUnit, ravenWing, torsoGap,
   torsoSurface, torsoUnit, type MeshData, type RavenBody,
 } from './raven-form.ts';
@@ -103,18 +103,19 @@ test('raven-form pivot: on the shoulders, inside the top of the torso, and it fo
   assert.ok(Math.abs(up[1] - p[1] - 1) < 1e-9);
 });
 
-test('raven-form hood and wings: the hood edge is lowest on the back and highest at the breast, tips only on the breast; three wing layers on the flank', () => {
+test('raven-form hood and wings: the hood edge is lowest on the back and highest at the breast, tips only on the breast; one folded wing and four flight feathers on the flank', () => {
   assert.ok(hoodBase(Math.PI / 2) > hoodBase(0) && hoodBase(0) > hoodBase((3 * Math.PI) / 2));
   for (const phi of [0, Math.PI, (3 * Math.PI) / 2]) assert.equal(hoodEdge(phi), hoodBase(phi), 'no tips on the flanks and the back');
   assert.ok(hoodEdge(Math.PI / 2) <= hoodBase(Math.PI / 2));
   assert.ok(RAVEN_HOOD.blendFrom < RAVEN_HOOD.sEnd && RAVEN_HOOD.sEnd < 0.97, 'the torso rings stop clear of the pole');
-  const tiers = [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, RAVEN_WING_PRIMARIES];
+  const tiers = [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, ...RAVEN_FLIGHT_FEATHERS];
   for (const tier of tiers) {
     assert.ok(tier.every((r, i) => i === 0 || r[0]! < tier[i - 1]![0]!), 'runs down from below the shoulder');
-    assert.ok(tier.every((r) => r[1]! < 0 && r[1]! > -60), 'on the flank, toward the back');
+    assert.ok(tier.every((r) => r[1]! < 0 && r[1]! > -80), 'on the flank, toward the back');
+    assert.ok(tier.every((r, i) => i === 0 || r[1]! <= tier[i - 1]![1]!), 'and never forward again: a diagonal sweep');
   }
-  assert.ok(tiers.every((t, i) => i === 0 || t[t.length - 1]![0]! < tiers[i - 1]![tiers[i - 1]!.length - 1]![0]!), 'each layer ends lower');
   assert.ok(tiers.every((t) => t[0]![0]! < 0.85), 'attached below the shoulder line');
+  assert.equal(RAVEN_FLIGHT_FEATHERS.length, 4, 'four flight feathers');
 });
 
 test('raven-form tail: five plates fan out from the lower back; the lean rotates them with the body; wilted, the tail hangs lower', () => {

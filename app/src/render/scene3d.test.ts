@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { SEAHORSE_HEIGHT_PER_BODY, crownShade, mouthInnerColor, sampleCurve, buildScene, headShade, headTint, lightPartTone, LIGHTING, WILT_SATURATION_MULT, WILT_LID_RADIUS_MULT, WILT_LID_EMBED, lidSink, OWL_TUFT_WIDTH_MULT, WILT_LID_SCALE_Y, WILT_HEAD_TILT_RAD, wiltColor, STAGE_FILL, RIPPLE_STAGE_FRACTION, WILT_EYE_SCALE_Y, arcCurve, LEG_FOOT_SQUASH, LEG_FOOT_SCALE, KOALA_FRINGE, RIPPLE_LIGHTNESS_MULT, BEAR_BODY_TOP_PER_H, KOALA_BODY_TOP_PER_H, KOALA_SKULL, KOALA_EAR, KOALA_NOSE, isKoala, BEAR_SKULL, BEAR_EAR, BEAR_HEAD_OVERLAP, bearNoseShade, isBear, isOwl, owlBeakShade, OWL_BODY_WIDTH_PER_H, OWL_SKULL, OWL_DISC, OWL_EYE, OWL_IRIS_COLOR, OWL_HEAD_OVERLAP, OWL_TUFT_SPEC, isRaven, ravenBeakShade, ravenLegColor, RAVEN_FRAMING_REACH, horizontalReach, CORVUS_BODY_WIDTH_PER_H, CORVUS_EYE, OWL_BEAK, isButterfly, BUTTERFLY_BODY_WIDTH_PER_H, MONARCH_WING_BASE, MONARCH_WING_ORANGE, MONARCH_WING_CREAM, WILT_DROOP_DEG, WILT_DROOP_DEFAULT_DEG, WILT_LID_CLOSE, WILT_LID_CLOSE_DEFAULT, WILT_HIGHLIGHT_STRENGTH, WILT_LIGHTNESS_DELTA, wiltGazeDeg, lidSolve, wiltSpecies } from './scene3d.ts';
 import { ravenFollowPose, torsoRadialGap } from './raven-form.ts';
 import { reactionPose } from './interaction.ts';
-import { RAVEN_BILL_KNOTS, RAVEN_HEAD_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_HOOD, RAVEN_LIFT, RAVEN_WING_COVERTS, RAVEN_WING_PRIMARIES, RAVEN_WING_SECONDARIES, hoodBase, hoodEdge, hoodOffset, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
+import { RAVEN_BILL_KNOTS, RAVEN_FLIGHT_FEATHERS, RAVEN_HEAD_KNOTS, RAVEN_HEAD_WIDTH, RAVEN_HOOD, RAVEN_LIFT, RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, hoodBase, hoodEdge, hoodFollow, hoodOffset, RAVEN_PITCH, meshBounds, meshVolume, ravenBillStations, ravenHeadStations, ravenHeadSurface, torsoGap, type RavenBody } from './raven-form.ts';
 import type { ScenePart, Vec3 } from './scene3d.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
@@ -1106,41 +1106,117 @@ test('raven R5 forehead: the profile runs from the crown down the forehead onto 
   assert.ok(Math.abs(billAtFace[1]! + billAtFace[4]! - billTopY) < 0.02, 'the bill top meets the forehead');
 });
 
-test('raven R3 wings: three broad layers flush on the torso; the top layer carries the shoulder volume and the wing thins downward', () => {
-  const tiers = [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES, RAVEN_WING_PRIMARIES];
-  const maxT = tiers.map((t) => Math.max(...t.map((r) => r[3]!)));
-  assert.ok(maxT[0]! > 0.035 && maxT[0]! > 1.6 * maxT[1]! && maxT[1]! > 1.3 * maxT[2]!, `thick at the shoulder, thinner below: ${maxT}`);
-  const cov = RAVEN_WING_COVERTS;
-  const iMax = cov.findIndex((r) => r[3] === maxT[0]);
+test('raven R7 wing: one folded wing sweeps from the rounded shoulder diagonally back and down; four rounded flight feather tips; flush on the torso; the shoulder under the hood is R6\'s', () => {
+  const cov = RAVEN_WING_COVERTS, main = RAVEN_WING_SECONDARIES, fl = RAVEN_FLIGHT_FEATHERS;
+  // 1. the shoulder rows under the hood are exactly R6's: the tap fix (the hood's shoulder side stays on the torso over the wing top) depends on them
+  assert.deepEqual(cov.slice(0, 2), [[0.84, -26, 18, 0.006], [0.78, -26, 36, 0.02]]);
+  // 2. a diagonal sweep: the centre line runs back (phi falls) steadily as it runs down (s falls), by at least 26 degrees from the shoulder to the end
+  for (const rows of [cov, main]) {
+    assert.ok(rows.every((r, i) => i === 0 || (r[0]! < rows[i - 1]![0]! && r[1]! <= rows[i - 1]![1]!)), 'down and back, never forward');
+  }
+  assert.ok(main[0]![1]! - main[main.length - 1]![1]! >= 26, `the folded wing sweeps back by ${main[0]![1]! - main[main.length - 1]![1]!} degrees`);
+  // 3. thick at the shoulder, thinning along the body; the shoulder is a round volume (thickest in the upper half) whose lower end thins into the wing
+  const maxCov = Math.max(...cov.map((r) => r[3]!));
+  const maxMain = Math.max(...main.map((r) => r[3]!));
+  assert.ok(maxCov > 0.032 && maxMain > 0.02 && maxMain < maxCov, `shoulder ${maxCov}, wing ${maxMain}`);
+  const iMax = cov.findIndex((r) => r[3] === maxCov);
   assert.ok(cov[iMax]![0]! > 0.55 && cov[iMax]![0]! < 0.75, 'the thickest part sits on the shoulder');
-  assert.ok(cov.slice(iMax).every((r, i, a) => i === 0 || r[3]! <= a[i - 1]![3]!), 'and it only thins below that');
-  for (const t of tiers) assert.ok(Math.max(...t.map((r) => r[2]!)) >= 34, 'broad layers');
+  assert.ok(cov.slice(iMax).every((r, i, a) => i === 0 || r[3]! <= a[i - 1]![3]!) && main.slice(2).every((r, i, a) => i === 0 || r[3]! <= a[i - 1]![3]!), 'thinning downward');
+  // no plate edge: where the shoulder volume ends (its lowest rows) it is no thicker than the folded wing at the same height (the surfaces meet)
+  const mainT = (sv: number): number => { for (let i = 0; i < main.length - 1; i++) if (sv <= main[i]![0]! && sv >= main[i + 1]![0]!) { const u = (main[i]![0]! - sv) / (main[i]![0]! - main[i + 1]![0]!); return main[i]![3]! + u * (main[i + 1]![3]! - main[i]![3]!); } return 0; };
+  const endCov = cov[cov.length - 2]!;
+  assert.ok(endCov[3]! <= mainT(endCov[0]!) + 0.0015, `the shoulder volume meets the wing: ${endCov[3]} vs ${mainT(endCov[0]!)}`);
+  // 4. four flight feathers: each starts thin and hidden under the wing, stands out past its end as a rounded tip, strips fan and stagger
+  assert.equal(fl.length, 4);
+  for (const f of fl) {
+    assert.ok(f.every((r, i) => i === 0 || (r[0]! < f[i - 1]![0]! && r[1]! <= f[i - 1]![1]!)), 'each runs down and back');
+    assert.ok(f[0]![3]! <= 0.005 && f[f.length - 1]![3]! <= 0.004, 'thin at both ends');
+    assert.ok(f[f.length - 1]![2]! >= 3 && f[f.length - 2]![2]! >= 6, 'a rounded tip, not a needle: the width tapers over two rows, never to a point');
+    assert.ok(Math.max(...f.map((r) => r[2]!)) >= 9, 'broad enough');
+    assert.ok(f[f.length - 1]![0]! < main[main.length - 1]![0]! - 0.03, 'the tip stands out past the end of the folded wing');
+  }
+  assert.ok(fl.every((f, i) => i === 0 || f[f.length - 1]![0]! < fl[i - 1]![f.length - 1]![0]! && f[f.length - 1]![1]! <= fl[i - 1]![f.length - 1]![1]!), 'staggered: each further down and back');
+  assert.ok(fl.every((f, i) => i === 0 || f[2]![3]! <= fl[i - 1]![2]![3]!), 'the upper strip lies on top (thickest)');
+  const dirs = fl.map((f) => f[f.length - 1]![1]! - f[0]![1]!);
+  assert.ok(dirs.every((d) => d < -10), 'every strip points down and back');
+  // 5. flush on the torso at every posture, lean and health
+  const thick = (name: string): number => (name.includes('covert') ? maxCov : name.includes('folded') ? maxMain : Math.max(...fl.flat().map((r) => r[3]!)));
   for (const over of RAVEN_VARIANTS) {
     for (const h of ['fresh', 'stale'] as HealthState[]) {
-      const s = RAVEN(h, over);
-      const rb = rvBody(s, h !== 'fresh');
+      const sc = RAVEN(h, over);
+      const rb = rvBody(sc, h !== 'fresh');
       const H = rb.Hc;
-      for (const [n, k] of [['wing-covert-left', 0], ['wing-covert-right', 0], ['folded-wing-left', 1], ['folded-wing-right', 1], ['wing-primary-left', 2], ['wing-primary-right', 2]] as const) {
-        const pts = rvWorld(s, n);
+      for (const n of ['wing-covert-left', 'wing-covert-right', 'folded-wing-left', 'folded-wing-right', 'wing-primary-left', 'wing-primary-right']) {
+        const pts = rvWorld(sc, n);
         let worst = -Infinity, deepest = Infinity;
         for (let i = 0; i < pts.length; i += 3) {
           const g = torsoGap(rb, pts[i]!) / H;
           worst = Math.max(worst, g);
           deepest = Math.min(deepest, g);
         }
-        assert.ok(worst < maxT[k]! + 0.008 && deepest > -0.02, `${n} ${JSON.stringify(over)} ${h}: gap from ${deepest} to ${worst} H`);
+        assert.ok(worst < thick(n) + 0.008 && deepest > -0.02, `${n} ${JSON.stringify(over)} ${h}: gap from ${deepest} to ${worst} H`);
       }
     }
   }
-  const s = RAVEN();
-  const body = rvBounds(s, 'body');
+  // 6. the flight feathers are four separate shells per side
+  const sc = RAVEN();
+  for (const side of ['left', 'right']) {
+    const m = part(sc.parts, `wing-primary-${side}`).mesh!;
+    const parent = Array.from({ length: m.positions.length / 3 }, (_, k) => k);
+    const find = (k: number): number => (parent[k] === k ? k : (parent[k] = find(parent[k]!)));
+    for (let t = 0; t < m.indices.length; t += 3) { parent[find(m.indices[t]!)] = find(m.indices[t + 1]!); parent[find(m.indices[t + 1]!)] = find(m.indices[t + 2]!); }
+    assert.equal(new Set(parent.map((_, k) => find(k))).size, 4, `${side}: four flight feathers`);
+    assert.ok(meshVolume(m) > 0);
+  }
+  // 7. placement: below the shoulder line, along the flank, running down and back (the lowest point is further back than the highest)
+  const body = rvBounds(sc, 'body');
   const tall = body.max[1] - body.min[1];
   for (const side of ['left', 'right']) {
-    const layers = [`wing-covert-${side}`, `folded-wing-${side}`, `wing-primary-${side}`].map((n) => rvBounds(s, n));
-    for (const w of layers) assert.ok(w.max[1] < body.max[1] - 0.06 * tall, 'attached below the shoulder line: the top layer starts under the ruff');
-    assert.ok(layers[0]!.min[1] > layers[1]!.min[1] && layers[1]!.min[1] > layers[2]!.min[1], 'each layer drops lower along the flank');
+    const folded = rvBounds(sc, `folded-wing-${side}`);
+    const feathers = rvBounds(sc, `wing-primary-${side}`);
+    assert.ok(folded.max[1] < body.max[1] - 0.06 * tall, 'attached below the shoulder line: the top starts under the hood');
+    assert.ok(feathers.min[1] < folded.min[1] - 0.05 * tall, 'the feather tips reach clearly lower than the folded wing');
+    assert.ok(feathers.min[2] < folded.max[2] - 0.25 * tall, 'and lie well back of the wing front');
     const sign = side === 'left' ? -1 : 1;
-    for (const w of layers) assert.ok(sign * (sign < 0 ? w.min[0] : w.max[0]) > 0.6 * part(s.parts, 'body').scale[0], 'along the flank');
+    for (const w of [folded, feathers]) assert.ok(sign * (sign < 0 ? w.min[0] : w.max[0]) > 0.6 * part(sc.parts, 'body').scale[0], 'along the flank');
+  }
+});
+
+test('raven R7 shoulder: the wing top lies under the hood at every angle it covers, and the hood there stays with the torso when the head lifts (no gap at idle or in the tap)', () => {
+  const R = RAVEN_HOOD;
+  // the wing's upper rows (s above the hood's torso rings) lie under the hood: its edge is well below the wing's start for every phi the wing covers
+  for (const rows of [RAVEN_WING_COVERTS, RAVEN_WING_SECONDARIES]) {
+    for (const r of rows.slice(0, 2)) { // the two top rows: the wing's start, where it must be under the hood
+      for (const dphi of [-r[2]!, 0, r[2]!]) {
+        const phi = ((r[1]! + dphi) * Math.PI) / 180;
+        assert.ok(hoodEdge(phi) < r[0]! - 0.1, `the hood edge ${hoodEdge(phi)} is well below the wing row at s ${r[0]}`);
+      }
+    }
+  }
+  // the wing's first rows are thinner than the hood's thickness there, so they are hidden under it, and a weight-0 hood (the torso rings) covers them
+  assert.ok(RAVEN_WING_COVERTS[0]![3]! < R.t && RAVEN_WING_SECONDARIES[0]![3]! < R.t);
+  assert.ok(RAVEN_WING_COVERTS[0]![0]! < R.sEnd, 'the wing starts below the top of the hood');
+  assert.ok(hoodFollow((RAVEN_WING_COVERTS[0]![0]! - R.blendFrom) / (R.sEnd - R.blendFrom)) < 0.15, 'the hood at the wing top follows the head by less than 15%');
+  // in the tap (0 to 700 ms, both healths) the hood's torso rings (weight 0) stay exactly where they are at rest in the WORLD: the head group turns by
+  // tilt - lift, the pose turns them back by lift, so their world position is the rest position, and they cover the wing top the whole time
+  for (const h of ['fresh', 'stale'] as HealthState[]) {
+    const sc = RAVEN(h);
+    const m = part(sc.parts, 'head').mesh!;
+    const out = new Array<number>(m.positions.length), outN = new Array<number>(m.positions.length);
+    const sizes = { height: sc.framing.height, width: 2 * part(sc.parts, 'body').scale[0] };
+    const world = (P: ArrayLike<number>, i: number, ang: number): Vec3 => {
+      const [x, y, z] = [P[3 * i]!, P[3 * i + 1]!, P[3 * i + 2]!];
+      const [c, sn] = [Math.cos(ang), Math.sin(ang)];
+      return [x, y * c - z * sn, y * sn + z * c];
+    };
+    for (let ms = 0; ms <= 700; ms += 25) {
+      const lift = reactionPose(ms / 700, h !== 'fresh', sizes).headLift;
+      ravenFollowPose(m.positions, m.normals, m.follow!, lift, out, outN);
+      for (let i = 0; i < (R.rings[0] + 1) * R.radial; i += 3) {
+        const [a, b] = [world(m.positions, i, sc.headGroup.tilt), world(out, i, sc.headGroup.tilt - lift)];
+        for (let k = 0; k < 3; k++) assert.ok(Math.abs(a[k]! - b[k]!) < 1e-9, `${h}: torso ring vertex ${i} stays in the world at ${ms} ms`);
+      }
+    }
   }
 });
 

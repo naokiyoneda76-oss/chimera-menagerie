@@ -318,11 +318,11 @@ const plateau = (v: number): number => Math.sqrt(Math.max(0, 1 - Math.pow(Math.a
 interface Col { s: number; phi: number; dphi: number; t: number }
 const SHELL_ACROSS = 11;
 const SHELL_IN = 0.005; // H, how far the lower face sinks into the torso
-function shellColumn(b: RavenBody, c: Col, side: number): V3[] {
+function shellColumn(b: RavenBody, c: Col, side: number, across = SHELL_ACROSS): V3[] {
   const top: V3[] = [];
   const bot: V3[] = [];
-  for (let k = 0; k <= SHELL_ACROSS; k++) {
-    const v = (2 * k) / SHELL_ACROSS - 1;
+  for (let k = 0; k <= across; k++) {
+    const v = (2 * k) / across - 1;
     const ph = side > 0 ? c.phi + v * c.dphi : Math.PI - (c.phi + v * c.dphi);
     const { p, n } = torsoSurface(b, c.s, ph);
     top.push(toWorld(b, add(p, mul(n, (-SHELL_IN + (c.t + SHELL_IN) * plateau(v)) * b.Hc))));
@@ -457,20 +457,35 @@ export function ravenHood(b: RavenBody, tilt = 0): MeshData {
   return { ...m.mesh(1), follow };
 }
 
-// Wing tiers (right side; the left mirrors): s, phi centre (deg, 0 = the flank, negative = toward the back), half angle (deg), thickness (H).
-// Three broad layers. The coverts carry the shoulder volume right under the ruff edge and thin downward; the secondaries and the primaries lie lower
-// and thinner, so the wing narrows and flattens toward its tip. Every lower end keeps a broad rounded edge.
-export const RAVEN_WING_COVERTS: readonly (readonly number[])[] = [[0.84, -26, 18, 0.006], [0.78, -26, 36, 0.02], [0.7, -27, 46, 0.038], [0.6, -29, 48, 0.04], [0.5, -31, 42, 0.028], [0.42, -32, 28, 0.013], [0.38, -32, 12, 0.005]];
-export const RAVEN_WING_SECONDARIES: readonly (readonly number[])[] = [[0.7, -30, 18, 0.005], [0.62, -31, 36, 0.015], [0.48, -33, 44, 0.02], [0.34, -35, 38, 0.017], [0.24, -36, 26, 0.01], [0.19, -36, 12, 0.004]];
-export const RAVEN_WING_PRIMARIES: readonly (readonly number[])[] = [[0.6, -34, 16, 0.005], [0.5, -35, 30, 0.01], [0.34, -38, 36, 0.013], [0.18, -41, 28, 0.011], [0.1, -43, 18, 0.007], [0.07, -43, 8, 0.003]];
+// Wing (R7), right side; the left mirrors. Rows: s, phi centre (deg, 0 = the flank, negative = toward the back), half angle (deg), thickness (H).
+// One folded wing that sweeps from the rounded shoulder diagonally back and down along the flank (the centre line runs from phi -22 at the shoulder
+// to -60 at the tip), in three pieces that share the same sweep:
+//  - the shoulder (coverts): a rounded volume of small feathers under the hood edge; its lower end thins into the main wing, so there is no plate edge;
+//  - the folded wing (the secondaries' slot): the continuous wing surface, thick at the shoulder and thinning along the body toward the tail;
+//  - the flight feathers (primaries): RAVEN_FLIGHT_FEATHERS strips with rounded ends, fanned and staggered along the sweep, lying on the wing, so the
+//    diagonal direction reads at the tips.
+// The first two rows of the shoulder are R6's, so the wing still starts under the hood exactly where it did (the tap fix of R6 depends on it).
+export const RAVEN_WING_COVERTS: readonly (readonly number[])[] = [[0.84, -26, 18, 0.006], [0.78, -26, 36, 0.02], [0.7, -28, 44, 0.036], [0.6, -31, 40, 0.036], [0.5, -35, 30, 0.024], [0.43, -38, 16, 0.011], [0.4, -39, 7, 0.004]];
+export const RAVEN_WING_SECONDARIES: readonly (readonly number[])[] = [[0.8, -24, 14, 0.005], [0.7, -28, 30, 0.024], [0.58, -34, 33, 0.027], [0.44, -41, 31, 0.022], [0.34, -46, 27, 0.015], [0.27, -50, 20, 0.009], [0.23, -52, 9, 0.004]];
+// Flight feathers: each strip is rows of (s, phi centre, half angle, thickness). They start thin and hidden under the folded wing, thicken as the wing
+// ends, and stand out past its end as rounded feather tips (the front, upper strip is the shortest and lies on top).
+export const RAVEN_FLIGHT_FEATHERS: readonly (readonly (readonly number[])[])[] = [
+  [[0.4, -44, 6, 0.004], [0.32, -47, 11, 0.008], [0.24, -52, 11, 0.012], [0.2, -54, 10, 0.011], [0.17, -56, 7, 0.007], [0.155, -57, 4, 0.003]],
+  [[0.38, -49, 6, 0.004], [0.3, -52, 11, 0.008], [0.22, -55, 11, 0.012], [0.17, -58, 10, 0.01], [0.14, -60, 7, 0.006], [0.125, -61, 4, 0.003]],
+  [[0.36, -52, 6, 0.004], [0.28, -54, 11, 0.008], [0.2, -58, 11, 0.011], [0.15, -61, 10, 0.009], [0.12, -63, 7, 0.005], [0.105, -64, 4, 0.003]],
+  [[0.34, -55, 6, 0.004], [0.26, -58, 11, 0.007], [0.18, -61, 11, 0.01], [0.13, -64, 10, 0.008], [0.1, -66, 7, 0.004], [0.085, -67, 4, 0.002]],
+];
 export interface RavenWings { coverts: MeshData; secondaries: MeshData; primaries: MeshData }
 export function ravenWing(b: RavenBody, side: number): RavenWings {
-  const shell = (rows: readonly (readonly number[])[]): MeshData => {
+  const shell = (rows: readonly (readonly number[])[], perSeg: number, across: number): MeshData => {
     const m = new MeshBuilder();
-    m.rings(colsOf(rows, 8).map((c) => shellColumn(b, c, side)), 0.9, 0.25); // a rounded lower end, not a point
+    m.rings(colsOf(rows, perSeg).map((c) => shellColumn(b, c, side, across)), 0.9, 0.9); // rounded ends, not points
     return m.mesh(1);
   };
-  return { coverts: shell(RAVEN_WING_COVERTS), secondaries: shell(RAVEN_WING_SECONDARIES), primaries: shell(RAVEN_WING_PRIMARIES) };
+  // the flight feathers: separate strips, each its own closed shell, merged into one mesh
+  const fm = new MeshBuilder();
+  for (const rows of RAVEN_FLIGHT_FEATHERS) fm.rings(colsOf(rows, 4).map((c) => shellColumn(b, c, side, 6)), 0.9, 0.9);
+  return { coverts: shell(RAVEN_WING_COVERTS, 6, 10), secondaries: shell(RAVEN_WING_SECONDARIES, 6, 10), primaries: fm.mesh(1) };
 }
 
 // ---- Tail: five short plates recessed behind the lower body, hanging steeply ----
