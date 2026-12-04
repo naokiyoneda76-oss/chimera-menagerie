@@ -36,9 +36,9 @@ import {
 } from 'three';
 import type { CreatureModel, HealthState } from '../types.ts';
 import {
-  advanceMotionTime, buildScene, clampMotion, deformSeahorseSpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
+  advanceMotionTime, buildScene, butterflyFlapRotationY, butterflyIdle, butterflyRibbonMesh, butterflySpineMesh, clampMotion, composeButterflyPose, deformSeahorseSpine, liftButterflySpine, liftOctopusBody, meridianRingParams, motionRates, octopusAdvanceTime, octopusArmOf,
   octopusArmWave, octopusIdle, octopusLiftOf, octopusMotionRates, octopusRingParams, OCTOPUS_WAVE_REACH, seahorseIdle, spineMotionOf,
-  type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
+  type ButterflyWingKind, type MotionRates, type OctopusArmBinding, type OctopusLift, type ScenePart, type SpineMotion, type Vec3,
 } from './scene3d.ts';
 import { OWL_SCALE, OwlDecal, OwlSurface, owlDecalSpecOf, owlShapeOf } from './owl-body.ts';
 import { owlAdvance, owlIdle, owlMotionRates, owlPartPose } from './owl-motion.ts';
@@ -202,16 +202,60 @@ function ravenGeometry(tube: TubeMesh): { geometry: BufferGeometry; attributes: 
   return { geometry: g, attributes: [pos, nor] };
 }
 
+// Butterfly body: one swept tube with its own ring count (the 48 x 14 tube defaults are not used), blended from color to color2 along the arc.
+function spineGeometry(part: ScenePart): BufferGeometry {
+  const p = part.params;
+  const mesh = butterflySpineMesh(part.points ?? [], part.radiusProfile ?? [], p.rings ?? 56, p.segments ?? 20);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  const c1 = new Color(part.color);
+  const c2 = new Color(part.color2 ?? part.color);
+  const colors = new Float32Array(mesh.positions.length);
+  const from = p.blendFrom ?? 0;
+  const to = p.blendTo ?? 1;
+  const mix = new Color();
+  for (let i = 0; i <= mesh.rings; i++) {
+    const u = Math.min(1, Math.max(0, (mesh.ringT[i]! - from) / (to - from || 1)));
+    mix.copy(c1).lerp(c2, u * u * (3 - 2 * u));
+    for (let s = 0; s < mesh.segments; s++) mix.toArray(colors, (i * mesh.segments + s) * 3);
+  }
+  g.setAttribute('color', new BufferAttribute(colors, 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  g.computeVertexNormals();
+  g.userData.spine = { ringT: mesh.ringT, segments: mesh.segments };
+  return g;
+}
+
+// Butterfly wing: ribbon grid with a front and a back face (see butterflyRibbonMesh).
+function ribbonGeometry(part: ScenePart): BufferGeometry {
+  const p = part.params;
+  const kind: ButterflyWingKind = p.kindIndex === 1 ? 'hind' : 'fore';
+  const mesh = butterflyRibbonMesh(part.points ?? [], p.cols ?? 24, p.rows ?? 12, kind, p.unit ?? 1);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+  g.setIndex(new BufferAttribute(mesh.indices, 1));
+  g.computeVertexNormals();
+  return g;
+}
+
+
 function geometryFor(part: ScenePart): BufferGeometry {
   const p = part.params;
   switch (part.kind) {
+    case 'spine':
+      return spineGeometry(part);
+    case 'ribbon':
+      return ribbonGeometry(part);
     case 'surface':
       // Owl surface params carry my/mx (owlShapeParams); bear surface params are { s, fullness, lean } only (bearShapeParams).
       return part.params.my !== undefined ? owlGeometry(part) : bearGeometry(part);
     case 'decal':
       return owlGeometry(part);
     case 'sphere': {
-      const g = new SphereGeometry(p.radius ?? 1, 32, 24);
+      // Parts that carry their own segment counts (the butterfly's wing blobs) use them; every other sphere keeps the shared 32 x 24 default.
+      const g = p.widthSegments === undefined && p.heightSegments === undefined
+        ? new SphereGeometry(p.radius ?? 1, 32, 24)
+        : new SphereGeometry(p.radius ?? 1, p.widthSegments ?? 32, p.heightSegments ?? 24);
       const top = p.topTaper ?? 0;
       const bottom = p.bottomFull ?? 0;
       if (top !== 0 || bottom !== 0) {
@@ -394,6 +438,10 @@ function buildCreature(
   const octLift = description.parts.map(octopusLiftOf).find((l) => l !== null) ?? null;
   const octArms: { mesh: Mesh; arm: OctopusArmBinding; at: Vec3; rest: Float32Array | null; ringU: number[]; ring: number }[] = [];
   let octMantle: { mesh: Mesh; lift: OctopusLift; rest: Float32Array } | null = null;
+  // Butterfly: the swept spine (rest vertices cached so the head lift is rebuilt absolutely) and the flap groups of its wings.
+  let bflySpineMesh: Mesh | null = null;
+  let bflySpineRest: Float32Array | null = null;
+  const flapGroups = new Map<number, Group>();
   for (const part of description.parts) {
     const tube = part.mesh !== undefined && 'points' in part.mesh ? createTubeMesh(part.mesh) : null;
     const ravenMesh = tube !== null ? ravenGeometry(tube) : null;
@@ -403,7 +451,8 @@ function buildCreature(
     const isEye = part.name.startsWith('eye');
     const isRipple = part.kind === 'ring';
     const material = new MeshStandardMaterial({
-      color: new Color(part.color),
+      color: new Color(part.kind === 'spine' ? '#ffffff' : part.color), // the spine carries its colours per vertex
+      vertexColors: part.kind === 'spine',
       roughness: isEye ? 0.3 : 0.82,
       metalness: 0,
       transparent: part.opacity < 1,
@@ -423,10 +472,24 @@ function buildCreature(
     mesh.rotation.set(...part.rotation);
     mesh.castShadow = !isRipple;
     mesh.receiveShadow = !isRipple;
-    if (isOwl || isBear) {
+    if (part.flap !== undefined) {
+      let fg = flapGroups.get(part.flap.side);
+      if (fg === undefined) {
+        fg = new Group();
+        fg.position.set(...part.flap.pivot);
+        group.add(fg);
+        flapGroups.set(part.flap.side, fg);
+      }
+      mesh.position.set(part.position[0] - part.flap.pivot[0], part.position[1] - part.flap.pivot[1], part.position[2] - part.flap.pivot[2]);
+      fg.add(mesh);
+    } else if (isOwl || isBear) {
       (part.group === 'head' ? headGroup : isRipple ? group : living).add(mesh);
     } else {
       (part.group === 'head' ? headGroup : isRipple ? group : rig).add(mesh);
+    }
+    if (part.kind === 'spine') {
+      bflySpineMesh = mesh;
+      bflySpineRest = new Float32Array(geometry.getAttribute('position').array as ArrayLike<number>);
     }
     if (tube !== null) {
       mesh.frustumCulled = false; // the bounds are those of the rest pose
@@ -455,7 +518,7 @@ function buildCreature(
       sweepGeometry = geometry;
     }
     if (part.name === 'body' && !isOwl) {
-      if (!isBear) {
+      if (!isBear && part.kind !== 'spine') {
         const spine = spineMotionOf(part, description.headGroup.pivot);
         if (spine !== null) {
           spineMesh = mesh;
@@ -773,17 +836,29 @@ function buildCreature(
     }
     if (contact !== null) contact.scale.set(contactScale[0] * pose.shadow, contactScale[1] * pose.shadow, 1);
   };
+
+  // Butterfly idle motion (breathe, sway, float, blink, wing flap), composed with the reaction in applyReaction: every value is absolute from (time, rates, pose).
+  // Its clock is the shared motion clock above (motionTime / motionLast, advanced in tick with the same rates). Fresh 1 / 1, wilted 0.55 / 0.35; no amplitude under reduced motion.
+  const spinePart = description.parts.find((p) => p.kind === 'spine');
+  const rates = motionRates(description.wilted);
+  const motionAmplitude = reduced ? 0 : rates.amplitude;
+  let spineLift = 0;
   const applyReaction = (now: number): void => {
     const pose = reaction.active ? reaction.pose(now, description.wilted, sizes) : REST_POSE;
     const sm = spineMotion;
     const idle = sm === null ? null : seahorseIdle(motionTime, seaMotion.amplitude, sm.unit);
+    const bflyIdle = spinePart === undefined ? null : butterflyIdle(motionTime, motionAmplitude, spinePart.params.unit ?? 1);
+    const composed = bflyIdle === null ? null : composeButterflyPose(bflyIdle, pose, description.headGroup.tilt);
     // Every value below is absolute: hop + float, the head lift, and the blink on top of the tap blink.
-    if (isOwl) {
+    if (composed !== null) {
+      group.position.y = composed.groupY;
+    } else if (isOwl) {
       group.position.y = pose.hop;
     } else {
       group.position.y = pose.hop + (idle === null ? 0 : idle.floatY);
     }
     headGroup.rotation.x = description.headGroup.tilt - pose.headLift;
+    if (composed !== null) headGroup.rotation.x = composed.headRotX; // butterfly: the composed pose carries the head angle
     if (sweepBody !== null) {
       headGroup.rotation.x = headAngle(description.headGroup.tilt, pose.headLift); // koala: the same angle; the body bends headward by it
       if (sweepBody.setBend(headGroup.rotation.x)) bendBody();
@@ -797,6 +872,10 @@ function buildCreature(
       if (contactMesh !== null && contactBase !== null) (contactMesh as Mesh).scale.set(contactBase.x * idle.shadow, contactBase.y * idle.shadow, 1);
     }
     for (const e of eyeMeshes) {
+      if (composed !== null) {
+        e.mesh.scale.y = e.scaleY * composed.eyeScale;
+        continue;
+      }
       if (isOwl || isBear) {
         e.mesh.scale.y = e.scaleY * pose.eyeScaleY * e.idle;
         continue;
@@ -810,6 +889,25 @@ function buildCreature(
       if (koalaIdle !== null) {
         e.mesh.scale.y = e.scaleY * pose.eyeScaleY * (1 - idleBlink);
         e.mesh.position.y = blinkedY(e.restY, e.centerY, eyeOpenness(pose.eyeScaleY, idleBlink));
+      }
+    }
+    if (bflyIdle !== null && composed !== null && spinePart !== undefined) {
+      group.rotation.set(bflyIdle.rotX, 0, bflyIdle.rotZ);
+      group.scale.set(1 + bflyIdle.breath, 1 + bflyIdle.breath * 0.32, 1 + bflyIdle.breath);
+      if (contactMesh !== null && contactBase !== null) contactMesh.scale.set(contactBase.x * bflyIdle.shadow, contactBase.y * bflyIdle.shadow, 1);
+      for (const [side, fg] of flapGroups) fg.rotation.y = butterflyFlapRotationY(bflyIdle, side as 1 | -1);
+      if (bflySpineMesh !== null && bflySpineRest !== null && composed.spineLift !== spineLift) {
+        // The head lift turns the head side of the spine about the neck base so the skin follows the head group (and the raycast follows the skin).
+        spineLift = composed.spineLift;
+        const mesh: Mesh = bflySpineMesh;
+        const attr = mesh.geometry.getAttribute('position');
+        const k = spinePart.scale[0] || 1;
+        const info = mesh.geometry.userData.spine as { ringT: ArrayLike<number>; segments: number };
+        const pv = description.headGroup.pivot;
+        liftButterflySpine(bflySpineRest, attr.array as unknown as Record<number, number>, info, [pv[0] / k, pv[1] / k, pv[2] / k], spinePart.params.liftFrom ?? 0, spinePart.params.liftTo ?? 1, spineLift);
+        attr.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingSphere();
       }
     }
     if (sm !== null && spineMesh !== null && spineRest !== null) {

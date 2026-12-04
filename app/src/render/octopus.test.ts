@@ -392,8 +392,10 @@ test('octopus scene stays pure (no time state), ripple rules unchanged; renderer
   assert.equal((src.match(/requestAnimationFrame\(/g) ?? []).length, 2, 'no new frame loop (tick and wake)');
   assert.equal((src.match(/setInterval|setTimeout/g) ?? []).length, 0);
   // Outside the per-frame seahorse spine rebuild (its own guard, seahorse.test.ts): egg body, tapered tubes, and the octopus mantle lift only.
+  // Merged butterfly (PR #92) adds three sites of its own, enumerated here so any further site still fails: the spine geometry build, the
+  // ribbon geometry build (both one-time constructions in geometryFor's helpers), and the per-frame butterfly spine head lift in applyReaction.
   const motionSrc = src.slice(src.indexOf('const applyOctopus'), src.indexOf('const applyReaction'));
-  assert.equal((src.match(/computeVertexNormals\(\)/g) ?? []).length - (src.slice(src.indexOf('const applyReaction')).match(/spineMesh[^]*?computeVertexNormals\(\)/g) ?? []).length, 3, 'egg body, tapered tubes, and the mantle lift only');
+  assert.equal((src.match(/computeVertexNormals\(\)/g) ?? []).length - (src.slice(src.indexOf('const applyReaction')).match(/spineMesh[^]*?computeVertexNormals\(\)/g) ?? []).length, 6, 'egg body, tapered tubes, the mantle lift, and the three enumerated butterfly sites only');
   assert.equal((motionSrc.match(/computeVertexNormals\(\)/g) ?? []).length, 1, 'the octopus frame code recomputes normals only for the mantle lift');
   assert.ok(!/new (TubeGeometry|BufferGeometry|Float32Array)[^;]*\n[^]*?applyOctopus/.test(src.slice(src.indexOf('const applyOctopus'))), 'no geometry built per frame');
   const loop = src.slice(src.indexOf('const applyOctopus'), src.indexOf('const applyReaction'));
