@@ -6,11 +6,11 @@ import { generateCreature } from '../creature/generate.ts';
 import type { CityPreset, CreatureModel, FeedSlices, HealthState } from '../types.ts';
 import {
   BUTTERFLY_ANTENNA, BUTTERFLY_BODY_WIDTH_PER_H, BUTTERFLY_FLAP_MAX, BUTTERFLY_HINGE, BUTTERFLY_SKULL, BUTTERFLY_SPINE_RINGS, BUTTERFLY_SPINE_SEGMENTS, BUTTERFLY_WING_COLS, BUTTERFLY_WING_ROWS,
-  advanceMotionTime, buildScene, butterflyEyeLayerY, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
+  BUTTERFLY_BLINK_MIN_SCALE, BUTTERFLY_EYE, advanceMotionTime, buildScene, butterflyBlinkAmount, butterflyBlinkPose, butterflyRibbonA, butterflyRibbonB, butterflyFlapRotationY, butterflyFullness, butterflyIdle, butterflyRibbonMesh, butterflySpine, butterflySpineMesh,
   butterflyRibbonUV, butterflyWingEdge, butterflyWingGround, butterflyWingPoint, butterflyWingTexture, composeButterflyPose, headShade, liftButterflySpine, motionRates, mouthInnerColor, wiltColor,
   type ButterflyWingKind, type MotionRates, type ScenePart, type Vec3,
 } from './scene3d.ts';
-import { ORBIT_POLAR_MAX, ORBIT_POLAR_MIN, orbitOffset, reactionPose } from './interaction.ts';
+import { BLINK_MIN_SCALE, ORBIT_POLAR_MAX, ORBIT_POLAR_MIN, REACTION_MS, orbitOffset, reactionPose } from './interaction.ts';
 
 const tokyo = CITIES.find((c) => c.id === 'tokyo') as CityPreset;
 const T = '2025-01-01T00:00:00Z';
@@ -750,7 +750,7 @@ test('head lift on the spine: rings below the neck base stay, the head rings tur
 
 test('renderer wiring: the butterfly mesh builders, flap groups, idle composition and the L70 hooks are all used; other species keep the old paths and the 48 x 14 tube', () => {
   const src = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
-  for (const needle of ['butterflySpineMesh', 'butterflyRibbonMesh', 'liftButterflySpine', 'composeButterflyPose', 'butterflyIdle', 'butterflyFlapRotationY', 'butterflyEyeLayerY(e.restY, e.centerY, composed.eyeScale)', 'motionRates', 'advanceMotionTime', 'flapGroups']) {
+  for (const needle of ['butterflySpineMesh', 'butterflyRibbonMesh', 'liftButterflySpine', 'composeButterflyPose', 'butterflyIdle', 'butterflyFlapRotationY', 'butterflyBlinkAmount(composed.eyeScale)', 'butterflyBlinkPose(b.part, blinkT)', 'motionRates', 'advanceMotionTime', 'flapGroups']) {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(src.includes('reaction.pose(now, description.wilted, sizes)'), 'the L70 reaction is still the source of hop, head lift and blink');
@@ -1095,133 +1095,46 @@ test('R3 determinism and clearances: the mouth, eyes and antennae never touch th
 });
 
 // ---- R4: eyes set into the face, the wilted lid on the face, a rounded chest joined smoothly to the abdomen ----
-// ---- R6: the eye sits in the face (R5 numbers below), the wilted lid lies on it, the highlight is a flat disc that follows the closing eye ----
-// R5 (commit 62b4aa8) front point of each eye layer beyond the head surface, neutral Naha model, in framing heights (R6-00-r5-numbers.txt).
-const R5_PROTRUSION = { ball: 0.0205, iris: 0.0325, pupil: 0.0436, highlight: 0.0756, lid: 0.0352 };
-const protrusion = (s: ReturnType<typeof buildScene>, name: string): number => {
-  const sp = spineOf(s);
-  const k = sp.scale[0];
-  const R = 64;
-  const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 200, R);
-  const cs: Vec3[] = [];
-  const rs: number[] = [];
-  for (let i = 0; i <= 200; i++) {
-    const c: Vec3 = [0, 0, 0];
-    for (let q = 0; q < R; q++) for (let a = 0; a < 3; a++) c[a] = c[a]! + (mesh.positions[(i * R + q) * 3 + a]! * k) / R;
-    cs.push(c);
-    rs.push(Math.hypot(mesh.positions[i * R * 3]! * k - c[0], mesh.positions[i * R * 3 + 2]! * k - c[2]));
-  }
-  const p = part(s.parts, name);
-  const pv = s.headGroup.pivot;
-  const front: Vec3 = [p.position[0] + pv[0], p.position[1] + pv[1], p.position[2] + pv[2] + p.params.radius! * p.scale[2]];
-  let b = 0;
-  for (let i = 0; i <= 200; i++) if (Math.abs(cs[i]![1] - front[1]) < Math.abs(cs[b]![1] - front[1])) b = i;
-  return (Math.hypot(front[0] - cs[b]![0], front[2] - cs[b]![2]) - rs[b]!) / s.framing.height;
-};
-test('R6 eyes: the eye layers and the wilted lid stand much less out of the face than in R5 (the highlight is a flat disc, the layers are thin and turned to the face)', () => {
-  const m = butterfly(61, 20);
-  const f = buildScene(m, 'fresh');
-  const w = buildScene(m, 'emergency');
-  const e = protrusion(f, 'eye-right'), iris = protrusion(f, 'eye-iris-right'), pupil = protrusion(f, 'eye-pupil-right'), hi = protrusion(f, 'eye-highlight-right');
-  assert.ok(e <= 0.012 && e < 0.6 * R5_PROTRUSION.ball, `ball ${e.toFixed(4)} H beyond the face (R5 ${R5_PROTRUSION.ball})`);
-  assert.ok(iris <= 0.022 && iris < 0.7 * R5_PROTRUSION.iris, `iris ${iris.toFixed(4)} H (R5 ${R5_PROTRUSION.iris})`);
-  assert.ok(pupil <= 0.028 && pupil < 0.7 * R5_PROTRUSION.pupil, `pupil ${pupil.toFixed(4)} H (R5 ${R5_PROTRUSION.pupil})`);
-  assert.ok(hi <= 0.05 && hi < 0.7 * R5_PROTRUSION.highlight, `highlight ${hi.toFixed(4)} H (R5 ${R5_PROTRUSION.highlight})`);
-  const lid = protrusion(w, 'lid-right');
-  assert.ok(lid <= 0.026 && lid < 0.75 * R5_PROTRUSION.lid, `lid ${lid.toFixed(4)} H beyond the face (R5 ${R5_PROTRUSION.lid})`);
-  // the highlight is a flat disc, the layers are thin discs: none is a ball standing on the one below
-  const hlPart = part(f.parts, 'eye-highlight-right');
-  assert.ok(hlPart.scale[2] < 0.2, 'flat highlight');
-  for (const nm of ['eye-right', 'eye-iris-right', 'eye-pupil-right']) assert.ok(part(f.parts, nm).scale[2] < 0.45, `${nm} is a thin disc`);
-  // the layers still stand in front of each other and the white ring stays narrow (existing tests), the iris rim is above the ball
-  assert.ok(e < iris && iris < pupil && pupil < hi);
-});
-
-// Closing eye: every layer is squashed about its own centre by `eyeScale` and moved toward the eye centre (renderer: butterflyEyeLayerY).
-const layerYAt = (s: ReturnType<typeof buildScene>, name: string, eyeScale: number): number => butterflyEyeLayerY(part(s.parts, name).position[1], part(s.parts, 'eye-right').position[1], eyeScale);
-test('R6 eyes: no layer is hidden by the layer under it (the iris rim stays outside the white ball, the pupil outside the iris) in both eyes, every posture, Fresh and Wilted', () => {
-  const invert = (q: Vec3, r: Vec3): Vec3 => {
-    let v: Vec3 = [q[0], q[1] * Math.cos(-r[0]) - q[2] * Math.sin(-r[0]), q[1] * Math.sin(-r[0]) + q[2] * Math.cos(-r[0])];
-    v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
-    return [v[0] * Math.cos(-r[2]) - v[1] * Math.sin(-r[2]), v[0] * Math.sin(-r[2]) + v[1] * Math.cos(-r[2]), v[2]];
-  };
-  for (const m of variants()) {
-    for (const h of ['fresh', 'emergency'] as HealthState[]) {
-      const s = buildScene(m, h);
-      for (const side of ['left', 'right']) {
-        for (const [over, under] of [['eye-iris', 'eye'], ['eye-pupil', 'eye-iris']] as const) {
-          const u = part(s.parts, `${under}-${side}`);
-          const R = u.params.radius!;
-          const pv = s.headGroup.pivot;
-          for (const q of capSamples(s, part(s.parts, `${over}-${side}`), 1)) {
-            const rel: Vec3 = [q.world[0] - u.position[0] - pv[0], q.world[1] - u.position[1] - pv[1], q.world[2] - u.position[2] - pv[2]];
-            const v = invert(rel, u.rotation);
-            const k = (v[0] / (R * u.scale[0])) ** 2 + (v[1] / (R * u.scale[1])) ** 2 + (v[2] / (R * u.scale[2])) ** 2;
-            assert.ok(k >= 0.97, `${h} ${over}-${side} is hidden by ${under} (${k.toFixed(3)})`);
-          }
-        }
-      }
-    }
-  }
-});
-
-test('R6 blink: the highlight, the pupil and the iris stay one eye while it closes (blink, half closed, tap), Fresh and Wilted', () => {
-  for (const m of variants()) {
-    for (const h of ['fresh', 'emergency'] as HealthState[]) {
-      const s = buildScene(m, h);
-      const ball = part(s.parts, 'eye-right');
-      const pu = part(s.parts, 'eye-pupil-right');
-      const hl = part(s.parts, 'eye-highlight-right');
-      const puSemi = pu.params.radius! * pu.scale[1];
-      const hlSemi = hl.params.radius! * hl.scale[1];
-      for (const sc of [1, 0.7, 0.5, 0.3, 0.15, 0.05]) {
-        const dy = Math.abs(layerYAt(s, 'eye-highlight-right', sc) - layerYAt(s, 'eye-right', sc));
-        const dPupil = Math.abs(layerYAt(s, 'eye-pupil-right', sc) - layerYAt(s, 'eye-right', sc));
-        assert.ok(dy + hlSemi * sc <= puSemi * sc + dPupil + 1e-9, `${h} scale ${sc}: the highlight (${(dy + hlSemi * sc).toFixed(4)}) is inside the pupil (${(puSemi * sc + dPupil).toFixed(4)})`);
-        assert.ok(Math.abs(layerYAt(s, 'eye-right', sc) - ball.position[1]) < 1e-12, 'the eye centre does not move');
-      }
-      // without the move (R5) the highlight offset would stay while the eye closes: at scale 0.15 it is far outside the squashed pupil
-      assert.ok(Math.abs(hl.position[1] - ball.position[1]) > puSemi * 0.15 + hlSemi * 0.15, 'the move is needed');
-    }
-  }
-});
-
-test('R6 tap: with the head lifted and the eye closing the iris and the pupil stay uncut, the highlight stays in the pupil, the wilted lid stays on the face, the wing roots stay in the body', () => {
-  for (const m of variants()) {
-    for (const h of ['fresh', 'emergency'] as HealthState[]) {
-      const s = buildScene(m, h);
-      const H = s.framing.height;
-      const sizes = { height: H, width: 2 * spineOf(s).scale[0] };
-      for (const u of [0.15, 0.3, 0.45, 0.6, 0.8]) {
-        const pose = reactionPose(u, h !== 'fresh', sizes);
-        const c = composeButterflyPose(butterflyIdle(0, 0, 1), pose, s.headGroup.tilt);
-        const sd = faceDistance(s, c.spineLift);
-        const pv = s.headGroup.pivot;
-        const a = c.headRotX; // the head group turns about the neck base
-        const turn = (p: Vec3): Vec3 => [p[0], pv[1] + (p[1] - pv[1]) * Math.cos(a) - (p[2] - pv[2]) * Math.sin(a), pv[2] + (p[1] - pv[1]) * Math.sin(a) + (p[2] - pv[2]) * Math.cos(a)];
-        const ballY = part(s.parts, 'eye-right').position[1];
-        for (const nm of ['iris', 'pupil']) {
-          for (const side of ['left', 'right']) {
-            const p = part(s.parts, `eye-${nm}-${side}`);
-            const moved: ScenePart = { ...p, position: [p.position[0], butterflyEyeLayerY(p.position[1], part(s.parts, `eye-${side}`).position[1], c.eyeScale), p.position[2]] as Vec3 };
-            let worst = Infinity;
-            for (const q of capSamples(s, moved, c.eyeScale)) worst = Math.min(worst, sd(turn(q.world)));
-            assert.ok(worst >= -0.004, `${h} tap u=${u} ${nm}-${side}: ${worst.toFixed(4)} H below the lifted face`);
-          }
-        }
-        if (h !== 'fresh') {
-          const lid = part(s.parts, 'lid-right');
-          const frontLid = turn([lid.position[0] + pv[0], lid.position[1] + pv[1], lid.position[2] + pv[2] + lid.params.radius! * lid.scale[2]]);
-          const g = sd(frontLid);
-          assert.ok(g > -0.01 && g < 0.04, `${h} tap u=${u}: the lid front is ${g.toFixed(4)} H from the lifted face`);
-        }
-        void ballY;
-        // the wing roots lie below the neck base: they stay inside the lifted body
-        for (const p of ribbons(s)) {
-          const mesh = wingMesh(s, p.name);
-          for (let j = 0; j <= BUTTERFLY_WING_ROWS; j += 8) assert.ok(sd(vert(mesh, j)) < 0.002, `${h} tap u=${u}: ${p.name} root vertex ${j} is in the body`);
-        }
-      }
+// ---- R5: the R3 eye set is back (R4 had sunk it so that the iris and the pupil were cut by the face); the R4 chest stays ----
+// R3 eye geometry (commit bbaf2d8, upright Tokyo test model, right eye): [name, radius, scale, rotation, position relative to the eye ball], Fresh and Wilted.
+const R3_EYE = {
+  fresh: [
+    ['eye-right', 0.3113, [1, 1.1818, 0.4242], [0, 0.2443, 0], [0, 0, 0]],
+    ['eye-iris-right', 0.2755, [1, 1.1781, 0.274], [0, 0.2443, 0], [0.0183, 0, 0.0732]],
+    ['eye-pupil-right', 0.1887, [1, 1.24, 0.3], [0, 0.2443, 0], [0.0311, 0, 0.1245]],
+    ['eye-highlight-right', 0.0604, [1, 1, 1], [0, 0.2443, 0], [0.0457, 0.1509, 0.183]],
+  ],
+  emergency: [
+    ['eye-right', 0.3113, [1, 0.8273, 0.4242], [0.1047, 0.2443, 0], [0, 0, 0]],
+    ['eye-iris-right', 0.2755, [1, 0.8247, 0.274], [0.1047, 0.2443, 0], [0.0183, 0.0114, 0.0748]],
+    ['eye-pupil-right', 0.1887, [1, 0.868, 0.3], [0.1047, 0.2443, 0], [0.0311, 0.0061, 0.1258]],
+    ['lid-right', 0.3892, [1, 0.4, 0.2704], [0.1047, 0.2443, 0], [0.0073, 0.2179, 0.0523]],
+    ['eye-highlight-right', 0.0604, [1, 0.7, 1], [0.1047, 0.2443, 0], [0.0457, -0.098, 0.1737]],
+  ],
+} as const;
+test('R5 eyes: the R3 eye set is back as one set (sizes, rotations, ball and lid places); only the iris / pupil / highlight stack is 0.004 H further out', () => {
+  for (const h of ['fresh', 'emergency'] as const) {
+    const s = buildScene(upright(), h);
+    const ball = part(s.parts, 'eye-right');
+    for (const [name, radius, scale, rotation, rel] of R3_EYE[h]) {
+      const p = part(s.parts, name);
+      near(p.params.radius!, radius, 6e-4, `${h} ${name} radius`);
+      scale.forEach((v, i) => near(p.scale[i]!, v, 6e-4, `${h} ${name} scale`));
+      // R7: in Wilted the iris and the pupil are pitched back by BUTTERFLY_EYE.wiltPitchRad / wiltPupilPitchRad (their upper part lies under the lid) and the lid is turned to the
+      // skin around the eye by lidPitchRad / lidYawRad; every other size, rotation and place is the R3 / R5 one
+      const r7: number[] = [...rotation];
+      if (h === 'emergency' && name === 'eye-iris-right') r7[0] = r7[0]! - BUTTERFLY_EYE.wiltPitchRad;
+      if (h === 'emergency' && name === 'eye-pupil-right') r7[0] = r7[0]! - BUTTERFLY_EYE.wiltPupilPitchRad;
+      if (h === 'emergency' && name === 'lid-right') {
+        // the lid turn is refined per eye from a start turn (lidPitchRad up, lidYawRad outward): it stays turned up and outward, within 25 degrees of it
+        const start = [rotation[0] + BUTTERFLY_EYE.lidPitchRad, rotation[1] + BUTTERFLY_EYE.lidYawRad];
+        assert.ok(p.rotation[0] < rotation[0] && p.rotation[1] > rotation[1] && p.rotation[2] === 0, `${h} lid turned up and outward ${p.rotation}`);
+        start.forEach((v, i) => assert.ok(Math.abs(p.rotation[i]! - v) <= rad(25), `${h} lid turn ${i}: ${p.rotation[i]} vs start ${v}`));
+      } else r7.forEach((v, i) => near(p.rotation[i]!, v, 6e-4, `${h} ${name} rotation`));
+      const d = [0, 1, 2].map((i) => p.position[i]! - ball.position[i]! - rel[i]!);
+      const moved = Math.hypot(d[0]!, d[1]!, d[2]!);
+      if (name === 'eye-right' || name === 'lid-right') assert.ok(moved < 6e-4, `${h} ${name} is where R3 put it (${moved})`);
+      else assert.ok(Math.abs(moved - 0.004 * Hb(s)) < 0.0015, `${h} ${name} is 0.004 H out along the eye normal (${moved})`);
     }
   }
 });
@@ -1250,19 +1163,12 @@ const capSamples = (s: ReturnType<typeof buildScene>, p: ScenePart, blink: numbe
   return out;
 };
 // Signed distance of a point to the head surface (negative inside), in framing heights: nearest vertex of a 120 x 48 copy of the spine surface and its normal.
-const faceDistance = (s: ReturnType<typeof buildScene>, headLift = 0): ((p: Vec3) => number) => {
+const faceDistance = (s: ReturnType<typeof buildScene>): ((p: Vec3) => number) => {
   const sp = spineOf(s);
   const k = sp.scale[0];
   const mesh = butterflySpineMesh(sp.points as Vec3[], sp.radiusProfile!, 120, 48);
   const n = mesh.positions.length / 3;
-  let pos: ArrayLike<number> = mesh.positions;
-  if (headLift !== 0) { // the tap lifts the head side of the skin about the neck base, exactly as the renderer does
-    const lifted = new Float32Array(mesh.positions.length);
-    const pv = s.headGroup.pivot;
-    liftButterflySpine(mesh.positions, lifted, mesh, [pv[0] / k, pv[1] / k, pv[2] / k], sp.params.liftFrom!, sp.params.liftTo!, headLift);
-    pos = lifted;
-  }
-  const P: Vec3[] = Array.from({ length: n }, (_, i) => [pos[i * 3]! * k, pos[i * 3 + 1]! * k, pos[i * 3 + 2]! * k]);
+  const P: Vec3[] = Array.from({ length: n }, (_, i) => [mesh.positions[i * 3]! * k, mesh.positions[i * 3 + 1]! * k, mesh.positions[i * 3 + 2]! * k]);
   const N: Vec3[] = P.map((): Vec3 => [0, 0, 0]);
   for (let i = 0; i < mesh.indices.length; i += 3) {
     const [a, b, c] = [mesh.indices[i]!, mesh.indices[i + 1]!, mesh.indices[i + 2]!];
@@ -1347,4 +1253,140 @@ test('R4 chest: a rounded chest is about 15 to 30% thicker than the R3 collar, j
   assert.ok(abd <= 0.66 * head, 'the abdomen is not wider than before');
   // no ring and no hard line: the second difference of the radius (0.0135 of the height apart) stays small along the whole body
   for (let i = 3; i < rs.length - 1; i++) assert.ok(Math.abs(rs[i + 1]! - 2 * rs[i]! + rs[i - 1]!) < 0.04 * head, `smooth contour at f=${fr[i]!.toFixed(2)}`);
+});
+
+// ---- R7: the open eye is the R5 eye; it closes with a real upper eyelid (key poses applied by the renderer), not with a squashed plate ----
+// A part posed at blink amount t (what the renderer does every frame).
+const posed = (p: ScenePart, t: number): ScenePart => ({ ...p, ...butterflyBlinkPose(p, t) });
+// Is the world point w inside the ellipsoid of the sphere part q (k < 1: a shrunk copy)?
+const insidePart = (s: ReturnType<typeof buildScene>, q: ScenePart, w: Vec3, k = 1): boolean => {
+  const pv = s.headGroup.pivot;
+  const rel: Vec3 = [w[0] - q.position[0] - pv[0], w[1] - q.position[1] - pv[1], w[2] - q.position[2] - pv[2]];
+  const r = q.rotation;
+  let v: Vec3 = [rel[0], rel[1] * Math.cos(-r[0]) - rel[2] * Math.sin(-r[0]), rel[1] * Math.sin(-r[0]) + rel[2] * Math.cos(-r[0])];
+  v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
+  v = [v[0] * Math.cos(-r[2]) - v[1] * Math.sin(-r[2]), v[0] * Math.sin(-r[2]) + v[1] * Math.cos(-r[2]), v[2]];
+  const R = q.params.radius!;
+  return (v[0] / (R * q.scale[0])) ** 2 + (v[1] / (R * q.scale[1])) ** 2 + (v[2] / (R * q.scale[2])) ** 2 < k;
+};
+const EYE_LAYERS = ['eye', 'eye-iris', 'eye-pupil', 'eye-highlight'];
+const lidOf = (s: ReturnType<typeof buildScene>, side: string): ScenePart => s.parts.find((p) => p.name === `lid-${side}` || p.name === `blinklid-${side}`)!;
+// The tap reaction at `ms` after the tap: composed pose, blink amount, the head turn about the neck base and the face of the lifted skin.
+const tapAt = (s: ReturnType<typeof buildScene>, h: HealthState, ms: number) => {
+  const sizes = { height: s.framing.height, width: 2 * spineOf(s).scale[0] };
+  const c = composeButterflyPose(butterflyIdle(0, 0, 1), reactionPose(ms / REACTION_MS, h !== 'fresh', sizes), s.headGroup.tilt);
+  const pv = s.headGroup.pivot;
+  const a = c.headRotX;
+  const turn = (p: Vec3): Vec3 => [p[0], pv[1] + (p[1] - pv[1]) * Math.cos(a) - (p[2] - pv[2]) * Math.sin(a), pv[2] + (p[1] - pv[1]) * Math.sin(a) + (p[2] - pv[2]) * Math.cos(a)];
+  return { c, t: butterflyBlinkAmount(c.eyeScale), turn, sd: faceDistance(s, c.spineLift) };
+};
+
+test('R7 blink keys: the blink amount follows the shared eye scale (0.1 is BLINK_MIN_SCALE), the first frames keep the R5 open eye, the layers keep their shape (no squash)', () => {
+  assert.equal(BUTTERFLY_BLINK_MIN_SCALE, BLINK_MIN_SCALE);
+  assert.equal(butterflyBlinkAmount(1), 0);
+  near(butterflyBlinkAmount(BLINK_MIN_SCALE), 1, 1e-12);
+  assert.equal(butterflyBlinkAmount(0), 1);
+  for (let e = 1; e > 0; e -= 0.05) assert.ok(butterflyBlinkAmount(e - 0.05) >= butterflyBlinkAmount(e));
+  for (const m of variants()) {
+    for (const h of ['fresh', 'emergency'] as HealthState[]) {
+      const s = buildScene(m, h);
+      const keyed = s.parts.filter((p) => p.blink !== undefined).map((p) => p.name).sort();
+      const lid = h === 'fresh' ? 'blinklid' : 'lid';
+      assert.deepEqual(keyed, ['left', 'right'].flatMap((sd) => [...EYE_LAYERS.map((l) => `${l}-${sd}`), `${lid}-${sd}`, ...(h === 'fresh' ? [] : [`eyesocket-${sd}`])]).sort(), `${h}: only the eye layers, the lids and the Wilted sockets have blink keys`);
+      assert.equal(s.parts.some((p) => p.name.startsWith(h === 'fresh' ? 'lid-' : 'blinklid-')), false, `${h}: one lid per eye`);
+      for (const p of s.parts.filter((q) => q.blink !== undefined)) {
+        const ks = p.blink!.keys;
+        ks.forEach((k, i) => assert.ok(k.t > 0 && k.t <= 1 && (i === 0 || k.t > ks[i - 1]!.t), `${p.name} key order`));
+        assert.equal(ks[ks.length - 1]!.t, 1);
+        for (const t of [0, 0.1, 0.2]) assert.deepEqual(butterflyBlinkPose(p, t), { position: p.position, scale: p.scale }, `${h} ${p.name}: open at t ${t}`);
+        if (p.name.startsWith('eye-')) for (const t of [0.3, 0.6, 1]) assert.deepEqual(butterflyBlinkPose(p, t).scale, p.scale, `${h} ${p.name} keeps its shape at t ${t}`);
+      }
+      // closing moves the layers into the head along the eye normal (they only go deeper)
+      for (const side of ['left', 'right']) {
+        const sd = faceDistance(s);
+        for (const l of EYE_LAYERS) {
+          const p = part(s.parts, `${l}-${side}`);
+          const front = (q: ScenePart): number => Math.max(...capSamples(s, q, 1).map((x) => sd(x.world)));
+          assert.ok(front(posed(p, 1)) < front(p) && front(posed(p, 1)) <= 0, `${h} ${l}-${side} is inside the head when closed`);
+        }
+      }
+    }
+  }
+});
+
+test('R7 tap at 0 / 150 / 225 / 300 ms (Fresh and Wilted, every posture, both eyes): open R5 eye, closed eye under a flush lid, highlight in the pupil, wing roots in the body', () => {
+  for (const m of variants()) {
+    for (const h of ['fresh', 'emergency'] as HealthState[]) {
+      const s = buildScene(m, h);
+      for (const ms of [0, 150, 225, 300]) {
+        const { t, turn, sd } = tapAt(s, h, ms);
+        if (ms === 225) assert.ok(t > 0.9, `225 ms is the closed eye (t ${t.toFixed(3)})`);
+        else assert.ok(t < 0.2, `${ms} ms keeps the open eye (t ${t.toFixed(3)})`);
+        for (const side of ['left', 'right']) {
+          const lid = posed(lidOf(s, side), t);
+          const layers = EYE_LAYERS.map((l) => posed(part(s.parts, `${l}-${side}`), t));
+          if (ms !== 225) {
+            // the open eye: every layer and the lid in its rest pose (Fresh: the lid is hidden inside the head)
+            for (const l of layers) assert.deepEqual([l.position, l.scale], [part(s.parts, l.name).position, part(s.parts, l.name).scale], `${h} ${ms} ms ${l.name}`);
+            if (h === 'fresh') for (const q of capSamples(s, lid, 1)) assert.ok(sd(turn(q.world)) <= 0, `${h} ${ms} ms: the hidden lid shows (${sd(turn(q.world)).toFixed(4)})`);
+          } else {
+            // closed: no white, iris, pupil or highlight outside the face and the lid, and the lid lies flush on the face (no plate)
+            for (const l of layers) {
+              for (const q of capSamples(s, l, 1)) {
+                const g = sd(turn(q.world));
+                assert.ok(g <= 0.002 || insidePart(s, lid, q.world), `${h} 225 ms ${l.name}: a sample ${g.toFixed(4)} H out of the face is not under the lid`);
+              }
+            }
+            let apex = -Infinity, worst = -Infinity;
+            for (const q of capSamples(s, lid, 1)) { const g = sd(turn(q.world)); worst = Math.max(worst, g); if (q.local[0] === 0 && q.local[1] === 0) apex = g; }
+            assert.ok(apex > -0.002, `${h} 225 ms: the closed lid is on the face (apex ${apex.toFixed(4)})`);
+            assert.ok(worst <= 0.012, `${h} 225 ms: the closed lid stands ${worst.toFixed(4)} H out of the face`);
+          }
+          // the highlight stays inside the pupil outline (front view of the pupil), at every time
+          const pu = layers[2]!, hl = layers[3]!;
+          const rel = sub(hl.position, pu.position);
+          const r = pu.rotation;
+          let v: Vec3 = [rel[0], rel[1] * Math.cos(-r[0]) - rel[2] * Math.sin(-r[0]), rel[1] * Math.sin(-r[0]) + rel[2] * Math.cos(-r[0])];
+          v = [v[0] * Math.cos(-r[1]) + v[2] * Math.sin(-r[1]), v[1], -v[0] * Math.sin(-r[1]) + v[2] * Math.cos(-r[1])];
+          const ax = pu.params.radius! * pu.scale[0], ay = pu.params.radius! * pu.scale[1], hr = hl.params.radius! * hl.scale[1];
+          assert.ok((v[0] / (ax - hr)) ** 2 + (v[1] / (ay - hr)) ** 2 <= 1, `${h} ${ms} ms: the highlight leaves the ${side} pupil`);
+          // the eye root: the rim of the white ball stays in the face or under the lid (no exposed skin or background gap between the eye and the head); Wilted at every time, and the
+          // closed eye in both states (the Fresh open eye is the R5 eye, whose upper rim stands up to about 0.006 H off the face, kept as it was)
+          const ball = layers[0]!;
+          for (let ph = 0; ph < 360 && (h !== 'fresh' || ms === 225); ph += 15) {
+            const f = (ph * Math.PI) / 180, R = ball.params.radius!;
+            const w = eulerXYZ([R * ball.scale[0] * Math.cos(f), R * ball.scale[1] * Math.sin(f), 0], ball.rotation);
+            const root: Vec3 = [w[0] + ball.position[0] + s.headGroup.pivot[0], w[1] + ball.position[1] + s.headGroup.pivot[1], w[2] + ball.position[2] + s.headGroup.pivot[2]];
+            const g = sd(turn(root));
+            const socket = s.parts.find((q) => q.name === `eyesocket-${side}`);
+            assert.ok(g <= 0.001 || insidePart(s, lid, root) || (socket !== undefined && insidePart(s, posed(socket, t), root)), `${h} ${ms} ms: the ${side} eye root stands ${g.toFixed(4)} H off the face at ${ph} deg, not under the lid or in the socket`);
+          }
+        }
+        for (const p of ribbons(s)) {
+          const mesh = wingMesh(s, p.name);
+          for (let j = 0; j <= BUTTERFLY_WING_ROWS; j += 8) assert.ok(sd(vert(mesh, j)) < 0.002, `${h} ${ms} ms: ${p.name} root vertex ${j} is in the body`);
+        }
+      }
+    }
+  }
+});
+
+test('R7 Wilted: the lid covers the upper part of the half open iris and pupil (each: at least 70% of its samples above the lid edge), every posture, both eyes', () => {
+  for (const m of variants()) {
+    const s = buildScene(m, 'emergency');
+    for (const side of ['left', 'right']) {
+      const lid = part(s.parts, `lid-${side}`);
+      const ball = part(s.parts, `eye-${side}`);
+      const yEdge = ball.params.radius! * ball.scale[1] * (1 - 2 * 0.25);
+      for (const nm of ['iris', 'pupil']) {
+        let above = 0, covered = 0;
+        for (const q of capSamples(s, part(s.parts, `eye-${nm}-${side}`), 1)) {
+          if (q.local[1] < yEdge) continue;
+          above++;
+          if (insidePart(s, lid, q.world)) covered++;
+        }
+        assert.ok(above > 0 && covered / above >= 0.7, `${m.posture} ${side} ${nm}: ${covered}/${above} covered`);
+      }
+    }
+  }
 });

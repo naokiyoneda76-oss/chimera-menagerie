@@ -35,6 +35,10 @@ export interface ScenePart {
   color3?: string;
   // Wing parts only: the part swings with its side's wing about the vertical axis through pivot (world position of the hinge).
   flap?: { side: 1 | -1; pivot: Vec3 };
+  // Butterfly eye layers and eyelids: key poses of the blink. The part sits at `position` / `scale` when the eye is open (blink amount 0); the renderer moves it
+  // along the keys (t ascending, 0 < t <= 1, linear between them; `offset` is added to `position`, so later rest corrections carry over) as the eye closes
+  // (see butterflyBlinkPose).
+  blink?: { keys: { t: number; offset: Vec3; scale: Vec3 }[] };
 }
 
 export interface WiltDescription {
@@ -1920,14 +1924,16 @@ export const BUTTERFLY_ANTENNA = {
   radius: 0.0105, club: 0.046, tipSpacingPerHeadWidth: 1.5, root: [0.07, 0.17, 0.07], tipY: 0.3, tipZ: 0.1, samples: 6,
 } as const;
 // Eyes: layered (white, iris, pupil, highlight), large and frontal. Diameters in H; dz = centre offset along the eye normal from the head surface point.
-export const BUTTERFLY_LID_DEPTH = 0.012; // depth half size (H) the wilted lid starts from; lidSolve raises it where the closure needs it
 export const BUTTERFLY_EYE = {
-  x: 0.095, y: 0.012, yawRad: (19 * Math.PI) / 180, ball: [0.165, 0.195, 0.04], iris: [0.146, 0.172, 0.01], pupil: [0.1, 0.124, 0.008],
-  // The highlight is a flat disc lying on the pupil: width, thickness, outward offset on the pupil (units of H, in the eye's own axes), height Fresh / Wilted.
-  highlight: 0.032, highlightZ: 0.004, highlightX: 0.0125, highlightYFresh: 0.04, highlightYWilted: -0.03,
-  ballFront: 0.0025, // the front of the white ball stands this far (H) out of the face at the eye centre
-  faceYawMax: (34 * Math.PI) / 180, // the iris, the pupil and the highlight are turned to the face normal, up to this angle (the ball keeps the 19 degrees)
-  margin: 0.0045, // every iris / pupil / highlight stands at least this far (x Hb) clear of the face over its whole front cap, found by measurement (see buildButterfly)
+  x: 0.095, y: 0.012, yawRad: (14 * Math.PI) / 180, ball: [0.165, 0.195, 0.07], iris: [0.146, 0.172, 0.04], pupil: [0.1, 0.124, 0.03], highlight: 0.032,
+  sinkDz: -0.02, // every eye layer (and the wilted lid) sits 12% of the ball diameter deeper in the face, so the eye meets the head from the side
+  ballDz: 0, irisDz: 0.024, pupilDz: 0.038, highlightDz: 0.054, // R3 values + 0.004 on the iris / pupil / highlight stack: the rim of the iris no longer dips into the face on the inner side
+  wiltPitchRad: (10 * Math.PI) / 180, // Wilted: the iris and the pupil are pitched back about their own centres, their upper part lies under the lid
+  wiltPupilPitchRad: (16 * Math.PI) / 180, // Wilted: the pupil (in front of the iris) is pitched back further so the lid also covers its upper part
+  lidDepth: 0.09, // depth half size (H) of the blink lid: a deep lens whose front cap follows the face
+  lidPitchRad: (-30 * Math.PI) / 180, lidYawRad: (22 * Math.PI) / 180, lidWidth: 0.75, // blink lid: start turn from the eye normal (up and outward; refined per eye), width factor
+  wiltLidRot: true,
+  socket: 1.12, // Wilted eye socket lens: width and height factor of the ball
 } as const;
 // One compact mouth: a single dark curve on the face under the eyes (head frame, units of H). Fresh: a gentle smile (corners up); wilted: nearly flat
 // with the corners slightly down.
@@ -2476,10 +2482,17 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     });
   }
 
-  // Signed distance of a point of the head frame (relative to the neck base, scene units) to the surface of the bent head: the distance to the spine centre
-  // line minus the radius profile at the nearest place (negative inside). The eyes, the lid and the mouth are all placed with it.
+  // Eyes: large, near the front, normal turned slightly outward. Layers white, iris (head secondary shade), pupil, highlight. The open eye is the R5 eye.
+  // The eye closes with an eyelid (R7): every layer keeps its shape and sinks into the head along the eye normal by the depth that hides it, and a head-colour
+  // dome travels over the eye along stored key poses (`blink`); at t = 1 the eye is a closed skin surface. The renderer only applies the keys.
+  const E = BUTTERFLY_EYE;
+  const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
+  const rEye = sp.radiusAtDemoY(BF_HEAD_Y + (E.y * Hb) / sy); // head radius at the eye height
+  const zs = Math.sqrt(Math.max(0, rEye * rEye - (E.x * Hb) ** 2)) / Hb;
+  // Signed distance of a point of the head frame (relative to the neck base, scene units) to the head surface: the distance to the spine centre line minus the
+  // radius profile at the nearest place (negative inside).
   const faceGap = (P: Vec3): number => {
-    const at = (u: number): number => {
+    const dist = (u: number): number => {
       const c = sp.bentPoint(u);
       return Math.hypot(P[0] + pivot[0] - c[0], P[1] + pivot[1] - c[1], P[2] + pivot[2] - c[2]);
     };
@@ -2487,18 +2500,233 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     let best = Infinity;
     for (let i = 0; i <= 40; i++) {
       const u = 0.4 + (0.6 * i) / 40;
-      const d = at(u);
+      const d = dist(u);
       if (d < best) { best = d; bu = u; }
     }
-    for (let step = 0.015; step > 0.0005; step /= 2) { // refine the nearest place on the centre line
+    for (let step = 0.015; step > 0.0005; step /= 2) {
       for (const u of [bu - step, bu + step]) {
         if (u < 0.4 || u > 1) continue;
-        const d = at(u);
+        const d = dist(u);
         if (d < best) { best = d; bu = u; }
       }
     }
     return best - sp.radiusAtDemoY(sp.demoYAt(bu));
   };
+  const eulerXYZ = (q: Vec3, r: Vec3): Vec3 => {
+    const cz = Math.cos(r[2]), sz = Math.sin(r[2]);
+    let v: Vec3 = [q[0] * cz - q[1] * sz, q[0] * sz + q[1] * cz, q[2]];
+    const cy = Math.cos(r[1]), sy2 = Math.sin(r[1]);
+    v = [v[0] * cy + v[2] * sy2, v[1], -v[0] * sy2 + v[2] * cy];
+    const cx = Math.cos(r[0]), sx = Math.sin(r[0]);
+    return [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
+  };
+  const invEuler = (q: Vec3, r: Vec3): Vec3 => {
+    const cx = Math.cos(-r[0]), sx = Math.sin(-r[0]);
+    let v: Vec3 = [q[0], q[1] * cx - q[2] * sx, q[1] * sx + q[2] * cx];
+    const cy = Math.cos(-r[1]), sy2 = Math.sin(-r[1]);
+    v = [v[0] * cy + v[2] * sy2, v[1], -v[0] * sy2 + v[2] * cy];
+    const cz = Math.cos(-r[2]), sz = Math.sin(-r[2]);
+    return [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]];
+  };
+  // front cap samples of an ellipsoid (centre in the head frame, semi axes in scene units, rotation): polar angles 0..85 degrees, 12 azimuths
+  const capPoints = (c: Vec3, ax: Vec3, r: Vec3): Vec3[] => {
+    const out: Vec3[] = [];
+    for (const th of [0, 25, 50, 65, 75, 80, 85]) {
+      for (let ph = 0; ph < 360; ph += 30) {
+        const t = (th * Math.PI) / 180, f = (ph * Math.PI) / 180;
+        const w = eulerXYZ([ax[0] * Math.sin(t) * Math.cos(f), ax[1] * Math.sin(t) * Math.sin(f), ax[2] * Math.cos(t)], r);
+        out.push([c[0] + w[0], c[1] + w[1], c[2] + w[2]]);
+      }
+    }
+    return out;
+  };
+  const bisect = (lo: number, hi: number, ok: (v: number) => boolean): number => { // smallest v in [lo, hi] with ok(v), ok monotone (false ... true)
+    if (ok(lo)) return lo;
+    for (let i = 0; i < 16; i++) {
+      const m = (lo + hi) / 2;
+      if (ok(m)) hi = m;
+      else lo = m;
+    }
+    return hi;
+  };
+  // the outermost crossing: smallest v such that ok holds on all of [v, hi] (scanned in steps from hi, then bisected), for conditions that can also hold deep
+  // inside (a lid apex that comes out of the head on the far side)
+  const outer = (lo: number, hi: number, ok: (v: number) => boolean): number => {
+    let v = hi;
+    while (v - 0.01 >= lo && ok(v - 0.01)) v -= 0.01;
+    return v - 0.01 < lo ? lo : bisect(v - 0.01, v, ok);
+  };
+  for (const side of [-1, 1]) {
+    const nm = side < 0 ? 'left' : 'right';
+    const nrm = [side * Math.sin(E.yawRad), Math.cos(E.yawRad)] as const;
+    const rot = bv3(o.droopRad, side * E.yawRad, 0);
+    const rotL = bv3(o.droopRad - (o.wilted ? E.wiltPitchRad : 0), side * E.yawRad, 0); // iris and pupil: pitched back in Wilted
+    const rotP = bv3(o.droopRad - (o.wilted ? E.wiltPupilPitchRad : 0), side * E.yawRad, 0);
+    const at = (dz: number, up: number): Vec3 => loc(side * E.x + nrm[0] * (dz + E.sinkDz), E.y + up, zs + nrm[1] * (dz + E.sinkDz));
+    const hlUp = (o.wilted ? -0.03 : 0.04) * wy;
+    const specs = [
+      { name: `eye-${nm}`, size: E.ball, dz: E.ballDz, up: 0, rv: rot, color: col(EYE_BALL_COLOR) },
+      { name: `eye-iris-${nm}`, size: E.iris, dz: E.irisDz, up: 0, rv: rotL, color: col(headShade(head.secondary)) },
+      { name: `eye-pupil-${nm}`, size: E.pupil, dz: E.pupilDz, up: 0, rv: rotP, color: col(EYE_COLOR) },
+      { name: `eye-highlight-${nm}`, size: [E.highlight, E.highlight, E.highlight], dz: E.highlightDz, up: hlUp, rv: rot, color: EYE_HIGHLIGHT_COLOR },
+    ].map((l) => {
+      const hl = l.name.startsWith('eye-highlight');
+      const scale = bv3(1, (l.size[1]! / l.size[0]!) * wy, l.size[2]! / l.size[0]!);
+      const ax: Vec3 = [(l.size[0]! / 2) * Hb, (l.size[1]! / 2) * Hb * wy, (l.size[2]! / 2) * Hb];
+      const pos = at(l.dz, l.up);
+      const gaps = capPoints(pos, ax, l.rv).map((p) => faceGap(p));
+      let sink = Math.max(0, 1.25 * Math.max(...gaps) + 0.004 * Hb) / Hb; // depth (H) that puts the whole front cap inside the head
+      while (sink < 0.3 && capPoints(at(l.dz - sink, l.up), ax, l.rv).some((p) => faceGap(p) > -0.002 * Hb)) sink += 0.005; // (curved faces: go on until it is)
+      return { ...l, hl, scale, ax, pos, closed: at(l.dz - sink, l.up) };
+    });
+    const eyeCentre = at(E.ballDz, 0);
+    const HOLD_T = 0.2; // up to this blink amount the eye stays open (the first frames of a blink)
+    const SINK_T = 0.4; // the layers have sunk completely at this blink amount (the lid only has to hold what still stands out before it)
+    const posAt = (l: { pos: Vec3; closed: Vec3 }, t: number): Vec3 => { const w = clamp01((t - HOLD_T) / (SINK_T - HOLD_T)); return [l.pos[0] + (l.closed[0] - l.pos[0]) * w, l.pos[1] + (l.closed[1] - l.pos[1]) * w, l.pos[2] + (l.closed[2] - l.pos[2]) * w]; };
+
+    // the eyelid dome: a thin head-colour ellipsoid that follows the face (width of the shared lid, depth E.lidDepth)
+    const Rl = WILT_LID_RADIUS_MULT * (E.ball[0] / 2); // H
+    const top = (E.ball[1] / 2) * wy;
+    const eyeH = 2 * top;
+    const edgeRest = o.wilted ? top - o.close * eyeH : top + 0.005;
+    const edgeAt = (t: number): number => edgeRest - clamp01((t - HOLD_T) / (1 - HOLD_T)) * (edgeRest - (-top - 0.01));
+    let lidRot = bv3(o.droopRad + E.lidPitchRad, side * (E.yawRad + E.lidYawRad), 0); // turned to the skin around the eye (refined per eye below)
+    const halfAt = (t: number): number => 0.06 + 0.035 * clamp01((t - HOLD_T) / (1 - HOLD_T));
+    const lidScale = (bl: number, d: number, xf: number = E.lidWidth): Vec3 => bv3(xf, bl / Rl, d / Rl);
+    const lidAxes = (bl: number, d: number, xf: number = E.lidWidth): Vec3 => [xf * Rl * Hb, bl * Hb, d * Hb];
+    const lidKey = (t: number, R: Vec3 = lidRot): { t: number; position: Vec3; scale: Vec3 } => { // (absolute here, turned into offsets below)
+      const bl = halfAt(t);
+      const yc = edgeAt(t) + bl;
+      // the layer samples at this blink amount that stand out of the face under the lid footprint must lie inside the lid
+      const need: Vec3[] = [];
+      for (const l of specs) {
+        for (const p of capPoints(posAt(l, t), l.ax, l.rv)) {
+          if (faceGap(p) <= 0.0005 * Hb) continue;
+          const v = invEuler([p[0] - eyeCentre[0], p[1] - eyeCentre[1], p[2] - eyeCentre[2]], rot);
+          if (v[1] / Hb >= edgeAt(t) + 0.3 * bl) need.push(p); // (the lid's own lower rim is too thin to hold anything)
+        }
+      }
+      // the thinnest dome (depth d) that holds them; its centre moves along the lid's own axis from the face point at the lid height, only as far out as the
+      // apex needs to clear the face by 0.009 Hb (the tap lift moves the skin about 0.008 H out at the eye)
+      const base = at(0, yc);
+      const nl = eulerXYZ([0, 0, Hb], R);
+      const cAt = (oz: number): Vec3 => [base[0] + nl[0] * oz, base[1] + nl[1] * oz, base[2] + nl[2] * oz];
+      let fallback: { t: number; position: Vec3; scale: Vec3 } | null = null;
+      for (let d = E.lidDepth; d < 0.16; d *= 1.15) {
+        const ax = lidAxes(bl, d);
+        const inside = (c: Vec3, p: Vec3): boolean => {
+          const v = invEuler([p[0] - c[0], p[1] - c[1], p[2] - c[2]], R);
+          return (v[0] / ax[0]) ** 2 + (v[1] / ax[1]) ** 2 + (v[2] / ax[2]) ** 2 < 0.985;
+        };
+        const apexGap = (oz: number): number => { const c = cAt(oz); const w = eulerXYZ([0, 0, ax[2]], R); return faceGap([c[0] + w[0], c[1] + w[1], c[2] + w[2]]); };
+        const ozApex = outer(-0.2, 0.2, (oz) => apexGap(oz) >= 0.009 * Hb);
+        fallback ??= { t, position: bv3(...cAt(ozApex)), scale: lidScale(bl, d) };
+        // the lid centre may sit anywhere from the apex rule up to 0.04 H out; take the smallest that covers
+        const ozCover = bisect(ozApex, ozApex + 0.04, (oz) => need.every((p) => inside(cAt(oz), p)));
+        if (need.every((p) => inside(cAt(ozCover), p))) return { t, position: bv3(...cAt(ozCover)), scale: lidScale(bl, d) };
+      }
+      return fallback!;
+    };
+    // refine the lid turn per eye (posture lean and bulk change the skin around the eye): coordinate descent on the largest rim height of the closing lid
+    const rimHeight = (R: Vec3): number => {
+      let worst = -Infinity;
+      for (const t of [0.7, 1]) {
+        const k = lidKey(t, R);
+        const ax: Vec3 = [k.scale[0] * Rl * Hb, k.scale[1] * Rl * Hb, k.scale[2] * Rl * Hb];
+        for (const q of capPoints(k.position, ax, R)) worst = Math.max(worst, faceGap(q));
+      }
+      return worst;
+    };
+    {
+      let best = rimHeight(lidRot);
+      for (const step of [8, 4, 2].map((d) => (d * Math.PI) / 180)) {
+        for (let moved = true, n = 0; moved && n < 6; n++) {
+          moved = false;
+          for (const [i, sgn] of [[0, 1], [0, -1], [1, 1], [1, -1]] as const) {
+            const R: Vec3 = [lidRot[0], lidRot[1], 0];
+            R[i] = R[i]! + sgn * step;
+            const h = rimHeight(bv3(R[0], R[1], 0));
+            if (h < best - 1e-6) { best = h; lidRot = bv3(R[0], R[1], 0); moved = true; }
+          }
+        }
+      }
+    }
+    const lidKeys = [0.4, 0.7, 1].map((t) => lidKey(t));
+    type Keys = { keys: { t: number; offset: Vec3; scale: Vec3 }[] };
+    const off = (p: Vec3, rest: Vec3): Vec3 => bv3(p[0] - rest[0], p[1] - rest[1], p[2] - rest[2]);
+    const held = (rest: Vec3, scale: Vec3): Keys => ({ keys: [{ t: HOLD_T, offset: [0, 0, 0], scale }, ...lidKeys.map((k) => ({ t: k.t, offset: off(k.position, rest), scale: k.scale }))] });
+    const layerKeys = (l: { pos: Vec3; closed: Vec3; scale: Vec3 }): Keys => {
+      const d = off(l.closed, l.pos);
+      return { keys: [{ t: HOLD_T, offset: [0, 0, 0], scale: l.scale }, { t: SINK_T, offset: d, scale: l.scale }, { t: 1, offset: d, scale: l.scale }] };
+    };
+    for (const l of specs) {
+      add({ kind: 'sphere', name: l.name, position: l.pos, scale: l.scale, rotation: l.rv, color: l.color, params: { radius: r4((l.size[0]! / 2) * Hb) }, blink: layerKeys(l), ...head3 });
+    }
+    if (o.wilted) {
+      // Wilted eye root (R7): the half shut ball stands off the face on its inner side; a head-colour socket lens behind it, aligned with the eye, holds every
+      // point of the ball rim, so no skin or background gap shows between the eye and the head. It lies behind the ball's front, and sinks with the eye.
+      const ballSpec = specs[0]!;
+      const sAx = (d: number): Vec3 => [E.socket * ballSpec.ax[0], E.socket * ballSpec.ax[1], d * Hb];
+      const rim: Vec3[] = [];
+      for (let ph = 0; ph < 360; ph += 10) {
+        const f = (ph * Math.PI) / 180;
+        const w = eulerXYZ([ballSpec.ax[0] * Math.cos(f), ballSpec.ax[1] * Math.sin(f), 0], rot);
+        const q: Vec3 = [ballSpec.pos[0] + w[0], ballSpec.pos[1] + w[1], ballSpec.pos[2] + w[2]];
+        if (faceGap(q) > -0.002 * Hb) rim.push(q);
+      }
+      let socket: { pos: Vec3; d: number } | null = null;
+      for (let d = 0.03; d <= 0.12 && socket === null; d += 0.01) {
+        const ax = sAx(d);
+        const holds = (c: Vec3): boolean => rim.every((p) => {
+          const v = invEuler([p[0] - c[0], p[1] - c[1], p[2] - c[2]], rot);
+          return (v[0] / ax[0]) ** 2 + (v[1] / ax[1]) ** 2 + (v[2] / ax[2]) ** 2 < 0.97;
+        });
+        const oz = bisect(-0.2, E.ballDz, (z) => holds(at(z, 0)));
+        const c = at(oz, 0);
+        const w = eulerXYZ([0, 0, ax[2]], rot);
+        const front: Vec3 = [c[0] + w[0], c[1] + w[1], c[2] + w[2]];
+        const ballFront = eulerXYZ([0, 0, ballSpec.ax[2]], rot);
+        const behind = invEuler([front[0] - ballSpec.pos[0] - ballFront[0], front[1] - ballSpec.pos[1] - ballFront[1], front[2] - ballSpec.pos[2] - ballFront[2]], rot)[2] < -0.006 * Hb;
+        if (holds(c) && behind) socket = { pos: c, d };
+      }
+      if (socket !== null) {
+        const ax = sAx(socket.d);
+        const gaps = capPoints(socket.pos, ax, rot).map((p) => faceGap(p));
+        const sink = Math.max(0, 1.25 * Math.max(...gaps) + 0.004 * Hb);
+        const n3 = eulerXYZ([0, 0, 1], rot);
+        const closed: Vec3 = bv3(socket.pos[0] - n3[0] * sink, socket.pos[1] - n3[1] * sink, socket.pos[2] - n3[2] * sink);
+        const sc = bv3(E.socket, E.socket * (ballSpec.ax[1] / ballSpec.ax[0]), (socket.d * Hb) / ballSpec.ax[0]);
+        add({
+          kind: 'sphere', name: `eyesocket-${nm}`, position: socket.pos, scale: sc, rotation: rot, color: prim,
+          params: { radius: r4(ballSpec.ax[0]) }, blink: layerKeys({ pos: socket.pos, closed, scale: sc }), ...head3,
+        });
+      }
+      const eyeR = (E.ball[0] / 2) * Hb;
+      // L68: lid height and depth from the closure target (lidSolve), in H units (the at() frame).
+      const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;
+      const lidDz = 0.02 - lidSink(lidHy, 0.02);
+      const sol = lidSolve(o.close, (E.ball[1] / 2) * WILT_EYE_SCALE_Y, E.ball[2] / 2, lidHy, 0.02, lidDz);
+      const restPos = at(lidDz, sol.lift);
+      const restScale = bv3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball[0] / 2)));
+      add({
+        kind: 'sphere', name: `lid-${nm}`, position: restPos,
+        scale: restScale, rotation: E.wiltLidRot ? lidRot : rot, color: prim,
+        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, blink: held(restPos, restScale), ...head3,
+      });
+    } else {
+      // Fresh: the lid waits inside the head above the eye (no part of it is outside the face), and comes down over the eye when it closes
+      // (a small dome inside the head behind the upper eye rim, at the shallowest depth where all of it is 0.01 H under the skin; it grows into its first key)
+      const yc0 = edgeRest - 0.03;
+      const sc0 = lidScale(0.02, 0.02, 0.1);
+      const ax0: Vec3 = [sc0[0] * Rl * Hb, sc0[1] * Rl * Hb, sc0[2] * Rl * Hb];
+      const dz0 = -bisect(0, 0.2, (m) => capPoints(at(-m, yc0), ax0, lidRot).every((q) => faceGap(q) <= -0.01 * Hb));
+      add({
+        kind: 'sphere', name: `blinklid-${nm}`, position: at(dz0, yc0), scale: sc0, rotation: lidRot, color: prim,
+        params: { radius: r4(Rl * Hb) }, blink: held(at(dz0, yc0), sc0), ...head3,
+      });
+    }
+  }
+
   // Face depth of the bent head: the z (head frame, units of H) at which the point (x, y) of the face lies on the surface of the bent spine, by bisection
   // against the centre line and the radius profile (the head frame turns rigidly with the droop, the spine bends gradually below the head centre).
   const surfaceZ = (x: number, y: number): number => {
@@ -2523,125 +2751,6 @@ function buildButterfly(add: AddPart, col: (hex: string) => string, o: Butterfly
     }
     return (lo + hi) / 2;
   };
-  // Eyes: large, near the front, normal turned slightly outward. Layers white, iris (head secondary shade), pupil, highlight.
-  const E = BUTTERFLY_EYE;
-  const wy = o.wilted ? WILT_EYE_SCALE_Y : 1;
-  const rEye = sp.radiusAtDemoY(BF_HEAD_Y + (E.y * Hb) / sy); // head radius at the eye height
-  const zs = Math.sqrt(Math.max(0, rEye * rEye - (E.x * Hb) ** 2)) / Hb;
-  const eulerXYZ = (q: Vec3, r: Vec3): Vec3 => {
-    const cz = Math.cos(r[2]), sz = Math.sin(r[2]);
-    let v: Vec3 = [q[0] * cz - q[1] * sz, q[0] * sz + q[1] * cz, q[2]];
-    const cy = Math.cos(r[1]), sy2 = Math.sin(r[1]);
-    v = [v[0] * cy + v[2] * sy2, v[1], -v[0] * sy2 + v[2] * cy];
-    const cx = Math.cos(r[0]), sx = Math.sin(r[0]);
-    return [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
-  };
-  for (const side of [-1, 1]) {
-    const nm = side < 0 ? 'left' : 'right';
-    const psi = side * E.yawRad; // the ball and the lid: the 19 degrees the earlier versions and tests use
-    const rot = bv3(o.droopRad, psi, 0);
-    // the face normal at the eye centre (head frame, from the gradient of the face distance): the discs on the ball lie in the face
-    const p0 = loc(side * E.x, E.y, zs);
-    const gx = faceGap([p0[0] + 0.01 * Hb, p0[1], p0[2]]) - faceGap([p0[0] - 0.01 * Hb, p0[1], p0[2]]);
-    const gz = faceGap([p0[0], p0[1], p0[2] + 0.01 * Hb]) - faceGap([p0[0], p0[1], p0[2] - 0.01 * Hb]);
-    const psiN = Math.max(-E.faceYawMax, Math.min(E.faceYawMax, Math.atan2(gx, gz)));
-    const rotN = bv3(o.droopRad, psiN, 0);
-    // a point of the eye frame (units of H): ox sideways, oy up, oz along the eye normal (turned outward by the angle `a`)
-    const eyeAt = (ox: number, oy: number, oz: number, a: number = psi): Vec3 => loc(side * E.x + ox * Math.cos(a) + oz * Math.sin(a), E.y + oy, zs - ox * Math.sin(a) + oz * Math.cos(a));
-    // smallest depth oz at which the whole front cap of the layer (0..80 degrees) is E.margin x Hb clear of the face
-    const clearDepth = (size: readonly number[], ox: number, oy: number): number => {
-      const rotL = rotN;
-      const ax: Vec3 = [(size[0]! / 2) * Hb, (size[1]! / 2) * Hb * wy, (size[2]! / 2) * Hb];
-      const free = (oz: number): boolean => {
-        const c = eyeAt(ox, oy, oz, psiN);
-        for (const th of [0, 25, 50, 65, 75, 80, 85]) {
-          for (let ph = 0; ph < 360; ph += 30) {
-            const t = (th * Math.PI) / 180, f = (ph * Math.PI) / 180;
-            const w = eulerXYZ([ax[0] * Math.sin(t) * Math.cos(f), ax[1] * Math.sin(t) * Math.sin(f), ax[2] * Math.cos(t)], rotL);
-            if (faceGap([c[0] + w[0], c[1] + w[1], c[2] + w[2]]) < E.margin * Hb) return false;
-          }
-        }
-        return true;
-      };
-      let lo = -0.12;
-      let hi = 0.12;
-      for (let i = 0; i < 16; i++) {
-        const m = (lo + hi) / 2;
-        if (free(m)) hi = m;
-        else lo = m;
-      }
-      return hi;
-    };
-    const layer = (name: string, size: readonly number[], oz: number, color: string, onFace: boolean): void => {
-      add({
-        kind: 'sphere', name, position: eyeAt(0, 0, oz, onFace ? psiN : psi), scale: bv3(1, (size[1]! / size[0]!) * wy, size[2]! / size[0]!), rotation: onFace ? rotN : rot, color,
-        params: { radius: r4((size[0]! / 2) * Hb) }, ...head3,
-      });
-    };
-    // nested surfaces: the rim of each layer stands above the surface of the layer under it (R3 numbers: iris 0.02 over a 0.07 ball)
-    const above = (under: readonly number[], underDz: number, size: readonly number[]): number => underDz + (under[2]! / 2) * Math.sqrt(Math.max(0, 1 - (size[0]! / under[0]!) ** 2)) + 0.001;
-    const zBall = E.ballFront - E.ball[2] / 2;
-    // a layer stands clear of the layer under it: no point of its front cap (0..80 degrees) lies inside the ellipsoid of the layer under it (the two layers
-    // are turned differently, so the nesting formula above is only the starting point)
-    const invEuler = (q: Vec3, r: Vec3): Vec3 => {
-      const cx = Math.cos(-r[0]), sx = Math.sin(-r[0]);
-      let v: Vec3 = [q[0], q[1] * cx - q[2] * sx, q[1] * sx + q[2] * cx];
-      const cy = Math.cos(-r[1]), sy2 = Math.sin(-r[1]);
-      v = [v[0] * cy + v[2] * sy2, v[1], -v[0] * sy2 + v[2] * cy];
-      const cz = Math.cos(-r[2]), sz = Math.sin(-r[2]);
-      return [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]];
-    };
-    const ellipsoid = (size: readonly number[], oz: number, onFace: boolean): { c: Vec3; ax: Vec3; r: Vec3 } => ({
-      c: eyeAt(0, 0, oz, onFace ? psiN : psi), ax: [(size[0]! / 2) * Hb, (size[1]! / 2) * Hb * wy, (size[2]! / 2) * Hb], r: onFace ? rotN : rot,
-    });
-    const hidden = (over: { c: Vec3; ax: Vec3; r: Vec3 }, under: { c: Vec3; ax: Vec3; r: Vec3 }): boolean => {
-      for (const th of [0, 30, 55, 70, 80]) {
-        for (let ph = 0; ph < 360; ph += 30) {
-          const t = (th * Math.PI) / 180, f = (ph * Math.PI) / 180;
-          const w = eulerXYZ([over.ax[0] * Math.sin(t) * Math.cos(f), over.ax[1] * Math.sin(t) * Math.sin(f), over.ax[2] * Math.cos(t)], over.r);
-          const v = invEuler([over.c[0] + w[0] - under.c[0], over.c[1] + w[1] - under.c[1], over.c[2] + w[2] - under.c[2]], under.r);
-          if ((v[0] / under.ax[0]) ** 2 + (v[1] / under.ax[1]) ** 2 + (v[2] / under.ax[2]) ** 2 < 0.97) return true;
-        }
-      }
-      return false;
-    };
-    // the layers also stay in front of each other along the world z axis (the tests and the renderer's depth order read the z front of a layer)
-    const frontZBall = (zBall + E.ball[2] / 2) * Math.cos(psi);
-    let zIris0 = Math.max(clearDepth(E.iris, 0, 0), above(E.ball, zBall, E.iris), (frontZBall + 0.0006) / Math.cos(psiN) - E.iris[2] / 2);
-    for (let i = 0; i < 40 && hidden(ellipsoid(E.iris, zIris0, true), ellipsoid(E.ball, zBall, false)); i++) zIris0 += 0.0005;
-    const zIris = zIris0;
-    const zPupil0 = Math.max(clearDepth(E.pupil, 0, 0), above(E.iris, zIris0, E.pupil), zIris0 + E.iris[2] / 2 + 0.0006 - E.pupil[2] / 2);
-    let zPupil = zPupil0;
-    for (let i = 0; i < 40 && hidden(ellipsoid(E.pupil, zPupil, true), ellipsoid(E.iris, zIris, true)); i++) zPupil += 0.0005;
-    layer(`eye-${nm}`, E.ball, zBall, col(EYE_BALL_COLOR), false);
-    layer(`eye-iris-${nm}`, E.iris, zIris, col(headShade(head.secondary)), true);
-    layer(`eye-pupil-${nm}`, E.pupil, zPupil, col(EYE_COLOR), true);
-    if (o.wilted) {
-      const eyeR = (E.ball[0] / 2) * Hb;
-      // L68: lid height and depth from the closure target (lidSolve), in H units: the lid sits on the thin ball, so it follows the face.
-      const lidHy = WILT_LID_RADIUS_MULT * (E.ball[0] / 2) * WILT_LID_SCALE_Y;
-      const lidTz = BUTTERFLY_LID_DEPTH; // the lid is a thin cap on the thin ball (the shared default 0.02 is for the thick balls of the other species)
-      const lidDz = lidTz - lidSink(lidHy, lidTz);
-      const sol = lidSolve(o.close, (E.ball[1] / 2) * WILT_EYE_SCALE_Y, E.ball[2] / 2, lidHy, lidTz, lidDz);
-      add({
-        kind: 'sphere', name: `lid-${nm}`, position: eyeAt(0, sol.lift, zBall + lidDz),
-        scale: bv3(1, WILT_LID_SCALE_Y, sol.depth / (WILT_LID_RADIUS_MULT * (E.ball[0] / 2))), rotation: rot, color: prim,
-        params: { radius: r4(WILT_LID_RADIUS_MULT * eyeR) }, ...head3,
-      });
-    }
-    // The highlight: a flat disc on the pupil at the same place as before (outer side, up in Fresh, down in Wilted).
-    const hx = side * E.highlightX;
-    const hy = (o.wilted ? E.highlightYWilted : E.highlightYFresh) * wy;
-    const aP = E.pupil[0] / 2, bP = (E.pupil[1] / 2) * wy;
-    const onPupil = zPupil + (E.pupil[2] / 2) * Math.sqrt(Math.max(0, 1 - (hx / aP) ** 2 - (hy / bP) ** 2));
-    const hSize = [E.highlight, E.highlight, E.highlightZ];
-    const zHi = Math.max(onPupil + E.highlightZ / 2 + 0.001, clearDepth(hSize, hx, hy), zPupil + E.pupil[2] / 2 - E.highlightZ / 2 + 0.0002 + Math.abs(hx * Math.tan(psiN)));
-    add({
-      kind: 'sphere', name: `eye-highlight-${nm}`, position: eyeAt(hx, hy, zHi, psiN), scale: bv3(1, wy, E.highlightZ / E.highlight), rotation: rotN, color: EYE_HIGHLIGHT_COLOR,
-      params: { radius: r4((E.highlight / 2) * Hb) }, ...head3,
-    });
-  }
-
   // --- Mouth: one dark curve laid on the head surface (derived colour: the head mouth colour through the wilt rule), half sunk into it.
   {
     const M = BUTTERFLY_MOUTH;
@@ -2773,9 +2882,28 @@ export function butterflyIdle(time: number, amplitude: number, unit: number): Bu
   };
 }
 // Rotation about y of the flap group of one side (three.js turns the other way round than the #85 shader, hence the minus).
-// Height of an eye layer while the eye closes (blink or tap): every layer is squashed about its own centre by `eyeScale`, so its offset from the eye centre
-// shrinks by the same factor and the eye stays one squashed copy (the highlight cannot float off the closing eye).
-export const butterflyEyeLayerY = (restY: number, centerY: number, eyeScale: number): number => centerY + (restY - centerY) * eyeScale;
+// Blink (tap and idle): the eye closes by an eyelid, not by a squash. t = 0 open, 1 closed (eye scale 0.1 is the shared BLINK_MIN_SCALE of the tap reaction module, a test pins both).
+export const BUTTERFLY_BLINK_MIN_SCALE = 0.1;
+export const butterflyBlinkAmount = (eyeScale: number): number => clamp01((1 - eyeScale) / (1 - BUTTERFLY_BLINK_MIN_SCALE));
+// Pose of a part at blink amount t: its rest pose, then linear between its keys (what the renderer applies every frame).
+export function butterflyBlinkPose(p: { position: Vec3; scale: Vec3; blink?: { keys: { t: number; offset: Vec3; scale: Vec3 }[] } }, t: number): { position: Vec3; scale: Vec3 } {
+  const keys = p.blink?.keys;
+  if (keys === undefined || keys.length === 0 || t <= 0) return { position: p.position, scale: p.scale };
+  const at = (o: Vec3): Vec3 => [p.position[0] + o[0], p.position[1] + o[1], p.position[2] + o[2]];
+  let t0 = 0;
+  let a: { offset: Vec3; scale: Vec3 } = { offset: [0, 0, 0], scale: p.scale };
+  for (const k of keys) {
+    if (t <= k.t) {
+      const w = (t - t0) / (k.t - t0);
+      const mix = (u: Vec3, v: Vec3): Vec3 => [u[0] + (v[0] - u[0]) * w, u[1] + (v[1] - u[1]) * w, u[2] + (v[2] - u[2]) * w];
+      return { position: at(mix(a.offset, k.offset)), scale: mix(a.scale, k.scale) };
+    }
+    t0 = k.t;
+    a = k;
+  }
+  const last = keys[keys.length - 1]!;
+  return { position: at(last.offset), scale: last.scale };
+}
 export const butterflyFlapRotationY = (idle: ButterflyIdlePose, side: 1 | -1): number => -side * idle.flap + 0;
 // The idle pose composed with the L70 tap reaction pose, both absolute: the hop and the float add, the head lift is subtracted from the droop
 // (rest tilt 0 for the butterfly) and also turns the spine, and the idle blink multiplies the tap blink.
