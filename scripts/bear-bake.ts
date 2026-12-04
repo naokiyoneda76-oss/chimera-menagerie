@@ -64,8 +64,8 @@ export const INNER_EAR = { offset: 0.074, r: [0.075, 0.062, 0.03] as P3 } as con
 export const MUZZLE = { c: [0, 0.625, 0.3] as P3, r: [0.144, 0.104, 0.096] as P3 } as const; // the mouth area about 12% wider than before (747e045), into the cheeks
 export const EYE = { x: 0.112, y: 0.742 } as const; // eye spacing 0.28 W, height 0.74 H
 const FOOT = { c: [0.16, 0.042, 0.096] as P3, r: [0.12, 0.08, 0.158] as P3 } as const; // a round foot under the body on a wide, flat sole, the heel kept in; the toes a little ahead of the belly
-const ARM = { a: [0.29, 0.58, 0.14] as P3, e: [0.245, 0.47, 0.225] as P3, b: [0.16, 0.405, 0.29] as P3, ra: 0.082, re: 0.08, rb: 0.078 } as const; // shoulder at the side, elbow a little out and in front of the body, forepaw in front of the belly: the arm runs down and in along the body's front
-const ARM_K = { root: 0.045, elbow: 0.02, hand: 0.02 } as const; // the arm's fillet with the body: soft at the shoulder only; from the elbow on a tight crease, so the forearm's outline reads
+const ARM = { a: [0.285, 0.6, 0.12] as P3, e: [0.245, 0.47, 0.225] as P3, b: [0.16, 0.405, 0.29] as P3, ra: 0.082, re: 0.08, rb: 0.078 } as const; // shoulder at the side, elbow a little out and in front of the body, forepaw in front of the belly: the arm runs down and in along the body's front
+const ARM_K = { root: 0.085, elbow: 0.02, hand: 0.02 } as const; // the arm's fillet with the body: wide at the shoulder (a long surface from the chest and the upper back onto the upper arm), easing to a tight crease by the elbow, so the forearm's outline reads
 // The face: a broad, shallow forehead over the eyes, joined with a wide fillet, and the muzzle's own wide fillet below them (the shallow cheek plane), so the
 // eyes sit in the head's own flesh and the face is part of the round head, not a flat front of the egg. No step, no separate piece.
 const MUZZLE_K = 0.07;
@@ -96,9 +96,11 @@ function armK(p: P3): number {
 // The body (head and body are one volume): a superellipsoid of revolution with an elliptic cross-section. Fitted to the reference's front outline (bear.jpeg,
 // widths over the full height from the ear tips to the soles): the lower half is fuller (exponent 3.8: a round, heavy lower belly that stays wide down to the
 // feet), the upper half rounder and narrowing to the crown (2.2). Widest at about 0.36 of the height.
-export const EGG = { cy: 0.36, below: 0.29, above: 0.59, rx: 0.41, rz: 0.349, pBelow: 2.4, pAbove: 2.1 } as const;
+export const EGG = { cy: 0.36, below: 0.29, above: 0.59, rx: 0.41, rz: 0.349, rzLow: 0.31, pBelow: 2.4, pAbove: 2.1 } as const; // rzLow: the lower belly a little less deep (its side bulge tidied; the front widths unchanged)
 function egg(p: [number, number, number]): number {
-  const rn = Math.hypot(p[0] / EGG.rx, p[2] / EGG.rz);
+  const lo = Math.max(0, Math.min(1, (EGG.cy + 0.12 - p[1]) / 0.3)); // 0 from the chest up, 1 over the lower belly; a smooth ramp in between
+  const rz = EGG.rz + (EGG.rzLow - EGG.rz) * lo * lo * (3 - 2 * lo);
+  const rn = Math.hypot(p[0] / EGG.rx, p[2] / rz);
   const below = p[1] < EGG.cy;
   const t = Math.abs(p[1] - EGG.cy) / (below ? EGG.below : EGG.above);
   const e = below ? EGG.pBelow : EGG.pAbove;
